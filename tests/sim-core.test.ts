@@ -522,6 +522,27 @@ describe('flashing', () => {
     run(m, RULES.flashTicks + 1);
     expect(b.faction).toBe(0);
   });
+  const PATCH = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) == faction()) { logi(2, flash(seenId(i))); return; } }`;
+  it('own bots can be flashed at any charge; the gate is for other factions\' bots only', async () => {
+    const m = world(open(12, 8));
+    const virus = await addDesign(m, 0, PATCH), idle = await addDesign(m, 0, IDLE);
+    const a = m.spawn(0, virus, 5, 4), b = m.spawn(0, idle, 6, 4); // b's battery is full
+    expect(m.chargeOf(b)).toBe(m.statsOf(b).battery);
+    const recs = run(m, RULES.flashTicks);
+    expect(said(recs, a.id)).not.toContain('2: -2');
+    expect(b.programDesign).toBe(virus);
+    expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 0, designId: virus, x: 6, y: 4 });
+  });
+  it('replays recorded before own bots were spared the gate keep it for every target', async () => {
+    const { checkHeader } = await import('../src/replay/reader');
+    const h = checkHeader({ k: 'header', version: (await import('../src/replay/format')).REPLAY_VERSION, rules: { flashTicks: 2, flashMaxCharge: 50 } } as never) as unknown as { rules: { flashOwnAnyCharge: boolean } };
+    expect(h.rules.flashOwnAnyCharge).toBe(false);
+    const m = world(open(12, 8), { rules: { flashOwnAnyCharge: false } });
+    const virus = await addDesign(m, 0, PATCH), idle = await addDesign(m, 0, IDLE);
+    m.spawn(0, virus, 5, 4); const b = m.spawn(0, idle, 6, 4);
+    run(m, RULES.flashTicks + 2);
+    expect(b.programDesign).toBe(idle);
+  });
   it('seenCharge(i) shows how full a seen bot\'s battery is, as a percentage', async () => {
     const m = world(open(12, 8));
     const look = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) logi(seenKind(i), seenCharge(i)); }`);

@@ -90,6 +90,9 @@ export const RULES = {
   // Gated at 50%, no strategy tried averaged over 0.8 and unarmed boarders still scored about 0.75 (40% and 60% gave
   // boarders 0.86 and 0.93). 100 turns the gate off; replays recorded before it play without it (see checkHeader).
   flashMaxCharge: 50,
+  // Whether the charge gate above spares your own bots (Nick, 2026-12-16: a bot can reflash its own side at any
+  // charge). false only for replays recorded before (see checkHeader), when the gate held for every target.
+  flashOwnAnyCharge: true,
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   // A forest cell ('^') blocks movement, sight and shots like a mountain until bots shoot it down with fireAt: 6 shots
   // of either weapon level. Felled, it is open ground for the rest of the match.

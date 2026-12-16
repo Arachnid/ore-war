@@ -210,6 +210,12 @@ export const RELEASES: Release[] = [
       'A hit on your base no longer wakes you by itself. Only your base program\'s wake(code) wakes you early, so if you want to hear about attacks, have it watch hp() and call wake() when it drops (for example once it falls below a threshold you choose). Check your base program and NOTES.md if you relied on the old forced wake.',
     ],
   },
+  {
+    version: 27, date: '2026-12-16 21:45',
+    notes: [
+      'Flashing your own bots no longer needs their battery low: a bot can flash a bot of its own faction at any charge (to give it a new program in the field). The charge limit still applies to another faction\'s bots, and flash() returns -2 only for those. If your code drained a friendly bot or waited for its charge to fall before flashing it, it no longer needs to.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -237,7 +243,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * with a user (opencode-plugin.ts TOOL_TEXT): a short shell description without git rules, a short todo one, and no
  * "never create files or docs" or "use the Task tool" lines.
  */
-export const AGENT_FINGERPRINT = '7772bbef9d8ef690';
+export const AGENT_FINGERPRINT = '854dc11538446d13';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

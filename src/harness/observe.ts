@@ -295,7 +295,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
       data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp, ...(charge === undefined ? {} : { charge }) });
     }
   }
-  put('foes', foes.length > 1 ? `Other factions' units in sight now (charge_pct: how full a bot's battery is${m.rules.flashMaxCharge < 100 ? `; at ${m.rules.flashMaxCharge} or less it can be flashed` : ''}):\n${table(foes)}` : 'Other factions\' units in sight now: none');
+  put('foes', foes.length > 1 ? `Other factions' units in sight now (charge_pct: how full a bot's battery is${m.rules.flashMaxCharge < 100 ? `; at ${m.rules.flashMaxCharge} or less it can be flashed by you` : ''}):\n${table(foes)}` : 'Other factions\' units in sight now: none');
   // Out of sight now: bases first, then the most recently seen.
   const gone = lastSeen(view, s.tick);
   if (gone.length) {
