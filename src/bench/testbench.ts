@@ -9,9 +9,9 @@ import type { TickRecord } from '../sim/types';
 export interface BenchDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array }
 export interface TestResult { passed: boolean; failures: string[]; output: string[]; error?: string }
 
-const f = (sig: string, doc: string): ApiFn => {
+const f = (sig: string, doc: string, legacy = false): ApiFn => {
   const m = /^(\w+)\(([^)]*)\): (i32|void)$/.exec(sig)!;
-  return { name: m[1], params: m[2] ? m[2].split(',').map((s) => s.trim()) : [], ret: m[3] as 'i32' | 'void', doc };
+  return { name: m[1], params: m[2] ? m[2].split(',').map((s) => s.trim()) : [], ret: m[3] as 'i32' | 'void', doc, ...(legacy ? { legacy } : {}) };
 };
 
 export const TEST_API: ApiFn[] = [
@@ -34,12 +34,12 @@ export const TEST_API: ApiFn[] = [
   f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, battery full. Returns its unit id, or 0.'),
   f('touchPacket(from: i32, to: i32, ptr: i32, len: i32): void', `Hand unit "to" a touch packet (at most ${RULES.touchBytes} bytes) as if unit "from" had sent it, with from's true id and faction: a base giving a bot its orders, or an enemy trying to. They need not be side by side. Read on the next step. Use sendTouch().`),
   f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
-  f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another A bot placed by spawn carries its own program.'),
+  f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another. A bot placed by spawn carries its own program.'),
   f('setCharge(unit: i32, wattTicks: i32): void', 'Set the charge in a bot\'s battery, in watt-ticks (at most what it holds).'),
   f('setCrystal(unit: i32, amount: i32): void', 'Set the crystal in a base\'s store.'),
   f('setHp(unit: i32, amount: i32): void', 'Set a unit\'s hit points. 0 kills it on the next tick.'),
   f('setCargo(unit: i32, ore: i32, crystal: i32): void', 'Set a bot\'s cargo.'),
-  f('inject(channel: i32, word: i32, x: i32, y: i32, power: i32): void', 'Transmit one word from a position, as if an unseen unit sent it. Heard on the next step.'),
+  f('inject(channel: i32, word: i32, x: i32, y: i32, power: i32): void', 'Transmit one word from a position, as if an unseen unit sent it. Heard on the next step. power is ignored.'),
   f('step(n: i32): void', 'Advance n ticks.'),
   f('tickNow(): i32', 'Current tick.'),
   f('alive(unit: i32): i32', '1 if the unit still exists.'),
@@ -51,11 +51,11 @@ export const TEST_API: ApiFn[] = [
   f('unitCargoOre(unit: i32): i32', 'Cargo ore (a base: ore store).'),
   f('unitCargoCrystal(unit: i32): i32', 'Cargo crystal.'),
   f('unitFaction(unit: i32): i32', 'The faction it belongs to now, or -1. A bot flashed by another faction changes sides.'),
-  f('unitLinked(unit: i32): i32', '1 if the unit has a relay chain to its base.'),
+  f('unitLinked(unit: i32): i32', '1 if the unit is linked (in radio contact): a bot with an antenna while its base stands.'),
   f('sentCount(unit: i32): i32', 'How many words the unit has transmitted so far.'),
   f('sentWord(unit: i32, i: i32): i32', 'The i-th word it sent.'),
   f('sentChannel(unit: i32, i: i32): i32', 'The channel of the i-th word.'),
-  f('sentPower(unit: i32, i: i32): i32', 'The power of the i-th word.'),
+  f('sentPower(unit: i32, i: i32): i32', 'Always 0: radio has no power.', true),
   f('check(cond: bool, msg: string): void', 'Record a failure with this message if cond is false. The test continues.'),
   f('print(msg: string): void', 'Write a line to the test output.'),
   f('printi(tag: i32, value: i32): void', 'Write "tag: value" to the test output.'),

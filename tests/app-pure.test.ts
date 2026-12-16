@@ -29,7 +29,7 @@ import { ICONS, SAMPLE_BOTS } from '../viewer/src/app/icon-looks';
 import { iconFiles, trim } from '../viewer/vite.config';
 import { repairLook } from '../src/look/repair';
 import { blocks, exampleParts, slug } from '../viewer/src/app/rulebook';
-import { gameRules } from '../src/harness/prompt';
+import { gameRules, setupRulebook } from '../src/harness/prompt';
 import { PART_NAMES, RULES } from '../src/config';
 import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
 
@@ -734,8 +734,11 @@ describe('what a side is called', () => {
 describe('how it works and the rulebook', () => {
   it('publishes the rules every player reads, word for word, and the example miner', () => {
     const file = JSON.parse(rulesFile()) as { rules: string; example: { name: string; source: string; parts: Record<string, number> } };
+    // The whole of it, as a player's setup turn is sent it: the game, then tests, examples, looks, the turn, practice.
+    expect(file.rules).toBe(setupRulebook());
     expect(file.rules).toContain(gameRules(RULES));
-    expect(file.rules.startsWith('The last faction with a base standing wins.')).toBe(true);
+    expect(file.rules.startsWith('You are playing Ore Wars')).toBe(true);
+    for (const head of ['# Tests', '# Example designs', '# Looks', '# Your turn', '# Practice matches']) expect(file.rules).toContain(`\n${head}\n`);
     expect(file.example.name).toBe('miner');
     expect(file.example.source).toContain('export function tick(): void');
   });
@@ -812,8 +815,16 @@ describe('how it works and the rulebook', () => {
       { kind: 'p', text: 'Intro `x`.' }, { kind: 'h2', text: 'The world' }, { kind: 'ul', items: ['one', 'two'] },
       { kind: 'p', text: 'Bot API:' }, { kind: 'pre', text: 'selfId(): i32  // id\nhp(): i32  // hp' }, { kind: 'pre', text: 'let a = 1;' },
     ]);
-    const real = blocks(gameRules(RULES));
-    expect(real.filter((b) => b.kind === 'h2').map((b) => (b as { text: string }).text)).toContain('Radio');
+    // An unfenced program runs to the brace that closes it at the margin; indented lines are code without their indent.
+    expect(blocks('Example test:\nexport function run(): void {\n  step(1);\n}\nAfter.\n\nLetters:\n  .  empty\n  P  primary\nDone.')).toEqual([
+      { kind: 'p', text: 'Example test:' }, { kind: 'pre', text: 'export function run(): void {\n  step(1);\n}' }, { kind: 'p', text: 'After.' },
+      { kind: 'p', text: 'Letters:' }, { kind: 'pre', text: '.  empty\nP  primary' }, { kind: 'p', text: 'Done.' },
+    ]);
+    const real = blocks(setupRulebook());
+    expect(real.filter((b) => b.kind === 'h2').map((b) => (b as { text: string }).text)).toEqual(expect.arrayContaining(['Radio', 'Tests', 'Looks', 'Your turn']));
+    // Every code line of the real text is in a code block, never a paragraph of its own.
+    expect(real.filter((b) => b.kind === 'p' && /^(?:export |\s|}|[a-z]\w*\(.*\):)/.test(b.text))).toEqual([]);
+    expect(real.some((b) => b.kind === 'pre' && b.text.startsWith('export function run(): void {') && b.text.endsWith('}'))).toBe(true);
   });
 });
 

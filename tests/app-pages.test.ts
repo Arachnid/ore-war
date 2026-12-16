@@ -2015,7 +2015,7 @@ describe('how it works and the rulebook', () => {
   it('prints the rulebook word for word, with its sections and the bot API as code', async () => {
     await page.goto(`${api.url}/rules`);
     await page.waitForSelector('#rulebook h2');
-    expect(await page.locator('#rulebook h2').allInnerTexts()).toEqual(expect.arrayContaining(['The world', 'Bots', 'Radio', 'Programs']));
+    expect(await page.locator('#rulebook h2').allInnerTexts()).toEqual(expect.arrayContaining(['The world', 'Bots', 'Radio', 'Programs', 'Tests', 'Looks', 'Your turn', 'Practice matches']));
     // A link to every section, each heading its anchor.
     const heads = await page.locator('#rulebook h2').allInnerTexts();
     expect(await page.locator('#toc a').allInnerTexts()).toEqual(heads);
@@ -2024,7 +2024,8 @@ describe('how it works and the rulebook', () => {
     await page.locator('#toc a', { hasText: 'Programs' }).click();
     await expect.poll(() => page.locator('#programs').evaluate((h) => Math.round(h.getBoundingClientRect().top))).toBeLessThan(120);
     expect(await page.locator('#toc').evaluate((t) => Math.round(t.getBoundingClientRect().top))).toBe(0); // held at the top on a wide screen
-    expect(await page.locator('#rulebook pre').last().innerText()).toContain('selfId(): i32');
+    expect(await page.locator('#rulebook pre', { hasText: 'selfId(): i32' }).count()).toBe(1);
+    expect(await page.locator('#rulebook pre', { hasText: 'export function run(): void' }).count()).toBe(1);
     expect(await page.locator('#rulebook').innerText()).toContain('The last faction with a base standing wins.');
     await page.setViewportSize({ width: 390, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

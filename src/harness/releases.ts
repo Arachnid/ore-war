@@ -203,8 +203,14 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  *
  * 2026-12-16, no release: cloud/devbox/NARRATE.md (asking a player whose model returns none of its reasoning to
  * summarise its thoughts) reaches the players it is for in their AGENTS.md at every start, and concerns no other.
+ *
+ * 2026-12-16, no release (Nick: every match sends the whole rulebook): text agents cannot act on trimmed: the
+ * prompt-cache aside in the token budget, "in replays" for log lines, the one-shot clause of wake(), "kept so that
+ * older programs compile"; radioStrength() and sentPower() (always 0) left out of the reference and .d.ts files;
+ * unitLinked() no longer speaks of relay chains. Also: towing says the towed bot follows behind; a captured wreck's
+ * owner is no longer said to think it "out of range"; Programs gives the example bots' steps a tick for scale.
  */
-export const AGENT_FINGERPRINT = 'ae0c15ef794a5a0f';
+export const AGENT_FINGERPRINT = '23e5d72d2b9664fe';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
