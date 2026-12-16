@@ -262,6 +262,43 @@ describe('viewer', () => {
     await page.locator('#inspector').waitFor({ state: 'hidden' }); // the page follows on its next frame
   });
 
+  it('keeps one of Feed, Radio and Agents open at a time, and the inspector steps aside from it; on a phone they all shut each other', async () => {
+    const shown = (id: string) => page.locator(`#${id}`).isVisible();
+    const box = async (id: string) => (await page.locator(`#${id}`).boundingBox())!;
+    const apart = (a: { x: number; width: number }, b: { x: number; width: number }) => a.x + a.width <= b.x || b.x + b.width <= a.x;
+    await page.evaluate(() => {
+      const a = (window as any).__arena;
+      a.controller.pause(); a.controller.goTo(300);
+      a.controller.select(a.model.units(300).find((x: any) => x.kind === 'bot').id);
+      a.controller.openInspector(true);
+    });
+    await page.locator('#inspector').waitFor({ state: 'visible' });
+    for (const [button, id] of [['feed-toggle', 'feed'], ['radio-toggle', 'radio'], ['agents-toggle', 'agents']]) {
+      await page.locator(`#${button}`).click();
+      await page.locator(`#${id}`).waitFor({ state: 'visible' });
+      for (const other of ['feed', 'radio', 'agents'].filter((o) => o !== id)) expect(await shown(other), `${id} open, ${other}`).toBe(false);
+      expect(await shown('inspector'), id).toBe(true);
+      expect(apart(await box('inspector'), await box(id)), `inspector clear of ${id}`).toBe(true);
+    }
+    await page.locator('#feed-toggle').click(); // Feed shuts Agents too
+    await page.locator('#agents').waitFor({ state: 'hidden' });
+    await page.screenshot({ path: join(root, 'out/viewer-inspector-feed.png') });
+    await page.locator('#feed-toggle').click();
+    // On a phone there is no room beside it: opening the inspector shuts the window, and opening a window shuts it.
+    await page.setViewportSize({ width: 390, height: 664 });
+    try {
+      await page.locator('#radio-toggle').click();
+      await page.locator('#inspector').waitFor({ state: 'hidden' });
+      expect(await page.evaluate(() => (window as any).__arena.controller.state.inspector)).toBe(false);
+      await page.evaluate(() => (window as any).__arena.controller.openInspector(true));
+      await page.locator('#radio').waitFor({ state: 'hidden' });
+      expect(await page.locator('#radio-toggle').getAttribute('aria-pressed')).toBe('false');
+    } finally {
+      await page.evaluate(() => (window as any).__arena.controller.openInspector(false));
+      await page.setViewportSize({ width: 1280, height: 800 });
+    }
+  });
+
   it('shows the re-simulation check that passed with ?debug', async () => {
     const p = await browser.newPage();
     await p.goto(`${url}?debug`);
