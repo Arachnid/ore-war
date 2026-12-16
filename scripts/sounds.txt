@@ -14,5 +14,5 @@ build|1.8|0|Small robot being assembled and powering up, servo whir, clank, risi
 amb_meadow|20|1|Calm meadow ambience, gentle wind through grass, distant birds, light insects, no music
 amb_frost|20|1|Frozen tundra ambience, cold howling wind, icy crackles, no music
 amb_mesa|20|1|Hot desert mesa ambience, dry wind, distant cicadas, no music
-arm_beep|1.2|0|Robot self-destruct countdown warning, three rapid rising electronic beeps getting faster, urgent, dry, no reverb
-self_destruct|3.5|0|Robot self-destruct detonation, sharp electric crackle then a huge concussive boom with a pressure wave, shrapnel and debris raining down, longer rumbling fire tail
+arm_beep|1.0|0|Rapid electronic alarm beeping, pure synth tones like a timer about to go off, quickening, no voice, no words
+self_destruct|3.0|0|Huge explosion starting instantly with a sharp powerful boom, then a deep rumble and debris falling, fading out to silence, nothing before the blast
