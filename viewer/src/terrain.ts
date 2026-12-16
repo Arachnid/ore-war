@@ -49,7 +49,8 @@ interface Column { h: number; top: number; side: (y: number) => number; /** Its 
  *  the water under a bank. */
 function layered(w: number, d: number, cols: Column[], cellOf: (x: number, z: number) => number): CellMesh {
   const position: number[] = [], normal: number[] = [], colour: number[] = [], column: number[] = [], cell: number[] = [], index: number[] = [];
-  const top = (x: number, z: number) => (x >= 0 && z >= 0 && x < w && z < d ? cols[z * w + x].h : 0);
+  const tops = Float32Array.from(cols, (c) => c.h);
+  const top = (x: number, z: number) => (x >= 0 && z >= 0 && x < w && z < d ? tops[z * w + x] : 0);
   const ao = heightAo((x, y, z) => y >= 0 && y + 0.5 < top(x, z));
   const quad = (p: number[][], n: number[], c: number, col: number, at: number, hidden: number[], out?: number[]) => {
     const base = position.length / 3, rgb = linear(c);

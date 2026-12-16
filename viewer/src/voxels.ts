@@ -119,15 +119,22 @@ export function turretSeat(look: Grid & { turret?: Grid & { pivot_row: number; m
  *  them, their corners darkened where other blocks close them in (AO). */
 export function voxelMesh(blocks: ReadonlyMap<string, number>): MeshData {
   const position: number[] = [], normal: number[] = [], colour: number[] = [], index: number[] = [];
-  // Each block is asked after many times (a neighbour's faces, their corners): as numbers, which is far quicker
-  // than making a key of text for every question. A model is well inside 1,000 blocks each way.
-  const R = 1024, key = (x: number, y: number, z: number) => ((x + R) * 2 * R + (y + R)) * 2 * R + (z + R);
-  const list: [number, number, number, number][] = [], filled = new Set<number>();
-  for (const [k, c] of blocks) { const [x, y, z] = k.split(',').map(Number); list.push([x, y, z, c]); filled.add(key(x, y, z)); }
-  const has = (x: number, y: number, z: number) => filled.has(key(x, y, z));
+  // Each block is asked after many times (a neighbour's faces, their corners): from a grid of the box round them all,
+  // with a margin of one, which is far quicker than a key of text for every question.
+  const list: number[] = [];
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const [k, c] of blocks) {
+    const a = k.indexOf(','), b = k.indexOf(',', a + 1), x = +k.slice(0, a), y = +k.slice(a + 1, b), z = +k.slice(b + 1);
+    list.push(x, y, z, c);
+    if (x < x0) x0 = x; if (y < y0) y0 = y; if (z < z0) z0 = z; if (x > x1) x1 = x; if (y > y1) y1 = y; if (z > z1) z1 = z;
+  }
+  const gx = x1 - x0 + 3, gy = y1 - y0 + 3, gz = z1 - z0 + 3, grid = new Uint8Array(list.length ? gx * gy * gz : 0);
+  const at = (x: number, y: number, z: number) => ((x - x0 + 1) * gy + (y - y0 + 1)) * gz + (z - z0 + 1);
+  for (let i = 0; i < list.length; i += 4) grid[at(list[i], list[i + 1], list[i + 2])] = 1;
+  const has = (x: number, y: number, z: number) => grid[at(x, y, z)] === 1;
   const hidden = [0, 0, 0, 0];
-  for (const [x, y, z, c] of list) {
-    const rgb = linear(c);
+  for (let b = 0; b < list.length; b += 4) {
+    const x = list[b], y = list[b + 1], z = list[b + 2], rgb = linear(list[b + 3]);
     for (const [n, p] of FACES) {
       const ox = x + n[0], oy = y + n[1], oz = z + n[2]; // the place the face looks out on
       if (has(ox, oy, oz)) continue;

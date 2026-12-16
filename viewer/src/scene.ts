@@ -389,9 +389,12 @@ export class Scene {
   private apron(): Mesh {
     const m = this.model.map, span = Math.hypot(m.width, m.height), y = -GROUND_TOP / TSUB, STEPS = 6;
     const clear = linear(this.biome.clear), ground = linear(this.biome.ground[2]);
-    const tone = (k: number, fade: number) => ground.map((g, i) => g * k * (1 - fade) + clear[i] * fade);
+    // The ground's own hue, as dark as the night beyond: as bright (in linear light) as `light` asks, whatever the
+    // biome, so that snow does not glow round the map and dark meadow does not vanish.
+    const lum = Math.max(1e-4, 0.2126 * ground[0] + 0.7152 * ground[1] + 0.0722 * ground[2]);
+    const tone = (light: number, fade: number) => ground.map((g, i) => (g * light) / lum * (1 - fade) + clear[i] * fade);
     // Out from the foot: its shade, the ground as far as a few cells, then away into the backdrop.
-    const rings: [number, number[]][] = [[0, tone(0.16, 0.2)], [0.8, tone(0.34, 0.25)], [4, tone(0.3, 0.45)], [span * 0.2, tone(0.24, 0.82)], [span * 0.55, clear], [span * 3, clear]];
+    const rings: [number, number[]][] = [[0, tone(0.012, 0.2)], [0.8, tone(0.034, 0.25)], [4, tone(0.03, 0.45)], [span * 0.2, tone(0.024, 0.82)], [span * 0.55, clear], [span * 3, clear]];
     // Round the map's corners, and straight along its sides: each point as the corner it hangs from and the way it lies.
     const corners: [number, number, number][] = [[m.width, 0, -Math.PI / 2], [m.width, m.height, 0], [0, m.height, Math.PI / 2], [0, 0, Math.PI]];
     const outline = corners.flatMap(([cx, cz, from]) => Array.from({ length: STEPS + 1 }, (_, k) => { const a = from + (k / STEPS) * (Math.PI / 2); return [cx, cz, Math.cos(a), Math.sin(a)]; }));
