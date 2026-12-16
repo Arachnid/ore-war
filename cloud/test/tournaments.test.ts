@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { EarlierPage, Fixture, FixturesPage, ModelTournamentsPage, TournamentView, TournamentsPage } from '../../src/server/api';
 import { monthOf, tournamentName } from '../../src/server/tournament';
 import type { Env } from '../src/env';
-import { runTournaments } from '../src/tournaments';
+import { runTournaments, tournamentContextOf } from '../src/tournaments';
 import { BASE, E, app, asAdmin, cleanUp, get } from './helpers';
 
 afterEach(async () => {
@@ -132,7 +132,17 @@ describe('playing one', () => {
     expect(final).toMatchObject({ label: 'Final', a: after.standings[0].model, b: after.standings[1].model });
     const [finalFixture] = await queued();
     expect((await requestOf(finalFixture.id)).commentary).toMatchObject({ model: 'anthropic/claude-opus-5.5' });
-    await played(finalFixture, await finished(final.a, final.b!, final.b));
+    // The final's commentary is told where it stands: by its game as it starts, by its match afterwards.
+    const sides = [{ name: 'Alpha', model: final.a }, { name: 'Beta', model: final.b }];
+    const told = await tournamentContextOf(ENV, sides, Date.now(), { game: final.id });
+    expect(told).toMatchObject({ name: t.name, description: 'For the tests', stage: 'Final', stakes: `The winner takes the ${t.name}.` });
+    expect(told!.sides.map((x) => [x.faction, x.won + x.lost + x.drew, x.rank])).toEqual([['Alpha', 1, expect.any(Number)], ['Beta', 1, expect.any(Number)]]);
+    expect(told!.table).toHaveLength(4);
+    const fm = await finished(final.a, final.b!, final.b);
+    await played(finalFixture, fm);
+    await runTournaments(ENV, now + 4 * MIN + 30_000);
+    expect(await tournamentContextOf(ENV, sides, Date.now(), { match: fm })).toEqual(told);
+    expect(await tournamentContextOf(ENV, sides, Date.now(), { match: 'nosuchmatch00000' })).toBeNull();
     await runTournaments(ENV, now + 5 * MIN);
     after = await view(t);
     expect(after).toMatchObject({ status: 'done', winner: final.b, runnerUp: final.a, upcoming: [] });

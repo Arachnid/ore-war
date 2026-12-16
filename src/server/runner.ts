@@ -483,7 +483,7 @@ export class Runner {
   private async script(c: NonNullable<ValidMatch['commentary']>, replay: Uint8Array, status: CommentaryStatus, price: Price | undefined): Promise<void> {
     status.lines = 0;
     try {
-      const w = await writeLines({ replay: parseReplay(replay), notes: this.notesFile!, shots: this.shotsFile!, adapter: this.commentator!, model: c.model, price, form: c.form });
+      const w = await writeLines({ replay: parseReplay(replay), notes: this.notesFile!, shots: this.shotsFile!, adapter: this.commentator!, model: c.model, price, form: c.form, tournament: c.tournament });
       if (w.usd !== null && status.usd !== null) status.usd += w.usd;
       if (!w.file) { status.scriptMessage = `the writers' room wrote no lines: ${this.scrub(w.error ?? 'no script').slice(0, 200)}`; return; }
       this.shotsFile = w.file;

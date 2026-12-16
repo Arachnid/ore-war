@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { FORM_LIMITS, formText, readForm, type Form } from '../src/commentary/form';
+import { FORM_LIMITS, TOURNAMENT_LIMITS, formText, readForm, readTournament, tournamentText, type Form } from '../src/commentary/form';
 import type { NotesFile } from '../src/commentary/notes';
 import type { ShotsFile } from '../src/commentary/shots';
 import { writersPrompt } from '../src/commentary/writers';
@@ -71,4 +71,32 @@ describe("the form guide in the writers' room", () => {
     expect(without).not.toContain('form guide');
   });
 
+});
+
+describe('the tournament a match is part of', () => {
+  it('keeps what holds together from untrusted JSON, cut to size, and says it for the writers', () => {
+    expect(readTournament(null)).toBeNull();
+    expect(readTournament({ name: 'Cup' })).toBeNull(); // no stage
+    const t = readTournament({
+      name: 'Open Weights Cup Dec 2026', stage: 'Final', description: 'x'.repeat(500), format: 'Four models.', stakes: 'The winner takes the cup.', extra: 1,
+      table: [{ name: 'GLM', won: 3, lost: 0, drew: 0 }, { name: 'bad', won: -1, lost: 0, drew: 0 }, 'junk'],
+      sides: [
+        { faction: 'GLM', rank: 1, won: 3, lost: 0, drew: 1, games: [{ stage: 'Round 1', opponent: 'Kimi', result: 'won' }, { stage: 'Round 2', opponent: null, result: 'bye' }, { stage: 'Round 3', opponent: 'X', result: 'crushed' }, { stage: 'Round 3', result: 'won' }] },
+        { faction: 'Muse', rank: null, won: 0, lost: 0, drew: 0, games: [] },
+        { faction: 'No record' },
+      ],
+    })!;
+    expect(t.description).toHaveLength(TOURNAMENT_LIMITS.description);
+    expect(t.table).toEqual([{ name: 'GLM', won: 3, lost: 0, drew: 0 }]);
+    expect(t.sides.map((s) => [s.faction, s.rank, s.games.length])).toEqual([['GLM', 1, 2], ['Muse', null, 0]]);
+    expect(t).not.toHaveProperty('extra');
+    const text = tournamentText(t);
+    expect(text).toContain('This match is the Final of the Open Weights Cup Dec 2026.');
+    expect(text).toContain('How it runs: Four models.\n\nWhat this match decides: The winner takes the cup.');
+    expect(text).toContain('  1. GLM: 3 won, 0 lost');
+    expect(text).toContain('GLM in this tournament so far: 3 won, 0 lost, 1 drawn, 1st in the standings.\n  - Round 1: beat Kimi\n  - Round 2: a bye');
+    expect(text).toContain('Muse in this tournament so far: this is its first game.');
+    expect(tournamentText({ ...t, table: [], format: '', stakes: '', sides: [{ faction: 'A', rank: 2, won: 1, lost: 1, drew: 1, games: [{ stage: 'Round 1', opponent: 'B', result: 'walkover' }, { stage: 'Round 2', opponent: 'C', result: 'lost' }, { stage: 'Round 3', opponent: 'D', result: 'drew' }] }] }))
+      .toContain('No game of the tournament had been decided before this one.\n\nA in this tournament so far: 1 won, 1 lost, 1 drawn, 2nd in the standings.\n  - Round 1: won: B withdrew\n  - Round 2: lost to C\n  - Round 3: drew with D');
+  });
 });

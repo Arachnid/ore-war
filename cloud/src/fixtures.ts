@@ -13,7 +13,7 @@ import { BadRequest, readLimitedJson, validateCreate } from './validate';
 
 type Request_ = MatchRequest & { seed: number; spendCapUsd: number };
 /** How the Worker starts a match: the id on success; otherwise the status and words `POST /api/matches` would answer. */
-export type StartMatch = (match: Request_, isPublic: boolean) => Promise<{ ok: true; id: string } | { ok: false; status: number; error: string; busy?: boolean }>;
+export type StartMatch = (match: Request_, isPublic: boolean, tournamentGame?: string | null) => Promise<{ ok: true; id: string } | { ok: false; status: number; error: string; busy?: boolean }>;
 
 interface Row {
   id: string; created: number; run_at: number; status: FixtureStatus; request: string; public: number;
@@ -123,7 +123,7 @@ export async function runDueFixtures(env: Env, now: number, start: StartMatch): 
       // A fixture on "random-2p" plays a random map picked now, with a seed of its own.
       const asked = JSON.parse(row.request) as Request_;
       const { request, isPublic } = validateCreate({ ...asked, map: freshMap(asked.map), public: row.public === 1 }, limitsOf(env));
-      result = await start(request, isPublic);
+      result = await start(request, isPublic, row.tournament_game ?? null);
     } catch (e) {
       result = { ok: false, status: e instanceof BadRequest ? 400 : 500, error: e instanceof BadRequest ? e.message : 'the match could not be started' };
     }

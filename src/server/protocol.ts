@@ -1,7 +1,7 @@
 // The runner service's wire contract: what POST /match takes and what GET /events sends.
 // Types and constants only, with nothing from Node, so the Worker and the viewer can import this file.
 import type { Budgets, CommentaryBudgets } from '../config';
-import type { Form } from '../commentary/form';
+import type { Form, TournamentContext } from '../commentary/form';
 import type { AgentActivity } from '../harness/live';
 import type { PrepFile } from '../harness/prep-file';
 import type { Usage } from '../harness/spend';
@@ -59,6 +59,8 @@ export interface CommentaryRequest {
   budgets?: Partial<CommentaryCaps>;
   /** Each contestant's history, for the writers' room. Set by the site from its own records, never taken from a request. */
   form?: Form[];
+  /** For a tournament game: which tournament, which game, and the contestants' records in it. Set by the site, as `form` is. */
+  tournament?: TournamentContext;
   /** On a match request: write the commentary only if the finished match's interest score (0-100,
    *  src/commentary/interest.ts) reaches this. Left out or 0: always, as the match ends. The site handles it; the
    *  runner never sees it. */

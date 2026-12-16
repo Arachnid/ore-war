@@ -14,6 +14,7 @@
 //   started, is played again with the same pairing. A withdrawn model plays no more: its unplayed games are dropped
 //   and its opponent is given the game.
 
+import type { TournamentContext, TournamentGame, TournamentSide } from '../commentary/form';
 export type TournamentStatus = 'scheduled' | 'running' | 'paused' | 'done' | 'cancelled';
 export type Stage = 'prior' | 'swiss' | 'playoff';
 /** `waiting`: known, not yet started. `scheduled`: its fixture is queued. `live`: its match is under way.
@@ -407,4 +408,67 @@ export function commentaryFor(plan: CommentaryPlan, stage: Stage): { model: stri
   if (plan === 'none') return null;
   if (stage === 'playoff' || plan === 'all') return { model: TOURNAMENT_COMMENTATOR };
   return plan === 'seam' ? { model: TOURNAMENT_COMMENTATOR, minInterest: SEAM_INTEREST } : null;
+}
+
+// ---- What the commentary is told ---------------------------------------------------------------------------------
+
+const stageOrder = (g: Pick<Game, 'stage' | 'round'>): number => (g.stage === 'prior' ? 0 : g.stage === 'swiss' ? 1 : 2) * 1000 + g.round;
+
+/**
+ * Where game `gameId` stands in its tournament, for the writers' room (src/commentary/form.ts): the stage, what it
+ * decides, the standings and each contestant's games so far. Only games decided before `before` (the match's start)
+ * count, so a commentary written later still knows only what was known as the match began: a game with a match
+ * counts if that match finished before then (`finishedAt`), one without (a bye, a walkover) if its round came first.
+ * `factions` are the match's sides, so the contestants are named as in the match; others by `labels`.
+ */
+export function matchContext(
+  t: Tournament, gameId: string, before: number, finishedAt: ReadonlyMap<string, number>,
+  factions: readonly { name: string; model?: string | null }[], labels: ReadonlyMap<string, string> = new Map(),
+  values: ReadonlyMap<string, ReadonlyMap<string, number>> = new Map(),
+): TournamentContext | null {
+  const game = t.games.find((g) => g.id === gameId);
+  if (!game || game.b === null) return null;
+  const c = t.config, size = c.playoff, label = (g: Pick<Game, 'stage' | 'round'>) => stageLabel(g, size);
+  const named = new Map(factions.filter((f) => f.model).map((f) => [f.model!, f.name]));
+  const nameOf = (m: string) => named.get(m) ?? labels.get(m) ?? m.split('/').pop() ?? m;
+  const earlier = t.games.filter((g) => g.id !== game.id && (g.status === 'done' || g.status === 'dropped')
+    && (g.matchId ? (finishedAt.get(g.matchId) ?? Infinity) < before : stageOrder(g) < stageOrder(game)));
+  const table = standings({ ...t, games: earlier }, values);
+  const any = table.some((r) => r.played > 0);
+
+  const rounds = c.rounds, names = Array.from({ length: playoffRounds(size) }, (_, i) => playoffLabel(i + 1, size).toLowerCase().replace(/-final$/, '-finals').replace(/^final$/, 'the final'));
+  const format = `${c.entrants.length} models. ${rounds ? `${rounds} Swiss round${rounds === 1 ? '' : 's'}: each round pairs models on the same record that have not met yet. ` : ''}`
+    + (size ? `Then the top ${size} play knockout playoffs (${names.join(', then ')}); a drawn playoff game is played again.` : 'No playoffs: whoever leads after the Swiss rounds wins.');
+  let stakes: string;
+  if (game.stage === 'playoff') {
+    const left = playoffRounds(size) - game.round;
+    stakes = left <= 0 ? `The winner takes the ${t.name}.` : `Knockout: the winner goes through to the ${playoffLabel(game.round + 1, size).toLowerCase()}, the loser is out.`;
+  } else if (game.stage === 'swiss') {
+    const last = game.round >= rounds;
+    stakes = size
+      ? `${last ? 'The last Swiss round' : `Swiss round ${game.round} of ${rounds}`}: ${last ? 'after it' : `after round ${rounds}`} the top ${size} go through to the playoffs.`
+      : `${last ? 'The last round' : `Round ${game.round} of ${rounds}`}: ${last ? 'whoever leads after it wins the tournament' : `whoever leads after round ${rounds} wins the tournament`}.`;
+  } else stakes = 'Played before the tournament began, and counted as one of its Swiss games.';
+
+  const sides: TournamentSide[] = [];
+  for (const model of [game.a, game.b]) {
+    const games: TournamentGame[] = [];
+    for (const g of [...earlier].sort((x, y) => stageOrder(x) - stageOrder(y))) {
+      if (g.a !== model && g.b !== model) continue;
+      const other = g.a === model ? g.b : g.a;
+      const result: TournamentGame['result'] | null = g.b === null ? 'bye' : g.status === 'dropped' ? (g.winner === model ? 'walkover' : null) : g.winner === null ? 'drew' : g.winner === model ? 'won' : 'lost';
+      if (result) games.push({ stage: label(g), opponent: other === null ? null : nameOf(other), result });
+    }
+    const row = table.find((r) => r.model === model);
+    sides.push({
+      faction: nameOf(model), rank: any && row && row.played ? row.rank : null,
+      won: games.filter((g) => g.result === 'won' || g.result === 'bye' || g.result === 'walkover').length,
+      lost: games.filter((g) => g.result === 'lost').length, drew: games.filter((g) => g.result === 'drew').length, games,
+    });
+  }
+  return {
+    name: t.name, ...(t.series.description ? { description: t.series.description } : {}), stage: label(game), format, stakes,
+    table: any ? table.filter((r) => !r.withdrawn).map((r) => ({ name: nameOf(r.model), won: r.wins + r.byes, lost: r.losses, drew: r.draws })) : [],
+    sides,
+  };
 }

@@ -10,6 +10,7 @@ import { makePoster, produce } from './studio';
 import { taglineOf } from '../../src/commentary/tagline';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from './runner';
 import { buildForm } from './form';
+import { tournamentContextOf } from './tournaments';
 import type { MatchFaction } from '../../src/server/api';
 
 /** How often the runner is asked how the commentary stands. */
@@ -43,7 +44,11 @@ export async function startAfterword(env: Env, id: string, c: CommentaryRequest)
   if (row.status !== 'done' || !row.replay_key) return { ok: false, status: 409, error: 'only a finished match with a replay can have a commentary afterwards' };
   if (row.commentary === 'running') return { ok: false, status: 409, error: 'a commentary on this match is already being written' };
   delete c.minInterest;
-  c.form = await buildForm(env, JSON.parse(row.factions) as MatchFaction[], row.created, id).catch(() => []);
+  const factions = JSON.parse(row.factions) as MatchFaction[];
+  c.form = await buildForm(env, factions, row.created, id).catch(() => []);
+  // A tournament game's commentary knows where it stood in the tournament as the match began, not what came after.
+  const tournament = await tournamentContextOf(env, factions, row.created, { match: id });
+  if (tournament) c.tournament = tournament; else delete c.tournament;
   return env.JOBS.get(env.JOBS.idFromName(id)).start(id, row.replay_key, c);
 }
 

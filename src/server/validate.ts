@@ -8,7 +8,7 @@ import { generateMap, parseRandomMapName } from '../sim/mapgen';
 import type { MapFile } from '../sim/types';
 import { MODEL_ID } from '../harness/adapters/gateway';
 import type { PrepFile } from '../harness/prep-file';
-import { readForm } from '../commentary/form';
+import { readForm, readTournament } from '../commentary/form';
 import { LIMITS, type CommentaryCaps, type CommentaryRequest, type DevBoxRef, type FactionRequest } from './protocol';
 
 /** A request the runner will not serve. The message goes to the caller. */
@@ -39,7 +39,7 @@ function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string): 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'none'];
 const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort', 'box'];
 const BUDGET_KEYS = Object.keys(DEFAULT_BUDGETS) as (keyof Budgets)[];
-const COMMENTARY_KEYS = ['model', 'effort', 'budgets', 'form'];
+const COMMENTARY_KEYS = ['model', 'effort', 'budgets', 'form', 'tournament'];
 const CAP_KEYS = Object.keys(LIMITS.commentary.max) as (keyof CommentaryCaps)[];
 
 const NO_GATEWAY = 'this server has no AI Gateway set, so only scripted factions can play here, and no commentary can be written';
@@ -94,6 +94,7 @@ function checkCommentary(c: unknown, o: ValidateOptions): NonNullable<ValidMatch
   return {
     model: c.model as string, budgets, ...(c.effort !== undefined ? { effort: c.effort as string } : {}),
     ...(c.form !== undefined ? { form: readForm(c.form) } : {}),
+    ...(readTournament(c.tournament) ? { tournament: readTournament(c.tournament)! } : {}),
   };
 }
 
