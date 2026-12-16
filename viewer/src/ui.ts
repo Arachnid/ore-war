@@ -15,7 +15,7 @@ import { type Scene } from './scene';
 import type { SightNow } from './sight';
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
-const FACING = ['north', 'east', 'south', 'west'];
+const FACING = ['north', 'east', 'south', 'west', 'north-east', 'south-east', 'south-west', 'north-west'];
 const FEED_LINES = 40;
 const RADIO_LINES = 60;
 

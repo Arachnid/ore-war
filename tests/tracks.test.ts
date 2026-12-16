@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PALETTES } from '../viewer/src/biomes';
 import { TSUB } from '../viewer/src/terrain';
-import { CHECKPOINT, E, N, NONE, S, Tracks, W, cellMark, wear } from '../viewer/src/tracks';
+import { CHECKPOINT, E, N, NE, NONE, NW, S, SE, SW, Tracks, W, cellMark, wear } from '../viewer/src/tracks';
 
 /** Frames of one bot (id 1) at the cells given, and a base (id 0) that never moves. */
 function frames(path: [number, number][]) {
@@ -50,6 +50,14 @@ describe('cellMark', () => {
     expect(grid(cellMark(W, S, true))).toEqual(['##..', '..#.', '...#', '#..#']);
     expect(grid(cellMark(W, S, true, true))).toEqual(['....', '#...', '.#..', '#.#.']);
   });
+  it('draws diagonal steps from corner to corner, and bends between a side and a corner through the middle', () => {
+    expect(grid(cellMark(SW, NE, false))).toEqual(['..##', '.###', '###.', '##..']);
+    expect(grid(cellMark(NW, SE, false))).toEqual(['##..', '###.', '.###', '..##']);
+    expect(grid(cellMark(SW, NE, true))).toEqual(['..#.', '.#.#', '#.#.', '.#..']);
+    expect(grid(cellMark(W, NE, false))).toEqual(['..##', '####', '##..', '....']);
+    expect(grid(cellMark(SW, NONE, false))).toEqual(['....', '.##.', '###.', '##..']);
+    expect(cellMark(NE, SW, false)).toEqual(cellMark(SW, NE, false));
+  });
   it('turns each way differently, and the same either way round', () => {
     const turns = [[N, E], [E, S], [S, W], [W, N]].map(([a, b]) => cellMark(a, b, false).join());
     expect(new Set(turns).size).toBe(4);
@@ -66,6 +74,18 @@ describe('Tracks', () => {
     expect(cell(t, 3, 1)).toEqual(once(cellMark(W, E, false)));
     expect(cell(t, 4, 1)).toEqual(once(cellMark(W, NONE, false)));
     expect(cell(t, 5, 1)).toEqual({});
+  });
+
+  it('follows diagonal steps (rules.diagonal) through the corners of the cells', () => {
+    const t = new Tracks(frames([[1, 4], [2, 3], [3, 2], [3, 1]]), W6, H6);
+    t.to(3);
+    expect(cell(t, 1, 4)).toEqual(once(cellMark(NONE, NE, false)));
+    expect(cell(t, 2, 3)).toEqual(once(cellMark(SW, NE, false)));
+    expect(cell(t, 3, 2)).toEqual(once(cellMark(SW, N, false)));
+    expect(cell(t, 3, 1)).toEqual(once(cellMark(S, NONE, false)));
+    expect(cell(t, 2, 4)).toEqual({}); // nothing on the cells the corner is shared with
+    t.to(0);
+    expect(total(t)).toBe(cellMark(NONE, NONE, false).length);
   });
 
   it('curves round a single turn, and draws a zigzag as a diagonal', () => {

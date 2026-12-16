@@ -3,7 +3,9 @@
 //
 // The ground's picture has TSUB texels to a cell. Each cell a bot drives through is marked by the side it came in by
 // and the side it went out by: straight across, round a curve where it turned, and straight from corner to corner
-// along a run of alternating turns (a zigzag of cells reads as one diagonal track). Bots turn on the spot, but tracks
+// along a run of alternating turns (a zigzag of cells reads as one diagonal track). A diagonal step (rules.diagonal)
+// leaves and enters a cell by a corner, so a run of them is one straight track from corner to corner, and a bend
+// between a side and a corner is a curve through the middle of the cell. Bots turn on the spot, but tracks
 // that bend read as vehicles and show which way each went. The cell a bot is in now is marked from the side it came
 // in by to its middle; when it leaves, that half mark gives way to the whole one. How the counts show is the biome's
 // (BiomePalette.track): snow takes a mark from the first pass, grass and sand only wear once the same way has been
@@ -25,13 +27,36 @@ export function wear(passes: number, look: TrackLook): number {
   return look.most * Math.min(1, (passes - look.from + 1) / (look.full - look.from + 1));
 }
 
-/** Sides of a cell: north (y - 1), east, south, west; NONE for a bot that has not come in from anywhere. */
-export const N = 0, E = 1, S = 2, W = 3, NONE = 4;
-const OPPOSITE = [S, W, N, E, NONE];
+/** Ways out of a cell, numbered as the game's directions: the sides north (y - 1), east, south, west, then the corners
+ *  north-east, south-east, south-west, north-west; NONE for a bot that has not come in from anywhere. */
+export const N = 0, E = 1, S = 2, W = 3, NE = 4, SE = 5, SW = 6, NW = 7, NONE = 8;
+const OPPOSITE = [S, W, N, E, SW, NW, NE, SE, NONE];
+/** The step to the next cell out of each way. */
+const STEP = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 const T = TSUB;
-/** The middle of each side, in texels from the cell's north-west corner. */
-const MID = [[T / 2, 0], [T, T / 2], [T / 2, T], [0, T / 2]];
-const corner = (a: number, b: number) => a !== NONE && b !== NONE && a !== b && OPPOSITE[a] !== b;
+/** Where each way meets the cell's edge, in texels from its north-west corner: a side's middle, or a corner. */
+const MID = [[T / 2, 0], [T, T / 2], [T / 2, T], [0, T / 2], [T, 0], [T, T], [0, T], [0, 0]];
+const isSide = (a: number) => a < 4;
+/** In by one side and out by another at right angles to it: a turn about the corner between them. */
+const corner = (a: number, b: number) => isSide(a) && isSide(b) && a !== b && OPPOSITE[a] !== b;
+/** Distance from (x, y) to the segment from (ax, ay) to (bx, by). */
+function toSegment(x: number, y: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax, vy = by - ay, l = vx * vx + vy * vy;
+  const t = l ? Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / l)) : 0;
+  return Math.hypot(x - ax - t * vx, y - ay - t * vy);
+}
+/** Distance from (x, y) to the curve from way a's edge point to way b's, bending through the cell's middle. */
+function toBend(x: number, y: number, a: number, b: number): number {
+  const [ax, ay] = MID[a], [bx, by] = MID[b], c = T / 2;
+  let d = Infinity, px = ax, py = ay;
+  for (let i = 1; i <= 16; i++) {
+    const t = i / 16, u = 1 - t;
+    const qx = u * u * ax + 2 * u * t * c + t * t * bx, qy = u * u * ay + 2 * u * t * c + t * t * by;
+    d = Math.min(d, toSegment(x, y, px, py, qx, qy));
+    px = qx; py = qy;
+  }
+  return d;
+}
 
 /**
  * The texels of one cell (as row * TSUB + column) marked by a way in by side `a` and out by side `b` (either may be
@@ -42,16 +67,23 @@ export function cellMark(a: number, b: number, treads: boolean, diagonal = false
   const out: number[] = [];
   // Treads on a diagonal are closer together: texels lie whole steps of 1/√2 from it, so the lines that join up from
   // cell to cell are the ones either side of its middle.
-  const on = (d: number) => (!treads ? d < T / 4 : diagonal && corner(a, b) ? d >= T / 8 && d < T / 4 : d >= T / 4 && d < T / 2);
+  const slant = (diagonal && corner(a, b)) || (a >= 4 && a < NONE && OPPOSITE[a] === b);
+  const on = (d: number) => (!treads ? d < T / 4 : slant ? d >= T / 8 && d < T / 4 : d >= T / 4 && d < T / 2);
   for (let r = 0; r < T; r++) for (let c = 0; c < T; c++) {
     const x = c + 0.5, y = r + 0.5;
     let d = Infinity;
     if (a === NONE && b === NONE) d = Infinity;
-    else if (a === NONE || b === NONE || a === b) {
+    else if ((a === NONE || b === NONE || a === b) && !isSide(a === NONE ? b : a)) {
+      // From a corner to the cell's middle.
+      const [mx, my] = MID[a === NONE ? b : a];
+      d = toSegment(x, y, mx, my, T / 2, T / 2);
+    } else if (a === NONE || b === NONE || a === b) {
       // From one side's middle to the cell's middle.
       const s = a === NONE ? b : a, [mx, my] = MID[s], ns = s === N || s === S;
       if ((ns ? Math.abs(y - my) : Math.abs(x - mx)) < T / 2) d = ns ? Math.abs(x - T / 2) : Math.abs(y - T / 2);
-    } else if (OPPOSITE[a] === b) d = a === N || a === S ? Math.abs(x - T / 2) : Math.abs(y - T / 2);
+    } else if (OPPOSITE[a] === b && !isSide(a)) d = toSegment(x, y, MID[a][0], MID[a][1], MID[b][0], MID[b][1]);
+    else if (OPPOSITE[a] === b) d = a === N || a === S ? Math.abs(x - T / 2) : Math.abs(y - T / 2);
+    else if (!isSide(a) || !isSide(b)) d = toBend(x, y, a, b);
     else if (diagonal) {
       const [ax, ay] = MID[a], [bx, by] = MID[b];
       d = Math.abs((bx - ax) * (ay - y) - (ax - x) * (by - ay)) / Math.hypot(bx - ax, by - ay);
@@ -64,7 +96,7 @@ export function cellMark(a: number, b: number, treads: boolean, diagonal = false
   return out;
 }
 
-const key = (a: number, b: number, diagonal: boolean) => (a * 5 + b) * 2 + (diagonal ? 1 : 0);
+const key = (a: number, b: number, diagonal: boolean) => (a * (NONE + 1) + b) * 2 + (diagonal ? 1 : 0);
 const MARKS: number[][][] = [false, true].map((treads) => {
   const t: number[][] = [];
   for (let a = 0; a <= NONE; a++) for (let b = 0; b <= NONE; b++) for (const g of [false, true]) t[key(a, b, g)] = cellMark(a, b, treads, g);
@@ -130,9 +162,12 @@ export class Tracks {
       const id = r[0], x = r[3], y = r[4], b = this.bots.get(id);
       if (!b) { this.bots.set(id, { x, y, in: NONE, last: null }); continue; }
       if (b.x === x && b.y === y) continue;
-      const dx = Math.sign(x - b.x), dy = Math.sign(y - b.y), n = Math.abs(x - b.x) + Math.abs(y - b.y);
-      if (n > 3 || (dx && dy)) { Object.assign(b, { x, y, in: NONE, last: null }); continue; } // put somewhere new, or a jump this cannot draw
-      const out = dx > 0 ? E : dx < 0 ? W : dy > 0 ? S : N;
+      const ax = Math.abs(x - b.x), ay = Math.abs(y - b.y), dx = Math.sign(x - b.x), dy = Math.sign(y - b.y);
+      // Steps along one line: straight, or diagonal (rules.diagonal). Anything else was put somewhere new, or is a jump
+      // this cannot draw.
+      const n = Math.max(ax, ay);
+      if (n > 3 || (ax && ay && ax !== ay)) { Object.assign(b, { x, y, in: NONE, last: null }); continue; }
+      const out = STEP.findIndex(([sx, sy]) => sx === dx && sy === dy);
       for (let s = 0; s < n; s++) this.leave(b, out, changed);
     }
   }
@@ -150,7 +185,7 @@ export class Tracks {
     const here: Passed = { x: b.x, y: b.y, in: b.in, out, diagonal };
     this.mark({ x: b.x, y: b.y, in: b.in, out: NONE, diagonal: false }, -1, changed); // the half mark gives way...
     this.mark(here, 1, changed);                                                        // ...to the whole way through
-    b.x += out === E ? 1 : out === W ? -1 : 0; b.y += out === S ? 1 : out === N ? -1 : 0;
+    b.x += STEP[out][0]; b.y += STEP[out][1];
     b.in = OPPOSITE[out]; b.last = here;
     this.mark({ x: b.x, y: b.y, in: b.in, out: NONE, diagonal: false }, 1, changed);
   }
