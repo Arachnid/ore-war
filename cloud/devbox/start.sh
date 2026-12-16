@@ -27,7 +27,7 @@ PORT=${OREWAR_BOX_PORT:-4096}
 MODEL=${OREWAR_MODEL:?the box needs OREWAR_MODEL}
 AI_URL=${OREWAR_AI_URL:-http://ai.internal/v1}
 export OPENCODE_CONFIG="${OREWAR_OPENCODE_CONFIG:-/tmp/orewar-opencode.json}"
-MODEL="$MODEL" AI_URL="$AI_URL" GAME_SRC="$GAME_SRC" node -e '
+MODEL="$MODEL" AI_URL="$AI_URL" GAME_SRC="$GAME_SRC" WORK="$WORK" node -e '
   const fs = require("fs"), m = process.env.MODEL, src = process.env.GAME_SRC;
   let windows = {};
   try { windows = JSON.parse(fs.readFileSync(`${src}/src/harness/catalogue-context.json`, "utf8")); } catch {}
@@ -44,7 +44,16 @@ MODEL="$MODEL" AI_URL="$AI_URL" GAME_SRC="$GAME_SRC" node -e '
     permission: { edit: "allow", bash: "allow", external_directory: "allow", read: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" },
     // Tools no agent here uses, left out of every model call (about 1,400 tokens each, measured on OpenCode 1.19.6):
     // task starts subagents, which would spend the match budget unseen, and skill has no skills to load.
-    tools: { task: false, skill: false } };
+    tools: { task: false, skill: false },
+    // The system prompt OpenCode brings (1.19.6: 4,000 to 15,000 characters, picked by the name of the model) is written for a
+    // coding assistant with a user at the keyboard: keep answers under four lines, commit only when asked, run the
+    // linter. Our agent prompt replaces it whole (src/devbox/opencode-prompt.md). OpenCode adds its <env> lines after.
+    // The title agent is off: before the first reply in a session it sent the whole first message (the rulebook, at
+    // a setup) to the model once more, with nothing from the cache, to name the session, which nobody reads.
+    agent: { build: { prompt: fs.readFileSync(`${src}/src/devbox/opencode-prompt.md`, "utf8").trim() }, title: { disable: true } },
+    // The AGENTS.md of the box, by its full path: OPENCODE_DISABLE_PROJECT_CONFIG (Dockerfile), which keeps a config in the
+    // repository from changing the harness, also stops OpenCode reading the AGENTS.md in the repository by itself.
+    instructions: [`${process.env.WORK}/AGENTS.md`] };
   fs.writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)
