@@ -39,8 +39,9 @@ ARG TSX_VERSION=4.23.15
 RUN npm install -g --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" "tsx@${TSX_VERSION}" && npm cache clean --force \
  && rm -rf /tmp/* /tmp/.[!.]*
 COPY --from=bundle /out /opt/ore-war
-# The two game files start.sh reads as they are: OpenCode's plugin and the models' context windows.
+# The game files start.sh reads as they are: OpenCode's plugin and agent prompt, and the models' context windows.
 COPY src/devbox/opencode-plugin.ts /opt/ore-war/src/devbox/opencode-plugin.ts
+COPY src/devbox/opencode-prompt.md /opt/ore-war/src/devbox/opencode-prompt.md
 COPY src/harness/catalogue-context.json /opt/ore-war/src/harness/catalogue-context.json
 COPY cloud/devbox/orewar /usr/local/bin/orewar
 COPY cloud/devbox/start.sh /usr/local/bin/devbox-start

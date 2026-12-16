@@ -78,6 +78,11 @@ describe('a dev box starting', () => {
       expect(cfg.plugin).toEqual([`file://${src}/src/devbox/opencode-plugin.ts`]);
       expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny', external_directory: 'allow', read: 'allow' });
       expect(cfg.tools).toEqual({ task: false, skill: false });
+      // Our own agent prompt in place of OpenCode's coding-assistant one, no title call, and the box's AGENTS.md read
+      // by its full path (project files are off in the image).
+      expect(cfg.agent.build.prompt).toBe(readFileSync(join(__dirname, '../src/devbox/opencode-prompt.md'), 'utf8').trim());
+      expect(cfg.agent.title).toEqual({ disable: true });
+      expect(cfg.instructions).toEqual([join(work, 'AGENTS.md')]);
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
       writeFileSync(join(home, 'scratch.txt'), 'kept\n');

@@ -125,6 +125,14 @@ body.drawers #radio { bottom: 8px; width: min(460px, calc(100% - 16px)); max-hei
 body.drawers.show-radio #radio { display: block; }
 body.drawers.show-feed.chosen #panel, body.drawers.show-feed.show-help #panel,
 body.drawers.show-radio.chosen #panel, body.drawers.show-radio.show-help #panel { max-height: calc(55% - 92px); }
+/* The inspector steps left, out of the way of whichever of Feed, Radio or Agents is open on the right (frame.ts keeps
+   only one of them open). --side is that window's width. On a phone the inspector and the windows shut each other. */
+body.drawers.show-feed #inspector { --side: min(340px, calc(100% - 16px)); }
+body.drawers.show-radio #inspector { --side: min(460px, calc(100% - 16px)); }
+body.drawers.show-agents #inspector { --side: min(460px, 46vw); }
+body.drawers.show-feed #inspector, body.drawers.show-radio #inspector, body.drawers.show-agents #inspector {
+  right: calc(var(--side) + 16px); width: min(600px, calc(100% - var(--side) - 32px));
+}
 #feed-toggle.on, #radio-toggle.on, #help-toggle.on { background: var(--accent) !important; color: #111 !important; border-color: var(--accent) !important; font-weight: 700; }
 body.drawers #resim { left: 196px; }
 /* The notes panel sits on the left: the minimap goes under it. */
