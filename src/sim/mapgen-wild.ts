@@ -23,7 +23,7 @@
 import { Rng } from './rng';
 import { BIOMES, type Biome, type MapFile } from './types';
 import {
-  CHARS, LAND, MIDDLE, ROCK, WATER, addBelts, addForests, addGates, addGroves, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
+  CHARS, LAND, MIDDLE, ROCK, WATER, addBelts, groundMasks, addForests, addGates, addGroves, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
   type Ctx, type PlacedDeposit,
 } from './mapgen-core';
 
@@ -108,7 +108,9 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   const forestBias = terrain(c, style, profile, r);
 
   const placed = placeSites(c, n, r);
-  if (!placed) return null;
+  // Three or four sites spaced far from evenly never come right with deposits and trees (they move the spread a few
+  // hundredths), so give up on them before the costly part.
+  if (!placed || placed.spread > 2 * MAX_SPACING) return null;
   const { sites, outposts } = placed;
   const all = [...sites, ...outposts];
   for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
@@ -124,7 +126,8 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   // foot as it was, or within CONTEST_SLACK steps or CONTEST_SHARE of the nearer walk.
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
   const measure = () => {
-    const steps = sites.map(([x, y]) => walk(W, H, (j) => c.grid[j] === LAND && !blocked.has(j), x, y));
+    const gm = groundMasks(c, blocked);
+    const steps = sites.map(([x, y]) => walk(W, H, gm.stand, x, y, gm.land));
     const spread = spacingSpread(sites.map((_a, i) => sites.map(([x, y]) => steps[i][y * W + x])));
     const gaps = contested.map(({ deposit, sites: who }) => {
       const d = deposits[deposit], v = who.map((s) => stepsTo(W, H, steps[s], d.y * W + d.x));
@@ -305,7 +308,7 @@ export function spacingSpread(d: number[][]): number {
 }
 
 /** Picks n base sites and the outposts beside them: see the comment inside. */
-function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, number][]; outposts: [number, number][] } | null {
+function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, number][]; outposts: [number, number][]; spread: number } | null {
   const { W, H, grid } = c;
   const margin = 6, cx = (W - 1) / 2, cy = (H - 1) / 2, diag = Math.hypot(W, H);
   const [lo, more] = EXTRA_SITES[n] ?? [1, 1];
@@ -342,7 +345,8 @@ function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, numbe
     const g = grid.slice();
     for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
     connect(c, all);
-    const dist = all.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
+    const land = groundMasks(c, new Set()).land;
+    const dist = all.map(([x, y]) => walk(W, H, land, x, y));
     grid.set(g);
     const steps = (i: number, j: number) => dist[i][all[j][1] * W + all[j][0]];
     for (const seats of n >= 3 ? [[...Array(n).keys()]] : subsets(count, n)) {
@@ -361,7 +365,7 @@ function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, numbe
   // The bases in a random order, so that site 0 says nothing either.
   const seats = [...chosen.seats];
   for (let i = seats.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [seats[i], seats[j]] = [seats[j], seats[i]]; }
-  return { sites: seats.map((i) => chosen.all[i]), outposts: chosen.all.filter((_p, i) => !seats.includes(i)) };
+  return { sites: seats.map((i) => chosen.all[i]), outposts: chosen.all.filter((_p, i) => !seats.includes(i)), spread: n === 2 ? 0 : chosen.score };
 }
 
 /** Every way of choosing k of 0..n-1, each in increasing order. */
@@ -480,7 +484,8 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
 export function measureBalance(c: { W: number; H: number; grid: Uint8Array }, sites: [number, number][], deposits: PlacedDeposit[]): Balance {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y));
+  const gm = groundMasks(c, blocked);
+  const dist = sites.map(([x, y]) => walk(W, H, gm.stand, x, y, gm.land));
   const spread = (v: number[]) => { const mean = v.reduce((a, b) => a + b, 0) / v.length; return mean > 0 ? (Math.max(...v) - Math.min(...v)) / mean : 0; };
   const enemy = sites.map((_a, i) => Math.min(...sites.map(([x, y], j) => (j === i ? Infinity : dist[i][y * W + x] < 0 ? Infinity : dist[i][y * W + x]))));
   const access = sites.map((_a, i) => deposits.reduce((sum, d) => {

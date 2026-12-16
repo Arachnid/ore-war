@@ -79,7 +79,7 @@ describe('random map names', () => {
     expect(randomMapName({ seed: 5 })).toBe('random-2p-5');
     expect(generateMap({ seed: 9, factions: 4, biome: 'frost' }).name).toBe('random-4p-9-frost');
     expect(generateMap({ seed: 9, factions: 2, biome: 'mesa', style: 'mirror' }).name).toBe('random-2p-9-mesa-mirror');
-  });
+  }, 120_000); // generates 4-player maps: a few seconds here, but near a minute on a busy CI runner
   it('rejects names that are not random maps', () => {
     for (const n of ['faultline', 'random-5p-1', 'random-2p-', 'random-2p-1-lava', 'random-2p-1234567890', 'random-2p-1-', 'random-3p-1-mirror', 'random-2p-1-mesa-lava', 'random-2p-1-caves-mesa'])
       expect(parseRandomMapName(n), n).toBeNull();
@@ -107,7 +107,7 @@ describe('surveyMap', () => {
     expect(s.unreachableSites).toBe(1);
     expect(s.unreachableDeposits).toBe(1);
     expect(s.cutOffByTrees).toBeGreaterThan(0);
-    expect(s.siteToSiteFelled).toBe(10);
+    expect(s.siteToSiteFelled).toBe(9); // 4.5 to the gap's near side (one diagonal), 2 through it, 2.5 to the site
     expect(s.nearerFelled).toBe(0);
     expect(s.nearestKept).toBe(false); // the ore is nearer once the belt is down
   });

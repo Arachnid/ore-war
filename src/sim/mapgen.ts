@@ -293,7 +293,10 @@ export function surveyMap(m: MapFile): MapSurvey {
   const blocked = new Set(m.deposits.map((d) => d.y * W + d.x));
   const standing = (j: number) => m.rows[Math.floor(j / W)][j % W] === '.' && !blocked.has(j);
   const felled = (j: number) => '.^'.includes(m.rows[Math.floor(j / W)][j % W]) && !blocked.has(j);
-  const toDeposit = (d: Int32Array, dep: { x: number; y: number }) => {
+  // Corners a diagonal step cuts past: terrain only (a deposit does not stop one).
+  const standingCorner = (j: number) => m.rows[Math.floor(j / W)][j % W] === '.';
+  const felledCorner = (j: number) => '.^'.includes(m.rows[Math.floor(j / W)][j % W]);
+  const toDeposit = (d: Float64Array, dep: { x: number; y: number }) => {
     let best = -1;
     for (const [dx, dy] of STEPS) {
       const x = dep.x + dx, y = dep.y + dy;
@@ -304,22 +307,22 @@ export function surveyMap(m: MapFile): MapSurvey {
     return best;
   };
   const siteProfiles = m.sites.map((s) => {
-    const d = walk(W, H, standing, s.x, s.y);
+    const d = walk(W, H, standing, s.x, s.y, standingCorner);
     const dists = m.deposits.map((dep) => ({ dep, steps: toDeposit(d, dep) }));
     const nearest = (kind: string) => Math.min(...dists.filter((x) => x.dep.kind === kind && x.steps >= 0).map((x) => x.steps));
     return { nearestOre: nearest('ore'), nearestCrystal: nearest('crystal'), deposits: dists.map((x) => `${x.dep.kind}${x.dep.amount}:${x.steps}`).sort().join(' ') };
   });
   const fair = siteProfiles.every((p) => p.deposits === siteProfiles[0].deposits);
   const nearestKept = m.sites.every((s) => {
-    const a = walk(W, H, standing, s.x, s.y), b = walk(W, H, felled, s.x, s.y);
+    const a = walk(W, H, standing, s.x, s.y, standingCorner), b = walk(W, H, felled, s.x, s.y, felledCorner);
     const near = m.deposits.map((dep) => ({ felled: toDeposit(b, dep), standing: toDeposit(a, dep) })).sort((x, y) => x.felled - y.felled).slice(0, 3);
     return near.every((n) => n.felled === n.standing);
   });
 
   const s0 = m.sites[0];
-  const d = walk(W, H, standing, s0.x, s0.y), df = walk(W, H, felled, s0.x, s0.y);
+  const d = walk(W, H, standing, s0.x, s0.y, standingCorner), df = walk(W, H, felled, s0.x, s0.y, felledCorner);
   const others = m.sites.slice(1);
-  const nearest = (dd: Int32Array) => Math.min(...others.map((s) => dd[s.y * W + s.x]).filter((v) => v >= 0));
+  const nearest = (dd: Float64Array) => Math.min(...others.map((s) => dd[s.y * W + s.x]).filter((v) => v >= 0));
   let cutOffByTrees = 0, cutOffOpen = 0, rock = 0, water = 0, forest = 0;
   for (let j = 0; j < W * H; j++) {
     const c = m.rows[Math.floor(j / W)][j % W];
