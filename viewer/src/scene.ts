@@ -422,27 +422,60 @@ export class Scene {
       const now = this.cellAt(px, py);
       this.ctl.setCamera(c.x + at.x - now.x, c.y + at.y - now.y, zoom);
     };
+    // Fingers on the map now, by pointer id. Two of them pinch: the gap between them zooms and the point midway
+    // between them moves the ground, keeping the cell first under that point beneath it.
+    const touching = new Map<number, { x: number; y: number }>();
+    let pinch: { gap: number; zoom: number; at: { x: number; y: number } } | null = null;
+    const pair = () => {
+      const [a, b] = [...touching.values()];
+      return { gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     el.addEventListener('pointerdown', (e) => {
+      el.setPointerCapture(e.pointerId);
+      touching.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touching.size >= 2) {
+        // A second finger: a pinch, not a drag or a tap.
+        const p = pair();
+        pinch = { gap: p.gap, zoom: this.ctl.state.camera.zoom, at: this.cellAt(p.x, p.y) };
+        down = null;
+        return;
+      }
       // The right button, or Shift with the left, turns and tilts the camera; the left alone moves the ground.
       const c = this.ctl.state.camera, turn = e.button === 2 || e.shiftKey ? { yaw: c.yaw, tilt: c.tilt } : null;
       down = { x: e.clientX, y: e.clientY, at: this.cellAt(e.clientX, e.clientY), moved: false, turn };
-      el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
+      if (touching.has(e.pointerId)) touching.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && touching.size >= 2) {
+        const p = pair(), zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, pinch.zoom * p.gap / pinch.gap));
+        hold(pinch.at, p.x, p.y, zoom);
+        return;
+      }
       if (!down) return;
       if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) return;
       down.moved = true;
       if (down.turn) this.ctl.setAngle(down.turn.yaw + (e.clientX - down.x) * 0.4, down.turn.tilt + (e.clientY - down.y) * 0.3);
       else hold(down.at, e.clientX, e.clientY, this.ctl.state.camera.zoom);
     });
+    /** A finger lifted (or the press lost): one left after a pinch drags on from where it is, but never taps. */
+    const lift = (e: PointerEvent): boolean => {
+      touching.delete(e.pointerId);
+      if (!pinch) return false;
+      if (touching.size >= 2) { const p = pair(); pinch = { gap: p.gap, zoom: this.ctl.state.camera.zoom, at: this.cellAt(p.x, p.y) }; return true; }
+      pinch = null;
+      const [rest] = [...touching.values()];
+      down = rest ? { x: rest.x, y: rest.y, at: this.cellAt(rest.x, rest.y), moved: true, turn: null } : null;
+      return true;
+    };
     el.addEventListener('pointerup', (e) => {
+      if (lift(e)) return;
       const was = down;
       down = null;
       if (!was || was.moved) return;
       const id = this.pick(e.clientX, e.clientY), deposit = id === null ? this.pickDeposit(e.clientX, e.clientY) : null;
       if (deposit !== null) this.ctl.selectDeposit(deposit); else this.ctl.select(id);
     });
-    el.addEventListener('pointercancel', () => { down = null; });
+    el.addEventListener('pointercancel', (e) => { lift(e); if (!pinch) down = null; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
