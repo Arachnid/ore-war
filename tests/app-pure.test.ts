@@ -278,6 +278,10 @@ describe('the API client', () => {
     await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9' })); }, true);
     expect([url, init.redirect, init.credentials]).toEqual(['/api/admin/matches', 'manual', 'same-origin']);
     await expect(createMatch(req, async () => Response.redirect('https://team.cloudflareaccess.com/login', 302), true)).rejects.toThrow('Only the admin can do this. Sign in at /admin first, then try again.');
+    // A busy model: the match is queued as a fixture, and the answer says what it waits for.
+    const queued = { queued: { id: 'f1', runAt: 5, status: 'scheduled' }, why: 'waiting for lab/m to finish match m8' };
+    expect(await createMatch(req, answer(202, queued), true)).toEqual(queued);
+    await expect(createMatch(req, answer(202, { queued: { id: 'f1' } }), true)).rejects.toThrow(/could not read/);
   });
   it('turns failures into messages that can be shown', async () => {
     const req: MatchRequest = { map: 'x', factions: [] };

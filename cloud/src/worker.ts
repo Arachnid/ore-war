@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, adminStopPath, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, adminStopPath, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type QueuedMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { HARNESS } from '../../src/config';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
@@ -10,11 +10,11 @@ import { accessGate, spendsCredits } from './admin';
 import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSides } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
-import { fixturesApi, runDueFixtures } from './fixtures';
+import { MAX_SCHEDULED, enqueue, fixturesApi, runDueFixtures } from './fixtures';
 import { runTournaments, tournamentContextOf, tournamentsApi } from './tournaments';
 import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
-import { clashMessage, findClash } from './busy';
+import { clashMessage, findClash, queuedAhead } from './busy';
 import { buildForm } from './form';
 import { oembed, withMeta } from './meta';
 import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, overviewStamp, posterStamp } from './studio';
@@ -96,11 +96,19 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
   const body = await readLimitedJson(request, limits.maxBodyBytes);
   const { request: match, isPublic } = validateCreate(body, limits);
   const now = Date.now();
-  // A model has one dev box: a match that needs one another match holds, or will hold before this one can be over, is refused.
-  const clash = await findClash(env, limits, match, now);
-  if (clash) return fail(409, clashMessage(clash));
   // The admin is not rate-limited: Access has already said who they are.
-  if (admin) return started(await startMatch(env, limits, match, isPublic, now));
+  if (admin) {
+    // A model has one dev box: a match that needs one another match holds, or that a match queued earlier is waiting
+    // for, is queued as a fixture due now and starts as soon as its models are free, in turn.
+    const clash = await queuedAhead(env, match, now) ?? await findClash(env, limits, match, now);
+    if (clash) {
+      const why = clashMessage(clash);
+      const fixture = await enqueue(env, match, isPublic, now, now, why);
+      if (!fixture) return fail(409, `${why}, and there are already ${MAX_SCHEDULED} matches scheduled to queue it behind`);
+      return json({ queued: fixture, why } satisfies QueuedMatchResponse, 202);
+    }
+    return started(await startMatch(env, limits, match, isPublic, now));
+  }
 
   // The rate limit: creations from this address in the window, refused ones included.
   const ipHash = await sha256(`${env.IP_HASH_SALT ?? ''}|${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
@@ -727,8 +735,8 @@ async function page(request: Request, env: Env, path: string): Promise<Response>
 export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof runDueFixtures> {
   const limits = limitsOf(env);
   return runDueFixtures(env, now, async (match, isPublic, tournamentGame) => {
-    // Only running matches count here: the other fixtures were checked against this one when they were scheduled.
-    const clash = await findClash(env, limits, match, Date.now(), { fixtures: false });
+    // Running matches, the ones started earlier in this run among them; the fixtures queued ahead are runDueFixtures' to keep in order.
+    const clash = await findClash(env, limits, match, Date.now());
     if (clash) return { ok: false, status: 409, error: clashMessage(clash), busy: true };
     return startMatch(env, limits, match, isPublic, Date.now(), tournamentGame ?? null);
   });

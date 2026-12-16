@@ -29,6 +29,8 @@ function card(f: Fixture): HTMLElement {
     t ? h('a', { class: 'tt', href: t.path }, `${t.name} · ${t.label}`) : null,
     h('b', {}, f.status === 'starting' ? 'Starting' : timeText.format(f.runAt)), ' ', fixtureTitle(f),
     h('small', {}, [String(f.map), f.tickCap ? `${Number(f.tickCap).toLocaleString('en-US')} ticks` : '', f.commentary ? 'commentary' : '', f.public ? '' : 'not listed'].filter(Boolean).join(' · ')),
+    // A due fixture whose model is busy keeps what it waits for in its error: it starts by itself when that is over.
+    f.status === 'scheduled' && f.error && f.runAt <= Date.now() ? h('small', { class: 'waiting' }, `Queued, ${String(f.error)}`) : null,
     f.status === 'scheduled' && !t && cancel);
 }
 
