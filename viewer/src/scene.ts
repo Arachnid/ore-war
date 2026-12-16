@@ -27,6 +27,8 @@ import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from '
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
 import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName } from './bloom';
 import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, armingLight, blast, chips, detonation, scorch, shake as blastShake, shot } from './fx';
+/** A facing (the game's direction numbers) as eighths of a turn clockwise from north. */
+const EIGHTHS = [0, 2, 4, 6, 1, 3, 5, 7];
 import { placeTags, type Tag } from './tags';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
@@ -764,16 +766,17 @@ export class Scene {
     const px = 1 / (CELL * camera.zoom); // one screen pixel at the middle of the view, in cells
     const mp = 1 / CELL;                 // one screen pixel at zoom 1
     const big = Math.max(1, Math.min(2, 0.62 / camera.zoom)); // zoomed far out, units are drawn larger than life
-    const quarter = Math.PI / 2;
+    const quarter = Math.PI / 2, eighth = Math.PI / 4;
     for (const s of this.units.values()) {
       const u = s.view, to = this.next.get(u.id);
       const x = to ? u.x + (to[3] - u.x) * frac : u.x, y = to ? u.y + (to[4] - u.y) * frac : u.y;
       s.box.position.set(x + 0.5, 0, y + 0.5);
       s.box.scale.setScalar(u.kind === 'bot' ? big : Math.min(big, 1.4));
       if (u.kind === 'bot') {
-        // It turns towards its next facing the short way round, while it moves.
-        const turn = to ? ((to[9] - u.facing + 6) % 4) - 2 : 0;
-        s.turn.rotation.y = -(u.facing + (turn === -2 ? 2 : turn) * frac) * quarter;
+        // It turns towards its next facing the short way round, while it moves. Facings are the game's directions
+        // (0-3 N E S W, 4-7 NE SE SW NW), turned into eighths of a turn clockwise from north.
+        const from = EIGHTHS[u.facing] ?? 0, turn = to ? (((EIGHTHS[to[9]] ?? 0) - from + 12) % 8) - 4 : 0;
+        s.turn.rotation.y = -(from + (turn === -4 ? 4 : turn) * frac) * eighth;
       }
     }
     // Turrets: on what they last fired at for a while, kicked back by the shot, then round to the front again.
