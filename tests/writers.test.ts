@@ -8,7 +8,7 @@ import { main } from '../src/cli';
 import type { NotesFile } from '../src/commentary/notes';
 import { playMs, type ShotsFile } from '../src/commentary/shots';
 import type { TournamentContext } from '../src/commentary/form';
-import { OUTRO_HOLD_MS, SETTING_MS, checkScript, coldOpen, settingShot, withRoomToSet, spanText, talkShare, withOutro, writeLines, writersPrompt } from '../src/commentary/writers';
+import { OUTRO_HOLD_MS, SETTING_MS, checkScript, coldOpen, settingShot, withRoomToSet, spanText, stockPhrase, talkShare, withOutro, writeLines, writersPrompt } from '../src/commentary/writers';
 import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
 import type { Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
@@ -75,6 +75,20 @@ describe("the writers' room", () => {
     expect(r.faults[2]).toContain(`"${bot}" (that is a unit id`);
     const follow = { ...shots, shots: [{ ...shots.shots[1], camera: { follow: bot, zoom: 2 } }] };
     expect(writersPrompt({ replay, notes, shots: follow, cast })).toMatch(new RegExp(`Following unit ${bot} \\((Miner|Fighter|Tug|Scout) [A-Z]\\w+\\)\\.`));
+  });
+
+  it('turns down the stock lines every broadcast uses', () => {
+    const r = checkScript({ lines: [
+      { shot: 2, speaker: 0, text: 'They met last week and Red won. Blue wants that one back.', notes: [1] },
+      { shot: 2, speaker: 1, text: 'Back to the start!', notes: [1] },
+      { shot: 2, speaker: 0, text: 'Last time Blue lost its base to a single raider.', notes: [1] },
+    ] }, shots, notes, cast);
+    expect(r.lines[1].map((l) => l.text)).toEqual(['Last time Blue lost its base to a single raider.']);
+    expect(r.faults).toHaveLength(2);
+    expect(r.faults[0]).toContain('"wants that one back" is a stock line');
+    expect(r.faults[1]).toContain('"Back to the start" is a stock line');
+    expect(stockPhrase('MiMo wants it back.')).toBe('wants it back');
+    expect(stockPhrase('Red takes the ore back to base.')).toBeNull();
   });
 
   it('keeps the lines that pass and says what is wrong with the rest', () => {
