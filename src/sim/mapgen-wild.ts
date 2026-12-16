@@ -23,7 +23,7 @@
 import { Rng } from './rng';
 import { BIOMES, type Biome, type MapFile } from './types';
 import {
-  CHARS, LAND, MIDDLE, ROCK, WATER, addBelts, addForests, addGates, addGroves, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
+  CHARS, LAND, MIDDLE, ROCK, WATER, addBelts, groundMasks, addForests, addGates, addGroves, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
   type Ctx, type PlacedDeposit,
 } from './mapgen-core';
 
@@ -124,7 +124,8 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   // foot as it was, or within CONTEST_SLACK steps or CONTEST_SHARE of the nearer walk.
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
   const measure = () => {
-    const steps = sites.map(([x, y]) => walk(W, H, (j) => c.grid[j] === LAND && !blocked.has(j), x, y, (j) => c.grid[j] === LAND));
+    const gm = groundMasks(c, blocked);
+    const steps = sites.map(([x, y]) => walk(W, H, gm.stand, x, y, gm.land));
     const spread = spacingSpread(sites.map((_a, i) => sites.map(([x, y]) => steps[i][y * W + x])));
     const gaps = contested.map(({ deposit, sites: who }) => {
       const d = deposits[deposit], v = who.map((s) => stepsTo(W, H, steps[s], d.y * W + d.x));
@@ -342,7 +343,8 @@ function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, numbe
     const g = grid.slice();
     for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
     connect(c, all);
-    const dist = all.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
+    const land = groundMasks(c, new Set()).land;
+    const dist = all.map(([x, y]) => walk(W, H, land, x, y));
     grid.set(g);
     const steps = (i: number, j: number) => dist[i][all[j][1] * W + all[j][0]];
     for (const seats of n >= 3 ? [[...Array(n).keys()]] : subsets(count, n)) {
@@ -480,7 +482,8 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
 export function measureBalance(c: { W: number; H: number; grid: Uint8Array }, sites: [number, number][], deposits: PlacedDeposit[]): Balance {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, (j) => grid[j] === LAND));
+  const gm = groundMasks(c, blocked);
+  const dist = sites.map(([x, y]) => walk(W, H, gm.stand, x, y, gm.land));
   const spread = (v: number[]) => { const mean = v.reduce((a, b) => a + b, 0) / v.length; return mean > 0 ? (Math.max(...v) - Math.min(...v)) / mean : 0; };
   const enemy = sites.map((_a, i) => Math.min(...sites.map(([x, y], j) => (j === i ? Infinity : dist[i][y * W + x] < 0 ? Infinity : dist[i][y * W + x]))));
   const access = sites.map((_a, i) => deposits.reduce((sum, d) => {
