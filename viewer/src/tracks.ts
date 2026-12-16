@@ -65,10 +65,11 @@ function toBend(x: number, y: number, a: number, b: number): number {
  */
 export function cellMark(a: number, b: number, treads: boolean, diagonal = false): number[] {
   const out: number[] = [];
-  // Treads on a diagonal are closer together: texels lie whole steps of 1/√2 from it, so the lines that join up from
-  // cell to cell are the ones either side of its middle.
+  // Treads on a diagonal: texels lie whole steps of 1/√2 from it, so each tread is the two rows of texels either side
+  // of the middle row (1/√2 and √2 out). Two rows make a staircase whose texels meet edge to edge; one row would touch
+  // only at the corners and read as a dotted line with gaps.
   const slant = (diagonal && corner(a, b)) || (a >= 4 && a < NONE && OPPOSITE[a] === b);
-  const on = (d: number) => (!treads ? d < T / 4 : slant ? d >= T / 8 && d < T / 4 : d >= T / 4 && d < T / 2);
+  const on = (d: number) => (!treads ? d < T / 4 : slant ? d >= T / 8 && d < (3 * T) / 8 : d >= T / 4 && d < T / 2);
   for (let r = 0; r < T; r++) for (let c = 0; c < T; c++) {
     const x = c + 0.5, y = r + 0.5;
     let d = Infinity;
@@ -96,6 +97,27 @@ export function cellMark(a: number, b: number, treads: boolean, diagonal = false
   return out;
 }
 
+/**
+ * A diagonal step's track is a band, and cells that meet only at a corner hold just its middle line: the rest of it
+ * crosses the corners of the two cells it cuts past (open ground, by the rule for diagonal steps). These are the
+ * texels of those two cells, for a step out by corner `d`: [dx, dy] of each cell from the one the bot left, and its
+ * texels as in cellMark.
+ */
+export function cutMarks(d: number, treads: boolean): [number, number, number[]][] {
+  const [sx, sy] = STEP[d];
+  return [[sx, 0], [0, sy]].map(([ox, oy]) => {
+    // The step from the middle of the cell left to the middle of the next, in this cell's texels.
+    const ax = T / 2 - ox * T, ay = T / 2 - oy * T, bx = ax + sx * T, by = ay + sy * T;
+    const texels: number[] = [];
+    for (let r = 0; r < T; r++) for (let c = 0; c < T; c++) {
+      const dist = toSegment(c + 0.5, r + 0.5, ax, ay, bx, by);
+      if (treads ? dist >= T / 8 && dist < (3 * T) / 8 : dist < T / 4) texels.push(r * T + c);
+    }
+    return [ox, oy, texels];
+  });
+}
+const CUTS = [false, true].map((treads) => STEP.map((_s, d) => (d >= 4 ? cutMarks(d, treads) : [])));
+
 const key = (a: number, b: number, diagonal: boolean) => (a * (NONE + 1) + b) * 2 + (diagonal ? 1 : 0);
 const MARKS: number[][][] = [false, true].map((treads) => {
   const t: number[][] = [];
@@ -122,11 +144,13 @@ export class Tracks {
   private saved = new Map<number, { passes: Uint16Array; bots: Map<number, Bot> }>();
   private readonly tw: number;
   private readonly marks: number[][];
+  private readonly cuts: [number, number, number[]][][];
 
   constructor(private model: Frames, width: number, private height: number, treads = false) {
     this.tw = width * TSUB;
     this.passes = new Uint16Array(this.tw * height * TSUB);
     this.marks = MARKS[treads ? 1 : 0];
+    this.cuts = CUTS[treads ? 1 : 0];
     this.meet(0, []);
   }
 
@@ -185,15 +209,20 @@ export class Tracks {
     const here: Passed = { x: b.x, y: b.y, in: b.in, out, diagonal };
     this.mark({ x: b.x, y: b.y, in: b.in, out: NONE, diagonal: false }, -1, changed); // the half mark gives way...
     this.mark(here, 1, changed);                                                        // ...to the whole way through
+    for (const [ox, oy, texels] of this.cuts[out]) this.add(b.x + ox, b.y + oy, texels, 1, changed);
     b.x += STEP[out][0]; b.y += STEP[out][1];
     b.in = OPPOSITE[out]; b.last = here;
     this.mark({ x: b.x, y: b.y, in: b.in, out: NONE, diagonal: false }, 1, changed);
   }
 
   private mark(p: Passed, by: 1 | -1, changed: number[]): void {
-    if (p.x < 0 || p.y < 0 || p.x * T >= this.tw || p.y * T >= this.height * T) return;
-    for (const k of this.marks[key(p.in, p.out, p.diagonal)]) {
-      const i = (p.y * T + Math.floor(k / T)) * this.tw + p.x * T + (k % T), n = this.passes[i] + by;
+    this.add(p.x, p.y, this.marks[key(p.in, p.out, p.diagonal)], by, changed);
+  }
+
+  private add(x: number, y: number, texels: number[], by: 1 | -1, changed: number[]): void {
+    if (x < 0 || y < 0 || x * T >= this.tw || y * T >= this.height * T) return;
+    for (const k of texels) {
+      const i = (y * T + Math.floor(k / T)) * this.tw + x * T + (k % T), n = this.passes[i] + by;
       if (n < 0 || n > 65535) continue;
       this.passes[i] = n;
       changed.push(i);
