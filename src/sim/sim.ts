@@ -531,7 +531,8 @@ export class Match {
       rec.ev.push({ type: 'blast', id: u.id, faction: u.faction, x: u.x, y: u.y });
       for (const v of s.units) {
         if (v === u || Math.max(Math.abs(v.x - u.x), Math.abs(v.y - u.y)) > B.radius) continue;
-        const d = v.kind === 'base' ? Math.floor(dmg * B.baseFactor) : dmg;
+        // At a base: baseFactor of the blast, and the siege's late bonus as for a shot.
+        const d = v.kind === 'base' ? Math.floor(dmg * B.baseFactor * siegePct(R, t) / 100) : dmg;
         if (d <= 0) continue;
         damage.set(v.id, (damage.get(v.id) ?? 0) + d);
         if (v.faction !== u.faction) {
@@ -1291,7 +1292,6 @@ export class Match {
       seenX: (i) => box.seen[i]?.x ?? -1, seenY: (i) => box.seen[i]?.y ?? -1, seenHp: (i) => box.seen[i]?.hp ?? 0,
       // How full a seen bot's battery is now, as a percentage: what decides whether it can be flashed. -1 for anything
       // that is not a bot.
-      seenArming: (i) => { const x = box.seen[i], v = x && x.kind === KIND.BOT ? this.byId.get(x.id) : undefined; return v && v.kind === 'bot' ? v.arming ?? 0 : -1; },
       seenCharge: (i) => { const x = box.seen[i], v = x && x.kind === KIND.BOT ? this.byId.get(x.id) : undefined; return v && v.kind === 'bot' ? this.chargePct(v) : -1; },
       listen: (ch) => { if (Number.isInteger(ch) && ch >= 0 && ch < R.channels) u.tuned = ch; },
       radioCount: () => this.radioIn.get(u.id)?.length ?? 0,
@@ -1312,6 +1312,17 @@ export class Match {
       release: () => (isBot && u.towing ? once('release', true) : 0),
       detonate: () => (isBot && R.blast && !u.arming ? once('detonate', true) : 0),
       arming: () => u.arming ?? 0,
+      armedNear: () => {
+        // One call a tick instead of a check per seen bot: the nearest armed bot within 2 cells that this bot can see.
+        if (!R.blast) return -1;
+        let best = -1, bd = 99;
+        for (const v of this.state.units) {
+          if (v === u || v.kind !== 'bot' || !v.arming) continue;
+          const c = Math.max(Math.abs(v.x - u.x), Math.abs(v.y - u.y));
+          if (c <= 2 && c < bd && lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { bd = c; best = v.id; }
+        }
+        return best;
+      },
       flash: (id) => {
         const v = this.byId.get(id);
         if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) return -1;
