@@ -99,7 +99,8 @@ describe('parts', () => {
   it('rejects unknown or out-of-range levels with a message', () => {
     expect(validateParts(p)).toBeNull();
     expect(validateParts({ ...p, cpu: 9 })).toMatch(/cpu/);
-    expect(validateParts({ ...p, drive: 0 })).toMatch(/drive/);
+    expect(validateParts({ ...p, plant: 0 })).toMatch(/plant/);
+    expect(validateParts({ ...p, drive: 0 })).toBeNull();
     expect(validateParts({ drive: 1 } as any)).toMatch(/plant/);
   });
   it('keeps the spec-fixed radio numbers', () => {

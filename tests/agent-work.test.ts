@@ -43,6 +43,7 @@ describe("a side's designs", () => {
     expect(partsLine(P({ weapon: 2, armour: 1, drive: 3, sensor: 2, battery: 2 }))).toBe('gun 2 · armour 1 · drive 3 · sensor 2 · battery 2');
     expect(partsLine(P())).toBe('');
     expect(partsLine(null)).toBe('');
+    expect(partsLine(P({ drive: 0 }))).toBe('drive 0');
   });
 });
 

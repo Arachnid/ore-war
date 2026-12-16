@@ -314,7 +314,7 @@ export class Ui {
       // only thing worth saying is why a bot is cut off (no antenna, or no base), and the Radio column says that.
       !isBase && !open && h('dt', {}, 'Contact'), !isBase && !open && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
       !isBase && open && !u.linked && h('dt', {}, 'Radio'), !isBase && open && !u.linked && h('dd', {}, this.cutOff(u)),
-      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `the wreck of ${this.towed(u.towing)}`) : null,
+      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, this.model.units(tick).some((v) => v.id === u.towing) ? this.towed(u.towing) : `the wreck of ${this.towed(u.towing)}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
     const lines = this.model.recentLines(u.id, tick, 7).map((l) => h('li', { class: l.kind === 'trap' ? 'mono trap' : 'mono', title: l.text }, h('span', { class: 't' }, String(l.tick)), l.kind === 'trap' ? `stopped: ${l.text}` : l.text));

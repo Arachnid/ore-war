@@ -63,7 +63,8 @@ const PART_WORDS: [keyof Parts, string][] = [['weapon', 'gun'], ['armour', 'armo
 /** A design's parts in a few words: those above the least every bot has, with their levels ("gun 2 · armour 1 · drive 3"). */
 export function partsLine(parts: Parts | null): string {
   if (!parts) return '';
-  return PART_WORDS.filter(([k]) => parts[k] > PARTS[k].min).map(([k, word]) => `${word} ${parts[k]}`).join(' · ');
+  // drive 1 is the ordinary drive (it costs nothing); drive 0, a bot that cannot move, is worth saying
+  return PART_WORDS.filter(([k]) => (k === 'drive' ? parts[k] !== 1 : parts[k] > PARTS[k].min)).map(([k, word]) => `${word} ${parts[k]}`).join(' · ');
 }
 
 /**

@@ -1156,6 +1156,20 @@ per match (60 min) now bounds it, so the ration went (Nick: "give the VM a compi
 simulations locally"). The door no longer lists or plays it for a repository faction; GET /practice tells the box the
 match's rules. Prep without a box (tests, the built-in tool) keeps the ration.
 
+## 2026-12-16: bots with no drive, and towing a bot of your own faction
+
+Nick asked for drive 0 and for bots that tow other friendly bots, with towing costing extra energy so that one
+"locomotive" cannot pull an unlimited train of stationary bots. `PARTS.drive.min` is 0 (a drive 0 bot never moves by
+itself and saves the 10 ore of drive 1; in an open-field arena, bots holding a position with drive 0 and with drive 1
+fought exactly alike, so the saving is the only difference, about 5% of a fighter).
+`tow(id)` now also takes a bot of the tug's own faction in one of the 8 cells around it (`RULES.towBots`), as long as
+neither is towing or in tow: one tug pulls one bot, and there are no chains. When the tug steps, the towed bot follows
+into the cell it left; the step costs `RULES.towBotEnergy` (100 Wt) on top of `moveEnergy`, and `towSlowdown` applies
+as for a wreck. The tow breaks if another bot takes that cell in the same tick, or if the towed bot changes sides;
+`release()` leaves it where it stands, and a tug lets go of a towed bot that dies (its wreck stays put). A towed bot
+runs its own program and can mine and fire, which is the point: its plant does not feed a drive. Old replays play
+with wrecks only (`checkHeader` sets `towBots: false` when the key is missing). Balance checks: see the PR.
+
 ## Parting words on conceding (2026-12-16)
 
 Nick: when an agent concedes it should be able to say something to the other side. `concede` takes an optional

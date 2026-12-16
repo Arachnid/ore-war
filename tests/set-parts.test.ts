@@ -44,7 +44,7 @@ describe('set_parts', () => {
     expect((await tools.call('set_parts', { design: 'hq', parts: { cargo: 2 } })).text).toBe('"hq" is a base program, which has no parts');
     expect((await tools.call('set_parts', { design: 'w', parts: { wings: 2 } })).text).toMatch(/^unknown part "wings"\. Parts: drive, /);
     expect((await tools.call('set_parts', { design: 'w', parts: { cargo: 99 } })).isError).toBe(true);
-    expect((await tools.call('set_parts', { design: 'w', parts: { drive: 0 } })).isError).toBe(true);
+    expect((await tools.call('set_parts', { design: 'w', parts: { plant: 0 } })).isError).toBe(true);
     expect((await tools.call('set_parts', { design: 'w', parts: [] })).text).toMatch(/parts must be an object/);
     expect((await tools.call('set_parts', { design: 'w', parts: {} })).text).toMatch(/parts must be an object/);
     expect(lib.designs.get('w')).toBe(before);

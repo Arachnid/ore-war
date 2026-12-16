@@ -122,7 +122,7 @@ export function powerLine(s: Stats, R: Rules = RULES): string {
   if (!s.plant) return '';
   const p = powerBudget(s, R), prog = Math.round(s.steps / R.stepsPerWt);
   const move = !p.drive ? '' : p.spare >= 0 ? ` At full speed its drive takes ${p.drive} W of that, leaving ${p.spare} W.` : ` At full speed its drive takes ${p.drive} W, more than the plant makes: the battery pays the difference until it is empty, and then the bot slows.`;
-  const gun = !s.weaponEnergy ? '' : ` A full battery holds ${p.batteryShots} shot(s); after that it fires once every ${p.shotEvery} ticks standing still, ${p.shotEveryMoving ? `once every ${p.shotEveryMoving} while moving at full speed` : 'and not at all while moving at full speed'}.`;
+  const gun = !s.weaponEnergy ? '' : ` A full battery holds ${p.batteryShots} shot(s); after that it fires once every ${p.shotEvery} ticks${!s.moveEvery ? '' : ` standing still, ${p.shotEveryMoving ? `once every ${p.shotEveryMoving} while moving at full speed` : 'and not at all while moving at full speed'}`}.`;
   return `Power: plant ${s.plant} W.${move}${gun} Its program takes up to ${prog} W more if it uses every step. `;
 }
 
