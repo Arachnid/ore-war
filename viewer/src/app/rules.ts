@@ -1,5 +1,5 @@
-// The rulebook, as every player reads it: rules.json holds the text the agents' prompts are made from (written by the
-// build), and this page sets its light Markdown (headings, lists, code) as HTML.
+// The rulebook, as every player reads it: rules.json holds the whole text a player is sent before its first match
+// (setupRulebook, written by the build), and this page sets its light Markdown (headings, lists, code) as HTML.
 import './fonts';
 import './app.css';
 import './admin-nav';

@@ -19,7 +19,7 @@ import { OutsideAgent, type HarnessTurn, type OutsideHarness } from '../harness/
 import { AGENT_VERSION, releaseNotesText, releasesSince, type Release } from '../harness/releases';
 import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup, type FallenBase, type OutagePause } from '../harness/match';
-import { systemPrompt } from '../harness/prompt';
+import { setupRulebook } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
 import { MatchRecord } from '../harness/record';
 import { ToolExecutor } from '../harness/tools';
@@ -339,7 +339,7 @@ export class Runner {
     const box = f.box!, { slot, harness } = this.boxOf(f, i);
     const ms = this.o.setupMs ?? HARNESS.devbox.setupMs;
     const P = HARNESS.prep;
-    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
+    const rules = setupRulebook(this.match!.rules, this.match!.budgets.maxTokensPerCall);
     const tokens = HARNESS.devbox.setupTokens;
     const prompt = setupPrompt({ rules, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens });
     const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
@@ -364,7 +364,7 @@ export class Runner {
     const ms = this.o.updateMs ?? HARNESS.devbox.updateMs;
     const P = HARNESS.prep;
     // Served to `orewar rules` during the turn. Not counted as seen: the match's first wake-up brings the whole rulebook.
-    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
+    const rules = setupRulebook(this.match!.rules, this.match!.budgets.maxTokensPerCall);
     const tokens = HARNESS.devbox.updateTokens;
     const prompt = updatePrompt({ notes: releaseNotesText(unseen(f)), version: AGENT_VERSION, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens, ...(box.strandedBranch ? { stranded: box.strandedBranch } : {}) });
     const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });

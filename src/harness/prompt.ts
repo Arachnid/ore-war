@@ -236,6 +236,15 @@ Bot API:
 ${apiReference()}`;
 }
 
+/**
+ * The rulebook a dev-box player is sent before it plays: its setup turn's system prompt, served again by `orewar rules`
+ * in an update turn, and published word for word on the site's /rules page. One function, so the three cannot drift.
+ */
+export function setupRulebook(rules?: Partial<Rules>, maxTokensPerCall: number = HARNESS.maxTokensPerCall): string {
+  const P = HARNESS.prep;
+  return systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall, contextTokens: P.contextTokens }, rules, repo: true });
+}
+
 export function systemPrompt(o: PromptOptions): string {
   const over = o.oneShot ? oneShotRules(o.rules) : o.rules;
   const R = { ...RULES, ...over, base: { ...RULES.base, ...(over?.base ?? {}) } };
