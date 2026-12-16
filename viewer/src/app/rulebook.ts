@@ -3,7 +3,9 @@
 
 export type Block = { kind: 'h2' | 'p'; text: string } | { kind: 'ul'; items: string[] } | { kind: 'pre'; text: string };
 
-/** Reads the rulebook's Markdown: `# ` headings, `- ` lists, fenced code, and runs of API lines (`name(...): type`). */
+/** Reads the rulebook's Markdown: `# ` headings, `- ` lists, fenced code, runs of API lines (`name(...): type`),
+ *  unfenced programs (from an `export ` line to the `}` that closes it at the margin) and runs of indented lines
+ *  (the look syntax and its colour letters). */
 export function blocks(md: string): Block[] {
   const out: Block[] = [];
   const lines = md.split('\n');
@@ -15,6 +17,14 @@ export function blocks(md: string): Block[] {
       const code: string[] = [];
       for (i++; i < lines.length && !lines[i].startsWith('```'); i++) code.push(lines[i]);
       out.push({ kind: 'pre', text: code.join('\n') });
+    } else if (/^export (?:function|const|let|class) /.test(line)) {
+      const code = [line];
+      while (!/^}/.test(code[code.length - 1]) && i + 1 < lines.length) code.push(lines[++i]);
+      out.push({ kind: 'pre', text: code.join('\n') });
+    } else if (/^ {2}\S/.test(line)) {
+      const code = [line];
+      while (i + 1 < lines.length && /^ {2}\S/.test(lines[i + 1])) code.push(lines[++i]);
+      out.push({ kind: 'pre', text: code.map((l) => l.slice(2)).join('\n') });
     } else if (line.startsWith('# ')) out.push({ kind: 'h2', text: line.slice(2) });
     else if (line.startsWith('- ')) {
       const last = out[out.length - 1];

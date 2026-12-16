@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { RULES } from '../src/config';
 import { EXAMPLES } from '../src/harness/examples';
-import { gameRules, outcomeRules } from '../src/harness/prompt';
+import { setupRulebook } from '../src/harness/prompt';
 import { drawLook, toPng, type Sprite } from '../src/look/raster';
 import { ICONS, ICON_LIVERY, ICON_TEAM, SAMPLE_BOTS } from './src/app/icon-looks';
 
@@ -30,11 +30,11 @@ function mapsIndexPlugin(): Plugin {
   };
 }
 
-/** What /how and /rules show of the game as the agents are told it: the rulebook text every player reads (the same
- *  function makes their prompt, so the two cannot drift) and one example bot's program. */
+/** What /how and /rules show of the game as the agents are told it: the whole rulebook a player is sent before its
+ *  first match (setupRulebook makes their prompt too, so the two cannot drift) and one example bot's program. */
 export function rulesFile(): string {
   const miner = EXAMPLES.find((e) => e.name === 'miner')!;
-  return JSON.stringify({ rules: `${outcomeRules(RULES)}\n\n${gameRules(RULES)}`, example: { name: miner.name, about: miner.about, parts: miner.parts, source: miner.source } });
+  return JSON.stringify({ rules: setupRulebook(), example: { name: miner.name, about: miner.about, parts: miner.parts, source: miner.source } });
 }
 
 /** Serves rules.json while developing and writes it into the build. */
