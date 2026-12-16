@@ -43,7 +43,7 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   // In a dev box the game's address is set. Anywhere else this is a team's kit, and its game is its challenge's match.
   const inBox = !!env.OREWAR_GAME_URL || !!env.OREWAR_TOKEN, team = inBox ? null : loadTeam(env);
   const base = (env.OREWAR_GAME_URL || (team ? doorOf(team) : 'http://game.internal')).replace(/\/$/, '');
-  const headers = { authorization: `Bearer ${env.OREWAR_TOKEN ?? team?.token ?? ''}`, 'content-type': 'application/json' };
+  const headers = { authorization: `Bearer ${env.OREWAR_TOKEN || team?.token || ''}`, 'content-type': 'application/json' };
   const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[]; png?: string; files?: RepoFile[] } }> => {
     const res = await fetch(base + path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
     return { status: res.status, json: (await res.json().catch(() => ({ text: `the game answered ${res.status}`, isError: true }))) as never };

@@ -21,6 +21,8 @@ export const CHALLENGE = {
   startingMs: 5 * 60_000,
   /** The kind of map a challenge is played on: a fresh random one for two (Nick, 2026-12-16). */
   map: 'random-2p',
+  /** The largest body a team's command may have: a design's source at its limit (HARNESS.team.sourceBytes), as JSON, with room. */
+  doorBytes: 256 * 1024,
 } as const;
 
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -142,10 +144,12 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
 
   if (row.status === 'playing' && row.matchId) {
     let answer: Response | null = null;
+    const sent = request.method === 'POST' ? await request.text() : undefined;
+    if (sent !== undefined && sent.length > CHALLENGE.doorBytes) return refuse(413, `a command may be at most ${CHALLENGE.doorBytes} bytes`);
     try {
       answer = await d.door(row.matchId, new Request(`http://runner/door${path}`, {
         method: request.method, headers: { authorization: `Bearer ${hash}`, 'content-type': 'application/json' },
-        ...(request.method === 'POST' ? { body: await request.text() } : {}), signal: request.signal,
+        ...(sent !== undefined ? { body: sent } : {}), signal: request.signal,
       }));
     } catch { /* the runner is not there: over, or not yet up */ }
     if (answer && answer.status < 500) return answer;

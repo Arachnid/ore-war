@@ -5,6 +5,7 @@ import type { AiEnv } from './ai';
 import type { DevBoxEnv } from './devbox';
 import type { AccessVars } from './admin';
 import type { EndpointsEnv } from './endpoints';
+import type { ChallengeVars } from './challenges';
 import type { LimitVars } from './limits';
 import type { MatchRoom } from './room';
 import type { Studio } from './studio';
@@ -12,7 +13,7 @@ import type { RenderJob } from './renders';
 
 export { limitsOf, type Limits } from './limits';
 
-export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxEnv {
+export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxEnv, ChallengeVars {
   DB: D1Database;
   REPLAYS: R2Bucket;
   ROOM: DurableObjectNamespace<MatchRoom>;

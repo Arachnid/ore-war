@@ -11,7 +11,7 @@ import { DEFAULT_LIVERY, type Livery } from '../../../src/look/types';
 import { agentsPath, codePagePath, diffPagePath, type AgentRepo, type AgentsPage, type MatchInfo } from '../../../src/server/api';
 import { $, cssColour, h } from './dom';
 import { durationText, formatUsd, matchClock } from './format';
-import { modelLabel } from './names';
+import { aModel, modelLabel } from './names';
 import { portrait } from './portrait';
 
 /** Bot portraits shown per side in the full section, and beside the viewer. */
@@ -30,10 +30,10 @@ export function sidesOf(replay: Replay, m: Pick<MatchInfo, 'factions' | 'spend'>
   return replay.header.factions.map((f, i) => {
     const repo = page?.agents.find((a) => a.faction === i) ?? null;
     const style = replay.styles.find((s) => s.faction === i);
-    const model = m.factions[i]?.model ?? (f.model && f.model !== 'scripted' ? f.model : null);
+    const model = m.factions[i]?.model ?? aModel(f.model);
     const work = agentWork(replay, i), commits = repo ? placeCommits(replay, i, repo.commits) : [];
     return {
-      faction: i, name: f.name, model: model === 'scripted' ? null : model,
+      faction: i, name: f.name, model: aModel(model),
       colour: style?.team ?? FACTION_COLOURS[i % FACTION_COLOURS.length], livery: style?.livery ?? DEFAULT_LIVERY,
       work, repo, commits, usd: m.spend?.[i]?.usd ?? null, ms: m.spend?.[i]?.ms ?? null, quote: work.quote ?? commitQuote(commits),
     };

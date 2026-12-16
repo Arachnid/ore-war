@@ -1,0 +1,34 @@
+// Challenges in D1 (migrations/0019_challenges.sql): the Worker's store for cloud/src/challenge.ts.
+import type { ChallengeRow, ChallengeStore } from './challenge';
+
+interface Stored {
+  code: string; created: number; expires: number; status: ChallengeRow['status']; changed: number;
+  name_a: string; hash_a: string; heard_a: number; name_b: string | null; hash_b: string | null; heard_b: number;
+  match_id: string | null; error: string | null;
+}
+const rowOf = (r: Stored): ChallengeRow => ({
+  code: r.code, created: r.created, expires: r.expires, status: r.status, changed: r.changed,
+  names: [r.name_a, r.name_b], hashes: [r.hash_a, r.hash_b], heard: [r.heard_a, r.heard_b], matchId: r.match_id, error: r.error,
+});
+
+export function d1Challenges(db: D1Database): ChallengeStore {
+  return {
+    get: async (code) => { const r = await db.prepare('SELECT * FROM challenges WHERE code = ?').bind(code).first<Stored>(); return r ? rowOf(r) : null; },
+    insert: async (c) => {
+      await db.prepare('INSERT INTO challenges (code, created, expires, status, changed, name_a, hash_a, heard_a, name_b, hash_b, heard_b, match_id, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(c.code, c.created, c.expires, c.status, c.changed, c.names[0], c.hashes[0], c.heard[0], c.names[1], c.hashes[1], c.heard[1], c.matchId, c.error).run();
+    },
+    // One statement that checks the status as it changes it, so that of two requests only one takes the step.
+    move: async (code, from, set, now) => {
+      const cols: string[] = ['changed = ?'], values: unknown[] = [now];
+      if (set.status !== undefined) { cols.push('status = ?'); values.push(set.status); }
+      if (set.names !== undefined) { cols.push('name_b = ?'); values.push(set.names[1]); }
+      if (set.hashes !== undefined) { cols.push('hash_b = ?'); values.push(set.hashes[1]); }
+      if (set.matchId !== undefined) { cols.push('match_id = ?'); values.push(set.matchId); }
+      if (set.error !== undefined) { cols.push('error = ?'); values.push(set.error); }
+      const done = await db.prepare(`UPDATE challenges SET ${cols.join(', ')} WHERE code = ? AND status = ?`).bind(...values, code, from).run();
+      return done.meta.changes === 1;
+    },
+    heard: async (code, side, at) => { await db.prepare(`UPDATE challenges SET ${side === 0 ? 'heard_a' : 'heard_b'} = ? WHERE code = ?`).bind(at, code).run(); },
+  };
+}

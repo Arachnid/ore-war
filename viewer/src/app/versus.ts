@@ -6,7 +6,7 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, type ModelRating } from './api';
 import { cssColour, h } from './dom';
 import { standingPlaces } from './format';
-import { modelLabel } from './names';
+import { aModel, modelLabel } from './names';
 
 /** A side's word under its name: the result, as a card shows it. */
 export function sideOutcome(place: number | null | undefined, places: readonly (number | null | undefined)[]): 'Won' | 'Lost' | 'Drew' | '' {
@@ -40,7 +40,7 @@ export function versusCard(m: MatchInfo, ratings: Promise<{ models: ModelRating[
   const factions = Array.isArray(m.factions) ? m.factions : [];
   const places = factions.map((f) => f.place);
   const sides = factions.map((f, i) => {
-    const model = f.model && f.model !== 'scripted' ? String(f.model) : null;
+    const model = aModel(f.model);
     const name = model ? modelLabel(model) : String(f.name);
     const outcome = sideOutcome(f.place, places);
     const colour = FACTION_COLOURS[i % FACTION_COLOURS.length];
