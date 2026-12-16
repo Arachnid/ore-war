@@ -9,6 +9,7 @@ import { liveScore } from '../viewer/src/frame';
 import { TEST_ROTATION, modelGroups, nameFromLabel } from '../viewer/src/app/model-choice';
 import { defaultFile } from '../viewer/src/app/code';
 import type { CodeTree } from '../src/server/api';
+import { tableOrder } from '../viewer/src/app/tourney';
 import { ratingChart } from '../viewer/src/app/chart';
 import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
 import { MAX_SEED, makeRandomMap, newSeed, randomOptions, type RandomPick } from '../viewer/src/app/random-map';
@@ -921,5 +922,17 @@ describe('unrankedWords', () => {
     const { unrankedWords } = await import('../viewer/src/app/format');
     expect(unrankedWords("Void: 10 of MiMo's 18 wake-ups failed.")).toBe("Unranked: 10 of MiMo's 18 wake-ups failed.");
     expect(unrankedWords('Superseded by a rematch.')).toBe('Unranked: Superseded by a rematch.');
+  });
+});
+
+describe('the tournament table order', () => {
+  const row = (model: string, rank: number, withdrawn = false) => ({ model, rank, wins: 0, draws: 0, losses: 0, byes: 0, played: 0, points: 0, value: null, decidedBy: null, withdrawn });
+  const standings = [row('muse', 1), row('glm', 2), row('mimo', 3), row('deepseek', 4), row('m4', 5), row('qwen', 6, true)];
+  it('follows the Swiss standing until places are known', () => {
+    expect(tableOrder({ standings, places: standings.map((r) => ({ model: r.model, place: null, shared: false })) }).map((o) => o.row.model)).toEqual(['muse', 'glm', 'mimo', 'deepseek', 'm4', 'qwen']);
+  });
+  it('then goes by place, so the playoff winner tops it even below a Swiss leader, and the withdrawn go last', () => {
+    const places = [['glm', 1], ['muse', 2], ['mimo', 3], ['deepseek', 3], ['m4', 5], ['qwen', null]].map(([model, place]) => ({ model: model as string, place: place as number | null, shared: place === 3 }));
+    expect(tableOrder({ standings, places }).map((o) => [o.row.model, o.place])).toEqual([['glm', 1], ['muse', 2], ['mimo', 3], ['deepseek', 3], ['m4', 5], ['qwen', null]]);
   });
 });
