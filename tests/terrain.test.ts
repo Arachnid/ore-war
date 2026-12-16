@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { loadMap } from '../src/sim/map';
 import type { MapFile } from '../src/sim/types';
 import { biomeOf, PALETTES } from '../viewer/src/biomes';
-import { CLIFF_MAX, FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh } from '../viewer/src/terrain';
-import { voxelMesh } from '../viewer/src/voxels';
+import { CLIFF_MAX, CLIFF_SHADE, FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh } from '../viewer/src/terrain';
+import { AO, RIDGE, voxelMesh } from '../viewer/src/voxels';
 
 const rows8 = (edit: (r: string[]) => void = () => {}) => { const r = Array.from({ length: 8 }, () => '........'); edit(r); return r; };
 const file = (o: Partial<MapFile> = {}): MapFile => ({ name: 't', width: 8, height: 8, rows: rows8(), deposits: [], sites: [{ x: 0, y: 0 }], ...o });
@@ -120,4 +120,70 @@ describe('biome readability', () => {
       }
     });
   }
+});
+
+describe('shade and light on the ground (worked out once, when its mesh is made)', () => {
+  const rocky = file({ rows: rows8((r) => { for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) set(r, x, y, '#'); }) });
+  const wet = file({ rows: rows8((r) => { for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) set(r, x, y, '~'); }) });
+  const W = 8 * TSUB;
+  /** Each face: the way it looks, its middle, and the light each corner keeps as a share of its brightest corner's. */
+  function faces(m: { position: Float32Array; normal: Float32Array; colour: Float32Array }) {
+    const out: { n: number[]; mid: number[]; ys: number[]; share: number[] }[] = [];
+    for (let f = 0; f < m.position.length / 12; f++) {
+      const i = f * 12, corner = (k: number) => [0, 1, 2].map((a) => m.position[i + k * 3 + a]);
+      const sum = (k: number) => m.colour[i + k * 3] + m.colour[i + k * 3 + 1] + m.colour[i + k * 3 + 2];
+      const light = [0, 1, 2, 3].map(sum), most = Math.max(...light);
+      out.push({ n: [m.normal[i], m.normal[i + 1], m.normal[i + 2]], mid: [0, 1, 2].map((a) => (corner(0)[a] + corner(1)[a] + corner(2)[a] + corner(3)[a]) / 4), ys: [0, 1, 2, 3].map((k) => corner(k)[1]), share: light.map((v) => +(v / most).toFixed(2)) });
+    }
+    return out;
+  }
+
+  it('shades open ground at the foot of a cliff, less with each block away, and nowhere else', () => {
+    const open = groundMesh(file(), PALETTES.meadow), shaded = groundMesh(rocky, PALETTES.meadow);
+    const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4), toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+    // Along the row of ground blocks through the cliff's middle, walking west from its foot.
+    const z = 4 * TSUB;
+    for (const [away, k] of [[1, CLIFF_SHADE[1]], [2, CLIFF_SHADE[2]], [3, CLIFF_SHADE[3]], [4, 1], [7, 1]] as const) {
+      const at = (z * W + (2 * TSUB - away)) * 4;
+      for (let c = 0; c < 3; c++) expect(shaded.texture[at + c], `${away} blocks away`).toBe(k === 1 ? open.texture[at + c] : Math.round(toSrgb(toLinear(open.texture[at + c] / 255) * k) * 255));
+      expect(shaded.texture[at + 3]).toBe(255);
+    }
+    expect(CLIFF_SHADE[1]).toBeLessThan(CLIFF_SHADE[2]);
+    expect(CLIFF_SHADE[2]).toBeLessThan(CLIFF_SHADE[3]);
+    // Water casts no such shade: the ground beside it is as it was (but for its shore).
+    const far = (1 * W + 1) * 4;
+    expect([...groundMesh(wet, PALETTES.meadow).texture.slice(far, far + 4)]).toEqual([...open.texture.slice(far, far + 4)]);
+  });
+
+  it('darkens the water under its bank and leaves the middle of it alone', () => {
+    const tops = faces(groundMesh(wet, PALETTES.meadow)).filter((f) => f.n[1] === 1 && f.mid[1] < GROUND_TOP);
+    expect(tops.length).toBe(16 * TSUB * TSUB);
+    // A block of water at the west bank: its two west corners are under the bank, which runs on past them both ways.
+    const bank = tops.find((f) => f.mid[0] === 2 * TSUB + 0.5 && f.mid[2] === 4 * TSUB + 0.5)!;
+    expect(bank.share.filter((s) => s === AO[2])).toHaveLength(2);
+    expect(bank.share.filter((s) => s === 1)).toHaveLength(2);
+    // In the corner of the pond: the corner in the angle of two banks is the darkest there is.
+    const corner = tops.find((f) => f.mid[0] === 2 * TSUB + 0.5 && f.mid[2] === 2 * TSUB + 0.5)!;
+    expect(Math.min(...corner.share)).toBe(AO[3]);
+    const middle = tops.find((f) => f.mid[0] === 4 * TSUB + 0.5 && f.mid[2] === 4 * TSUB + 0.5)!;
+    expect(middle.share).toEqual([1, 1, 1, 1]);
+    // Water has no edge that catches the light: nothing on it is lighter than its own colour.
+    for (const f of tops) for (const s of f.share) expect([1, AO[1], AO[2], AO[3]]).toContain(s);
+  });
+
+  it('darkens a cliff at its foot and lightens the edges of its tops, by the same few steps everywhere', () => {
+    const all = faces(groundMesh(rocky, PALETTES.meadow));
+    expect(RIDGE[0]).toBe(1);
+    expect(RIDGE[2]).toBeGreaterThan(RIDGE[1]);
+    // The west wall's lowest layer, where it stands on the ground: its two lower corners are in the crease.
+    const foot = all.filter((f) => f.n[0] === -1 && f.mid[0] === 2 * TSUB && Math.min(...f.ys) === GROUND_TOP);
+    expect(foot.length).toBe(4 * TSUB);
+    for (const f of foot) f.ys.forEach((y, k) => { if (y === GROUND_TOP) expect(f.share[k]).toBeLessThan(1); });
+    // Tops along the cliff's edge are lighter towards the drop than away from it; some top in the middle is even.
+    const tops = all.filter((f) => f.n[1] === 1 && f.mid[1] > GROUND_TOP);
+    expect(tops.some((f) => f.mid[0] === 2 * TSUB + 0.5 && Math.max(...f.share) / Math.min(...f.share) > 1.05)).toBe(true);
+    expect(tops.some((f) => f.share.every((s) => s === 1))).toBe(true);
+    // It is the same mesh every time, with as many corners as before the shading.
+    expect(groundMesh(rocky, PALETTES.meadow).colour).toEqual(groundMesh(rocky, PALETTES.meadow).colour);
+  });
 });
