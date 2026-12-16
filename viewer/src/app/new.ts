@@ -195,7 +195,8 @@ async function loadSuggestions(listed: Player[]): Promise<void> {
     const num = (i: 0 | 1) => `${s.rated[i] ? 'rated' : 'form'} ${s.shown[i]}`;
     return h('li', {}, h('b', {}, title), h('span', { class: 'sub' }, `${num(0)} v ${num(1)}`), h('span', { class: 'sub' }, s.reasons.join(' · ')), use);
   }));
-  $('suggest').hidden = list.length === 0;
+  // Once the match is sent the form is gone, and its suggestions go with it, even if they arrive late.
+  $('suggest').hidden = list.length === 0 || form.hidden;
 }
 
 // ---- reading ----
@@ -321,6 +322,7 @@ function showStarted(res: CreateMatchResponse): void {
   for (const el of [$('stop-token').closest('dd')!, $('stop-token').closest('dd')!.previousElementSibling as HTMLElement, $('keep-note')]) el.hidden = !token;
   $('no-token-note').hidden = !!token;
   form.hidden = true;
+  $('suggest').hidden = true;
   const done = $('done');
   done.hidden = false;
   done.focus();
@@ -329,6 +331,7 @@ function showStarted(res: CreateMatchResponse): void {
 function showScheduled(runAt: number): void {
   $('scheduled-text').textContent = `It starts ${whenText.format(runAt)}.`;
   form.hidden = true;
+  $('suggest').hidden = true;
   const done = $('scheduled');
   done.hidden = false;
   done.focus();
