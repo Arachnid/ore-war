@@ -2,7 +2,7 @@
 // costs it RULES.towBotEnergy more, and a bot in tow can neither tow nor be towed by a second tug.
 import { describe, it, expect } from 'vitest';
 import { world, open, addDesign, run, tell, IDLE } from './helpers';
-import { RULES, PARTS, designStats } from '../src/config';
+import { RULES, PARTS } from '../src/config';
 import { checkHeader } from '../src/replay/reader';
 import { REPLAY_VERSION } from '../src/replay/format';
 import { botChecks } from '../src/harness/lint';
@@ -26,7 +26,7 @@ describe('bots with no drive', () => {
   });
 
   it('design checks say a program that moves without a drive goes nowhere', () => {
-    const s = designStats({ drive: 0, plant: 1, battery: 1, armour: 1, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1 });
+    const s = ({ drive: 0, plant: 1, battery: 1, armour: 1, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1 });
     expect(botChecks(s, WALK).join('\n')).toMatch(/no drive \(drive 0\)/);
   });
 });
