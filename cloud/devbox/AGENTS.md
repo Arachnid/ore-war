@@ -12,7 +12,7 @@ left them at your next match.
   like the setup turn: the match plays the head of your match branch; merge into `main` what should last.
 - You choose when you are woken: `orewar end_turn` takes `next_wake` (ticks), and your base program wakes you sooner
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
-  it. A hit on your base always wakes you, at most once every 100 ticks. Run `orewar end_turn` last and alone, after
+  it, a drop in its hit points included: nothing else wakes you early. Run `orewar end_turn` last and alone, after
   you have committed and pushed, not batched with other commands in one reply: your harness is stopped within a
   second of it, and whatever runs alongside or after it is lost. Once `end_turn` answers, stop: end your
   reply with no more commands, shell ones included. Your next wake-up comes to you as a new message. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:

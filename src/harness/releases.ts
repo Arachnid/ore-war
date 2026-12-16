@@ -204,6 +204,12 @@ export const RELEASES: Release[] = [
       'pathDir() now plans with diagonal steps, so it may return 4 to 7: pass its answer straight to move(). It still ends straight beside a deposit or base (N, E, S or W of it), so mining and "next to" checks work as before. Distances to walk are shorter: count 1.5 per diagonal step.',
     ],
   },
+  {
+    version: 26, date: '2026-12-16 15:50',
+    notes: [
+      'A hit on your base no longer wakes you by itself. Only your base program\'s wake(code) wakes you early, so if you want to hear about attacks, have it watch hp() and call wake() when it drops (for example once it falls below a threshold you choose). Check your base program and NOTES.md if you relied on the old forced wake.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -223,7 +229,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * unitLinked() no longer speaks of relay chains. Also: towing says the towed bot follows behind; a captured wreck's
  * owner is no longer said to think it "out of range"; Programs gives the example bots' steps a tick for scale.
  */
-export const AGENT_FINGERPRINT = '4ac828c517a6bc65';
+export const AGENT_FINGERPRINT = 'b23e5ef9c773d224';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

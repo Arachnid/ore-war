@@ -16,7 +16,7 @@ import { capturedFiles, saveDir, type CapturedDesign, type RepoFile } from './ca
 import type { MatchRecord } from './record';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
-import { ALWAYS_TEXT, STOP_NOW, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
+import { STOP_NOW, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -765,7 +765,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. Call it last and alone, once everything else has answered: what comes with it or after it in the same reply may be lost. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
+        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. Call it last and alone, once everything else has answered: what comes with it or after it in the same reply may be lost. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT}`,
           schema: obj({ next_wake: { type: 'integer' } }) },
         run: (a) => {
           if (this.link && !this.link.oneShot) {
@@ -774,7 +774,7 @@ export class ToolExecutor {
             this.wakePlan = plan;
           }
           this.ended = true;
-          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now. ${STOP_NOW}` : 'turn ended');
+          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}. ${STOP_NOW}` : 'turn ended');
         },
       },
     ];

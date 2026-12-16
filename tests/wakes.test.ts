@@ -60,7 +60,7 @@ describe('end_turn plans the next wake-up', () => {
     expect(r.isError).toBe(true);
     expect(tools.wakePlan.every).toBe(RULES.wakeInterval);
     expect(tools.ended).toBe(false);
-    expect((await tools.call('end_turn', { next_wake: 60 })).text).toBe(`turn ended. Next wake-up ${planText({ every: 60 })}, and on a hit on your base no sooner than ${W.baseHitGap} ticks from now. ${STOP_NOW}`);
+    expect((await tools.call('end_turn', { next_wake: 60 })).text).toBe(`turn ended. Next wake-up ${planText({ every: 60 })}. ${STOP_NOW}`);
     expect(tools.wakePlan).toEqual({ every: 60 });
   });
 
@@ -127,8 +127,8 @@ describe('the base program wakes its agent', () => {
   });
 });
 
-describe('a base hit always wakes', () => {
-  it('wakes the agent, but only after the longer gap, unless its base program also called wake()', () => {
+describe('a base hit', () => {
+  it('does not wake the agent by itself: only its base program\'s wake() does', () => {
     const m = newMatch();
     const s = new WakeSchedule(0, 100);
     s.woke(0, { every: 2000 });
@@ -136,13 +136,12 @@ describe('a base hit always wakes', () => {
     m.state.factions[0].events.push({ tick: 1, type: 'base_hit', amount: 5 }, { tick: 2, type: 'base_hit', amount: 5 }, { tick: 1, type: 'lost', id: 9, x: 3, y: 4 });
     s.afterTick(m);
     expect(s.due(W.minGap)).toBe(false);
-    expect(s.due(W.baseHitGap - 1)).toBe(false);
-    expect(s.due(W.baseHitGap)).toBe(true);
-    expect(s.reasons(W.baseHitGap)).toEqual([`your base took damage at tick 1, the first hit since your last wake-up (a hit wakes you no sooner than ${W.baseHitGap} ticks after your last wake-up)`]);
+    expect(s.due(1999)).toBe(false);
+    expect(s.due(2000)).toBe(true);
     m.state.factions[0].events.push({ tick: 3, type: 'wake', amount: 1 });
     s.afterTick(m);
     expect(s.due(W.minGap)).toBe(true);
-    expect(s.reasons(W.minGap)).toEqual(['your base program called wake(1) at tick 3', `your base took damage at tick 1, the first hit since your last wake-up (a hit wakes you no sooner than ${W.baseHitGap} ticks after your last wake-up)`]);
+    expect(s.reasons(W.minGap)).toEqual(['your base program called wake(1) at tick 3']);
   });
 });
 
