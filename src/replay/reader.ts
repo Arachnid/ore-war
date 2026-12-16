@@ -27,6 +27,7 @@ export function checkHeader(line: HeaderLine): HeaderLine {
   if (line.rules && (line.rules as { flashMaxCharge?: number }).flashMaxCharge === undefined) line.rules = { ...line.rules, flashMaxCharge: 100 };
   // Recorded before bots could tow friendly bots (2026-12-16): tow() took wrecks only.
   if (line.rules && (line.rules as { towBots?: boolean }).towBots === undefined) line.rules = { ...line.rules, towBots: false };
+  if (line.rules && (line.rules as { blast?: unknown }).blast === undefined) line.rules = { ...line.rules, blast: null };
   return line;
 }
 

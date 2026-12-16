@@ -56,6 +56,11 @@ export const RULES = {
   // only (replays recorded before; see checkHeader).
   towBots: true,
   towBotEnergy: 100,
+  // Self-destruct (Nick, 2026-12-16, under trial): detonate() arms a bot for armTicks ticks, visible to anyone who sees
+  // it (seenArming); then it blows up in the shots phase, doing dmgPerWt damage per watt-tick of its charge to every
+  // unit within radius (the 8 cells around it at 1), friends included, bases taking baseFactor of that. It leaves an
+  // ordinary wreck, cargo and memory intact. null: no self-destruct (and replays recorded before).
+  blast: null as null | { dmgPerWt: number; armTicks: number; radius: number; baseFactor: number },
   txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
   pathDirCost: 60,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
