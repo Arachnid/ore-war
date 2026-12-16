@@ -103,9 +103,29 @@ describe('two-player random maps', () => {
         if (trees >= 6) groves++;
       }
     }
-    // 1 in 5 maps or so with four-way moves; with diagonal steps, which cut the way round a belt short, 2 of these 16
-    // (making trees matter again is the forest work's next step); before belts, about 1 in 12.
-    expect(shortcuts).toBeGreaterThanOrEqual(2);
+    // Diagonal steps cut the way round a belt short: with belts tuned for four-way moves 2 of these 16 had one. With
+    // belts square to the way (diagonal ones too), longer and counting from 4 steps, 7.
+    expect(shortcuts).toBeGreaterThanOrEqual(5);
     expect(groves).toBeGreaterThanOrEqual(rich / 2);
+  });
+});
+
+describe('belts on a diagonal way', () => {
+  it('stand square to it, as a diagonal band that diagonal steps cannot cut through', () => {
+    // Open ground, sites at opposite corners: the way between them runs diagonally, and a belt across it does too.
+    const W = 40, H = 40, c = ctx(W, H);
+    const sites: [number, number][] = [[4, 4], [35, 35]];
+    const deposits: PlacedDeposit[] = [[7, 4], [4, 7], [7, 7], [32, 35], [35, 32], [32, 32]].map(([x, y]) => ({ x, y, kind: 'ore', amount: 1500 }));
+    const before = lengths(c, sites, deposits);
+    expect(addBelts(c, sites, deposits, new Set(), undefined)).toBeGreaterThan(0);
+    const after = lengths(c, sites, deposits), between = gateRoutes(c, sites, deposits).findIndex((r) => r.kind === 'site');
+    expect(after[between] - before[between]).toBeGreaterThanOrEqual(4);
+    // Square to the way: some anti-diagonal (x + y the same) holds trees spread 8 or more cells across.
+    const spread = new Map<number, [number, number]>();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (c.grid[y * W + x] === TREE) {
+      const [lo, hi] = spread.get(x + y) ?? [Infinity, -Infinity];
+      spread.set(x + y, [Math.min(lo, x - y), Math.max(hi, x - y)]);
+    }
+    expect(Math.max(...[...spread.values()].map(([lo, hi]) => hi - lo))).toBeGreaterThanOrEqual(8);
   });
 });

@@ -1205,3 +1205,19 @@ of the call so that not asking stays cheapest: seenNearest(kinds, who, maxD2), s
 1 charge), seenIndex(id), touchRead(i, ptr, max), terrainRect(x, y, w, h, ptr) (at most 4096 cells) and baseId(). None
 tells a bot anything it could not already learn. No new constants (they could clash with names in agents' code):
 `who` is 0 any, 1 own, 2 other; kinds is a mask of 1 << kind.
+
+## Forest belts for diagonal moves (2026-12-16)
+
+With diagonal steps (PR 382) and the map generator walking them (PR 383), a straight belt across a diagonal way is
+cheap to walk round: on 60 two-player maps (random-2p-101..160) only 16 had a 15%+ shortcut between bases by felling.
+Nick chose "diagonal, longer belts":
+
+- A belt now stands square to the way's heading over the next four cells, snapped to an eighth of a turn, so a
+  diagonal way gets a diagonal band (diagonal steps cannot cut past a tree, so it still walls). Its corner-to-corner
+  row behind is filled in so the band reads as one.
+- `BELTS`: up to 15 cells along (was 11), half-lengths 3/5/7, and a belt counts from 4 steps added (was 6). The 60%
+  detour cap, unchanged home ways, reachability with every tree standing and the contested-deposit check all stand.
+- Measured (scripts/forest-survey.ts): 15%+ shortcut between bases on 25 of 60 maps (16); a 6+ step shortcut to a
+  rich deposit on 44 (22). Scripted games (scripts/forest-games.ts, 40 maps x 10, 8-way engine): which site wins
+  unchanged (mean |site win rate - 0.5| 0.062 v 0.050, no one-sided map), decided games' median length 1,178 ticks
+  (1,130), examples fell a median 8 trees (5). Generation time unchanged.

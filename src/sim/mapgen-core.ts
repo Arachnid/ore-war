@@ -389,7 +389,10 @@ export interface BeltOptions {
   /** Most share a way may grow by over its length with no trees (as GATE_DETOUR). */ detour: number;
   /** Half-lengths to try at each cell of a way. */ halves: number[];
 }
-export const BELTS: BeltOptions = { belts: 5, maxLen: 11, gain: 6, detour: GATE_DETOUR, halves: [2, 3, 4, 5] };
+/** Tuned for 8-way moves (2026-12-16): ways round a belt's ends are cut short by diagonals, so belts are longer and
+ *  count from 4 steps (with 11 cells and 6 steps, 11 of 60 two-player maps had a 15%+ shortcut by felling; with
+ *  these, 25). */
+export const BELTS: BeltOptions = { belts: 5, maxLen: 15, gain: 4, detour: GATE_DETOUR, halves: [3, 5, 7] };
 
 /** Like addGates, but a belt need not close a natural pass: it may be a hedge ending in open ground, so open maps
  *  get them too. It goes across the way between two sites or a site's way to a rich deposit (`rich`, by cell), alone
@@ -414,11 +417,17 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
     const parents: Int32Array[] = [];
     const now = routeLengths(c, sites, blocked, routes, parents);
     const candidates = new Map<string, { cells: number[]; route: number }>();
-    // A belt across the way at `cell` (whose next cell toward the site is `p`), up to `half` cells each side, two
-    // deep (the row behind, toward the site) with ragged edges, so it reads as a belt of wood. Null if too long.
-    const beltAt = (cell: number, p: number, half: number): number[] | null => {
-      const x = cell % W, y = (cell - x) / W, px = p % W;
-      const [ax, ay] = px !== x ? [0, 1] : [1, 0];
+    // A belt across `way` at its k-th cell, square to the way's heading over the next few cells (dir +1: toward the
+    // site, -1: away), snapped to the nearest eighth of a turn: a diagonal way gets a diagonal belt, which still walls
+    // it, since a diagonal move cannot cut past a tree. Up to `half` cells each side, two deep (the row behind) with
+    // ragged edges, so it reads as a belt of wood. Null if it would be too long.
+    const beltAt = (way: number[], k: number, dir: number, half: number): number[] | null => {
+      const cell = way[k], ahead = way[Math.max(0, Math.min(way.length - 1, k + dir * 4))];
+      if (ahead === cell) return null;
+      const x = cell % W, y = (cell - x) / W;
+      const turn = Math.round(Math.atan2(Math.floor(ahead / W) - y, ahead % W - x) / (Math.PI / 4));
+      const bx = Math.round(Math.cos((turn * Math.PI) / 4)), by = Math.round(Math.sin((turn * Math.PI) / 4));
+      const ax = -by, ay = bx;
       const line = [cell];
       for (const sign of [1, -1]) {
         let lx = x, ly = y;
@@ -429,11 +438,12 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
         }
       }
       if (line.length > o.maxLen) return null;
-      const [bx, by] = [p % W - x, Math.floor(p / W) - y];
       const cells = new Set(line);
       for (const i of line) {
         const lx = i % W, ly = (i - lx) / W;
         if (openAt(lx + bx, ly + by)) cells.add((ly + by) * W + lx + bx);
+        // A diagonal line's row behind meets it corner to corner: fill between, so the belt reads as one band.
+        if (bx && by && openAt(lx + bx, ly)) cells.add(ly * W + lx + bx);
         const h = hash(lx, ly, c.seed + 91);
         if (h < 0.3 && openAt(lx - bx, ly - by)) cells.add((ly - by) * W + lx - bx);
         else if (h > 0.75 && openAt(lx + 2 * bx, ly + 2 * by)) cells.add((ly + 2 * by) * W + lx + 2 * bx);
@@ -460,7 +470,7 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
     for (const [ri, way] of ways.entries()) {
       if (!way) continue;
       for (let k = 0; k + 1 < way.length; k += 2) for (const half of o.halves) {
-        const one = beltAt(way[k], way[k + 1], half);
+        const one = beltAt(way, k, 1, half);
         if (one) add(one, ri);
       }
     }
@@ -476,8 +486,8 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
         const k2 = at(k);
         if (k2 < 0 || k2 + 1 >= w2.length || (w2 === way && Math.abs(k2 - k) < 6)) continue;
         for (const half of o.halves) {
-          const one = beltAt(way[k], way[k + 1], half);
-          const two = w2 === way ? beltAt(way[k2 + 1], way[k2], half) : beltAt(w2[k2], w2[k2 + 1], half);
+          const one = beltAt(way, k, 1, half);
+          const two = w2 === way ? beltAt(way, k2 + 1, -1, half) : beltAt(w2, k2, 1, half);
           if (one && two) add([...new Set([...one, ...two])], ri);
         }
       }
