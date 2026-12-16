@@ -26,7 +26,7 @@ import { biomeOf, type BiomePalette } from './biomes';
 import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
 import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName } from './bloom';
-import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, blast, chips, scorch, shake as blastShake, shot } from './fx';
+import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, armingLight, blast, chips, detonation, scorch, shake as blastShake, shot } from './fx';
 /** A facing (the game's direction numbers) as eighths of a turn clockwise from north. */
 const EIGHTHS = [0, 2, 4, 6, 1, 3, 5, 7];
 import { placeTags, type Tag } from './tags';
@@ -887,26 +887,46 @@ export class Scene {
     // in the air (fx.ts), and a jolt of the camera.
     const seenCell = (x: number, y: number) => mine === null || !!now.sight?.visible[y * this.model.map.width + x];
     this.fx.begin();
-    const jolts: number[] = [];
-    for (let f = Math.max(0, tick - SCORCH_TICKS + 1); f <= tick; f++) for (const e of this.model.eventsAt(f)) {
-      if (e.type !== 'died' || e.x === undefined || e.y === undefined || !seenCell(e.x, e.y)) continue;
-      const age = time - f, id = e.id ?? f;
-      for (const q of scorch(id, e.x, e.y, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha);
-      if (age >= SMOKE_START + SMOKE_TICKS) continue;
-      if (age < FIRE_TICKS) for (const r of [1.2, 0.85, 0.5]) under.disc(e.x + 0.5, e.y + 0.5, r, 0xffa040, 0.12 * (1 - age / FIRE_TICKS)); // brightest in the middle
-      const b = blast(id, e.x + 0.5, e.y + 0.5, age);
-      this.fx.add(b.hot, true);
-      this.fx.add(b.smoke, false);
-      jolts.push(age);
+    const jolts: number[] = [], bigJolts: number[] = [];
+    // A self-destruct (rules.blast) is far bigger than a death: a fireball over its whole reach, a ring of fire along
+    // the ground, a wider scorch and a harder jolt. Its 'blast' event comes with its 'died' one, on the same tick.
+    const rules = this.model.blastRules(), reach = rules?.radius ?? 1;
+    for (let f = Math.max(0, tick - SCORCH_TICKS + 1); f <= tick; f++) {
+      const evs = this.model.eventsAt(f);
+      const blew = new Set(evs.filter((e) => e.type === 'blast' && e.id !== undefined).map((e) => e.id));
+      for (const e of evs) {
+        if (e.type !== 'died' || e.x === undefined || e.y === undefined || !seenCell(e.x, e.y)) continue;
+        const age = time - f, id = e.id ?? f, big = blew.has(e.id);
+        for (const q of scorch(id, e.x, e.y, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha);
+        if (big) for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) for (const q of scorch(id + dx * 7 + dy * 13, e.x + dx * 0.6 * reach, e.y + dy * 0.6 * reach, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha * 0.8);
+        if (age >= SMOKE_START + SMOKE_TICKS) continue;
+        const light = big ? [reach + 1.6, reach + 1, reach + 0.4] : [1.2, 0.85, 0.5];
+        if (age < FIRE_TICKS) for (const r of light) under.disc(e.x + 0.5, e.y + 0.5, r, big ? 0xffc060 : 0xffa040, (big ? 0.2 : 0.12) * (1 - age / FIRE_TICKS)); // brightest in the middle
+        const b = big ? detonation(id, e.x + 0.5, e.y + 0.5, age, reach) : blast(id, e.x + 0.5, e.y + 0.5, age);
+        this.fx.add(b.hot, true);
+        this.fx.add(b.smoke, false);
+        (big ? bigJolts : jolts).push(age);
+      }
     }
-    this.shaken = blastShake(jolts);
+    // An armed bomber: a blinking warning light over it, and a red ring on the ground at its reach, until it blows.
+    if (rules) for (let f = Math.max(0, tick - rules.armTicks); f <= tick; f++) for (const e of this.model.eventsAt(f)) {
+      if (e.type !== 'arming' || e.id === undefined || !shows(e.id)) continue;
+      const p = this.where(e.id, tick), age = time - f;
+      if (!p || age >= rules.armTicks) continue;
+      this.fx.add(armingLight(p.x, p.y, age, rules.armTicks), true);
+      const pulse = Math.abs(Math.sin(age * Math.PI * (2 + 2 * age / rules.armTicks)));
+      under.disc(p.x, p.y, reach + 0.5, 0xff3020, 0.08 + 0.14 * pulse);
+      under.ring(p.x, p.y, reach + 0.5, 3 * px + 2.5 * mp, 0xff3020, 0.55 + 0.4 * pulse);
+    }
+    this.shaken = blastShake(jolts, bigJolts);
     if (this.shaken > 0) { const k = time * 37; this.eye.position.x += Math.sin(k) * this.shaken; this.eye.position.y += Math.cos(k * 1.3) * this.shaken; }
     // Shots: a bolt and its sparks, and chips off the trees they hit; chips off the deposits being mined.
     const v3 = new Vector3();
     for (let f = Math.max(0, tick - Math.ceil(BOLT_TICKS + Math.max(SPARK_TICKS, CHIP_TICKS))); f <= tick; f++) {
       const fr = this.model.frame(f), age = time - f;
       const hits: { from: number; x: number; y: number; tree: number | null; seen: boolean }[] = [];
-      for (const [from, to] of fr.shots) { const b = this.where(to, f); if (b) hits.push({ from, x: b.x, y: b.y, tree: null, seen: shows(to) }); }
+      const blasted = new Set(this.model.eventsAt(f).filter((e) => e.type === 'blast').map((e) => e.id));
+      for (const [from, to] of fr.shots) { if (blasted.has(from)) continue; const b = this.where(to, f); if (b) hits.push({ from, x: b.x, y: b.y, tree: null, seen: shows(to) }); }
       for (const [from, x, y] of fr.chops ?? []) hits.push({ from, x: x + 0.5, y: y + 0.5, tree: y * this.model.map.width + x, seen: seenCell(x, y) });
       for (const h of hits) {
         if (!h.seen) continue;

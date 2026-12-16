@@ -15,11 +15,11 @@ while IFS='|' read -r name secs loop text; do
   [ -z "$url" ] && { echo "$name: no sound: $answer" >&2; exit 1; }
   curl -s -o "$tmp/$name.mp3" "$url"
   if [ "$loop" = 1 ]; then
-    ffmpeg -y -loglevel error -i "$tmp/$name.mp3" -af loudnorm=I=-26:TP=-3 -ar 44100 -b:a 128k "$out/$name.mp3"
+    ffmpeg -nostdin -y -loglevel error -i "$tmp/$name.mp3" -af loudnorm=I=-26:TP=-3 -ar 44100 -b:a 128k "$out/$name.mp3"
   else
-    ffmpeg -y -loglevel error -i "$tmp/$name.mp3" -af 'silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-60dB,areverse' -ar 44100 "$tmp/$name.wav"
-    peak=$(ffmpeg -i "$tmp/$name.wav" -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: \(-\?[0-9.]*\) dB.*/\1/p')
-    ffmpeg -y -loglevel error -i "$tmp/$name.wav" -af "volume=$(python3 -c "print(-1 - ($peak))")dB" -b:a 128k "$out/$name.mp3"
+    ffmpeg -nostdin -y -loglevel error -i "$tmp/$name.mp3" -af 'silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-60dB,areverse' -ar 44100 "$tmp/$name.wav"
+    peak=$(ffmpeg -nostdin -i "$tmp/$name.wav" -af volumedetect -f null - 2>&1 | sed -n 's/.*max_volume: \(-\?[0-9.]*\) dB.*/\1/p')
+    ffmpeg -nostdin -y -loglevel error -i "$tmp/$name.wav" -af "volume=$(python3 -c "print(-1 - ($peak))")dB" -b:a 128k "$out/$name.mp3"
   fi
   echo "$name"
 done < "$here/sounds.txt"

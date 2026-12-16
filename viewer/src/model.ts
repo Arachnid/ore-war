@@ -237,6 +237,7 @@ export class ReplayModel {
       case 'eliminated': return `${name(e.faction)} is eliminated`;
       case 'conceded': return `${name(e.faction)} concedes`;
       case 'delivered': return `${name(e.faction)} hauled in the wreck of ${k ? name(k.faction) + ' ' : ''}${what}`;
+      case 'blast': return `${what} self-destructed`;
       case 'scrapped': return `${name(e.faction)} scrapped its ${what}`;
       case 'flashed': return e.from !== undefined && e.from !== e.faction ? `${name(e.faction)} took over ${name(e.from)}'s ${what}` : `${name(e.faction)} reflashed its ${what} in the field`;
       default: return null;
@@ -255,6 +256,8 @@ export class ReplayModel {
     return { livery: found?.livery ?? { ...DEFAULT_LIVERY }, team: found?.team ?? FACTION_COLOURS[faction % FACTION_COLOURS.length], baseLook: found?.baseLook ?? defaultLook(null) };
   }
   /** Radio reaches the whole map, with no power or strength (matches from 2026-12-14 on). */
+  /** The match's self-destruct rules (arming ticks, reach in cells), or null where it has none. */
+  blastRules(): { armTicks: number; radius: number } | null { return (this.replay.header.rules as { blast?: { armTicks: number; radius: number } | null }).blast ?? null; }
   openRadio(): boolean { return (this.replay.header.rules as { radio?: string }).radio === 'open'; }
 
   /** How far a unit's radio reaches, in cells; 0 with open radio, where it has no range. */

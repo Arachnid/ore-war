@@ -9,7 +9,7 @@
 import type { ReplayModel } from './model';
 
 /** What makes a sound. */
-export type CueKind = 'shot' | 'hit' | 'blast' | 'fall' | 'chop' | 'felled' | 'built' | 'basehit' | 'ore' | 'crystal';
+export type CueKind = 'shot' | 'hit' | 'blast' | 'fall' | 'detonate' | 'arming' | 'chop' | 'felled' | 'built' | 'basehit' | 'ore' | 'crystal';
 /** A sound due at `at` (a moment of the match, in ticks) at cell (x, y). `faction`: whose gun, for a shot. */
 export interface Cue { at: number; kind: CueKind; x: number; y: number; faction: number; seed: number }
 
@@ -26,6 +26,8 @@ export const CLIPS: Record<CueKind, { clip: string; level: number; vary: boolean
   hit: { clip: 'impact', level: 0.3, vary: true },
   blast: { clip: 'explode_bot', level: 0.85, vary: true },
   fall: { clip: 'explode_base', level: 1, vary: false },
+  detonate: { clip: 'self_destruct', level: 1, vary: true }, // a bomber's self-destruct (rules.blast)
+  arming: { clip: 'arm_beep', level: 0.55, vary: false },
   chop: { clip: 'chop', level: 0.5, vary: true },
   felled: { clip: 'tree_fall', level: 0.7, vary: false },
   built: { clip: 'build', level: 0.3, vary: false },
@@ -58,7 +60,9 @@ export function cuesBetween(model: ReplayModel, from: number, to: number, heard:
   const width = model.map.width, kinds = new Map(model.map.deposits.map((d) => [d.y * width + d.x, d.kind]));
   for (let f = Math.max(0, Math.floor(from - LANDS)); f <= Math.min(Math.floor(to), model.length - 1); f++) {
     const fr = model.frame(f);
+    const blasted = new Set(model.eventsAt(f).filter((e) => e.type === 'blast').map((e) => e.id));
     for (const [from_, to_] of fr.shots) {
+      if (blasted.has(from_)) continue; // a self-destruct is heard as its explosion, not as shots
       const a = model.unit(f, from_) ?? model.unit(Math.max(0, f - 1), from_), b = model.unit(f, to_) ?? model.unit(Math.max(0, f - 1), to_);
       if (a) add({ at: f, kind: 'shot', x: a.x, y: a.y, faction: a.faction, seed: f * 7919 + from_ });
       if (b) add({ at: f + LANDS, kind: b.kind === 'base' ? 'basehit' : 'hit', x: b.x, y: b.y, faction: b.faction, seed: f * 104729 + to_ });
@@ -72,7 +76,9 @@ export function cuesBetween(model: ReplayModel, from: number, to: number, heard:
     for (const e of model.eventsAt(f)) {
       if (e.type === 'died' && e.x !== undefined && e.y !== undefined) {
         const was = e.id === undefined ? undefined : model.unit(Math.max(0, f - 1), e.id);
-        add({ at: f, kind: was?.kind === 'base' ? 'fall' : 'blast', x: e.x, y: e.y, faction: e.faction ?? -1, seed: e.id ?? f });
+        add({ at: f, kind: was?.kind === 'base' ? 'fall' : blasted.has(e.id) ? 'detonate' : 'blast', x: e.x, y: e.y, faction: e.faction ?? -1, seed: e.id ?? f });
+      } else if (e.type === 'arming' && e.x !== undefined && e.y !== undefined) {
+        add({ at: f, kind: 'arming', x: e.x, y: e.y, faction: e.faction ?? -1, seed: e.id ?? f });
       } else if (e.type === 'built' && e.id !== undefined) {
         const u = model.unit(f, e.id);
         if (u) add({ at: f, kind: 'built', x: u.x, y: u.y, faction: u.faction, seed: e.id });
@@ -96,7 +102,7 @@ export function placeCue(c: { x: number; y: number }, ear: Ear): { gain: number;
 
 /** The busiest frame's sounds, loudest first, at most MOST_AT_ONCE; past BUSY_SPEED, blasts and falls alone. */
 export function choose(cues: readonly Cue[], ear: Ear, speed: number): { cue: Cue; gain: number; pan: number }[] {
-  return cues.filter((c) => speed <= BUSY_SPEED || c.kind === 'blast' || c.kind === 'fall')
+  return cues.filter((c) => speed <= BUSY_SPEED || c.kind === 'blast' || c.kind === 'fall' || c.kind === 'detonate')
     .map((cue) => ({ cue, ...placeCue(cue, ear) })).map((p) => ({ ...p, gain: p.gain * CLIPS[p.cue.kind].level }))
     .filter((p) => p.gain > 0.005).sort((a, b) => b.gain - a.gain).slice(0, MOST_AT_ONCE);
 }

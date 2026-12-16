@@ -36,37 +36,64 @@ export function fireColour(t: number): number {
  * A unit blown up at (x, z), `age` ticks ago: a flash, a ball of fire whose cubes cool as they fly out and up, then
  * smoke that climbs, spreads and drifts east. `hot` is what shines by its own light; `smoke` is lit by the sun.
  */
-export function blast(id: number, x: number, z: number, age: number): { hot: Cube[]; smoke: Cube[] } {
+export function blast(id: number, x: number, z: number, age: number, scale = 1): { hot: Cube[]; smoke: Cube[] } {
   const hot: Cube[] = [], smoke: Cube[] = [];
   if (age < 0) return { hot, smoke };
   if (age < SHAKE_TICKS) {
     const f = 1 - age / SHAKE_TICKS;
-    hot.push({ x, y: 0.5, z, size: 0.35 + 0.5 * (1 - f), colour: fireColour(0.1 * (1 - f)), spin: id });
+    hot.push({ x, y: 0.5 * scale, z, size: (0.35 + 0.5 * (1 - f)) * scale, colour: fireColour(0.1 * (1 - f)), spin: id });
   }
-  for (let k = 0; k < FIRE_CUBES; k++) {
-    const life = FIRE_TICKS * (0.5 + 0.5 * chance(id, k + 3));
+  for (let k = 0; k < FIRE_CUBES * scale; k++) {
+    const life = FIRE_TICKS * (0.5 + 0.5 * chance(id, k + 3)) * (scale > 1 ? 1.15 : 1);
     if (age >= life) continue;
     const way = chance(id, k) * Math.PI * 2, up = 0.2 + 0.8 * chance(id, k + 99), speed = 0.12 + 0.18 * chance(id, k + 7);
-    const p = age / life, out = speed * age * (1 - age / (2.4 * life)) * 2.2;
+    const p = age / life, out = speed * age * (1 - age / (2.4 * life)) * 2.2 * (scale > 1 ? Math.sqrt(scale) * 1.1 : 1);
     hot.push({ x: x + Math.sin(way) * out * (1 - up * 0.5), y: 0.25 + up * out * 1.3 + 0.03 * age, z: z + Math.cos(way) * out * (1 - up * 0.5),
-      size: 0.2 * (1 - p * 0.75) + 0.07 * chance(id, k + 5), colour: fireColour(p), spin: age * 0.4 + k });
+      size: (0.2 * (1 - p * 0.75) + 0.07 * chance(id, k + 5)) * Math.sqrt(scale), colour: fireColour(p), spin: age * 0.4 + k });
   }
-  for (let k = 0; k < SMOKE_CUBES; k++) {
+  for (let k = 0; k < SMOKE_CUBES * scale; k++) {
     const t = age - 2 - (SMOKE_START - 2) * chance(id, k + 300), life = SMOKE_TICKS * (0.6 + 0.4 * chance(id, k + 301));
     if (t < 0 || t >= life) continue;
-    const p = t / life, way = chance(id, k + 302) * Math.PI * 2, r = (0.2 + 0.5 * chance(id, k + 303)) * (0.5 + p);
+    const p = t / life, way = chance(id, k + 302) * Math.PI * 2, r = (0.2 + 0.5 * chance(id, k + 303)) * (0.5 + p) * scale;
     const g = Math.round(255 * lerp(0.18, 0.55, Math.min(1, p * 2.5)));
     smoke.push({ x: x + Math.sin(way) * r + p * 0.8, y: 0.4 + p * 2.6, z: z + Math.cos(way) * r - p * 0.3,
-      size: 0.12 + 0.26 * Math.sin(Math.PI * Math.min(1, p * 1.15)), colour: (g << 16) | (g << 8) | Math.min(255, Math.round(g * 1.04)), spin: t * 0.05 + k });
+      size: (0.12 + 0.26 * Math.sin(Math.PI * Math.min(1, p * 1.15))) * Math.sqrt(scale), colour: (g << 16) | (g << 8) | Math.min(255, Math.round(g * 1.04)), spin: t * 0.05 + k });
   }
   return { hot, smoke };
 }
 
 /** How far the camera is thrown by the blasts of these ages, in cells: the nearest blast to its start counts. */
-export function shake(ages: readonly number[]): number {
+export function shake(ages: readonly number[], big: readonly number[] = []): number {
   let s = 0;
   for (const a of ages) if (a >= 0 && a < SHAKE_TICKS) s = Math.max(s, (1 - a / SHAKE_TICKS) * SHAKE_MAX);
+  for (const a of big) if (a >= 0 && a < SHAKE_TICKS * 2) s = Math.max(s, (1 - a / (SHAKE_TICKS * 2)) * SHAKE_MAX * 3);
   return s;
+}
+
+/** How big a self-destruct's fireball is next to an ordinary death's, and how long its shock ring takes to spread. */
+export const DETONATION_SCALE = 2.4, SHOCK_TICKS = 3, SHOCK_CUBES = 28;
+
+/**
+ * A bomber's self-destruct at (x, z), `age` ticks ago: the death's fireball made much bigger, and a ring of fire that
+ * runs out along the ground to the edge of what it hit (`reach` cells from the middle).
+ */
+export function detonation(id: number, x: number, z: number, age: number, reach: number): { hot: Cube[]; smoke: Cube[] } {
+  const b = blast(id, x, z, age, DETONATION_SCALE);
+  if (age >= 0 && age < SHOCK_TICKS) {
+    const p = age / SHOCK_TICKS, r = (reach + 0.5) * Math.sqrt(p);
+    for (let k = 0; k < SHOCK_CUBES; k++) {
+      const a = (k / SHOCK_CUBES) * Math.PI * 2 + chance(id, k + 500) * 0.2;
+      b.hot.push({ x: x + Math.sin(a) * r, y: 0.12 + 0.1 * chance(id, k + 501), z: z + Math.cos(a) * r, size: 0.22 * (1 - p * 0.6), colour: fireColour(0.15 + p * 0.7), spin: age + k });
+    }
+  }
+  return b;
+}
+
+/** An armed bomber, `age` ticks after it armed: a warning light over it that blinks faster as the blast nears. */
+export function armingLight(x: number, z: number, age: number, ticks: number): Cube[] {
+  if (age < 0 || age >= ticks) return [];
+  const rate = 2 + 4 * (age / ticks), on = Math.sin(age * rate * Math.PI * 2) > -0.2;
+  return on ? [{ x, y: 1.05, z, size: 0.22, colour: 0xff2a1a, spin: age * 3 }] : [];
 }
 
 /**

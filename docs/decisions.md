@@ -1194,3 +1194,14 @@ against the field, bombers took 18-33% of the equilibrium mixes, and the boarder
 shooters that step away from armed bombers cut bombers to 0.25-0.31. At 0.01 bombers were near useless (0.14-0.36).
 Bases: a full bomber does 30 to a base early (about 34 bombers, 2,500+ ore, for 1,000 hp), up to 120 at the cap.
 Old replays: `checkHeader` sets `blast: null`.
+
+## 2026-12-16: one-call queries for what bots looped over
+
+An audit (thread "Review game balance, third pass") measured where bots' steps go: host calls are nearly free (scan()
+is 2 steps however much is in sight) and the cost is the bot's own loop over the results, 25-50 steps a thing; a
+fighter picking a target among 20 things spends 550-860 steps a tick, about 4 W, and a 256-byte touch packet cannot be
+read with touchByte within a cpu 1 budget. Nick approved six calls, each charging `RULES.queryCost` (15) steps on top
+of the call so that not asking stays cheapest: seenNearest(kinds, who, maxD2), seenBest(kinds, who, maxD2, key: 0 hp,
+1 charge), seenIndex(id), touchRead(i, ptr, max), terrainRect(x, y, w, h, ptr) (at most 4096 cells) and baseId(). None
+tells a bot anything it could not already learn. No new constants (they could clash with names in agents' code):
+`who` is 0 any, 1 own, 2 other; kinds is a mask of 1 << kind.
