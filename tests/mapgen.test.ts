@@ -79,7 +79,7 @@ describe('random map names', () => {
     expect(randomMapName({ seed: 5 })).toBe('random-2p-5');
     expect(generateMap({ seed: 9, factions: 4, biome: 'frost' }).name).toBe('random-4p-9-frost');
     expect(generateMap({ seed: 9, factions: 2, biome: 'mesa', style: 'mirror' }).name).toBe('random-2p-9-mesa-mirror');
-  });
+  }, 120_000); // generates 4-player maps: a few seconds here, but near a minute on a busy CI runner
   it('rejects names that are not random maps', () => {
     for (const n of ['faultline', 'random-5p-1', 'random-2p-', 'random-2p-1-lava', 'random-2p-1234567890', 'random-2p-1-', 'random-3p-1-mirror', 'random-2p-1-mesa-lava', 'random-2p-1-caves-mesa'])
       expect(parseRandomMapName(n), n).toBeNull();

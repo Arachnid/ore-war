@@ -65,5 +65,5 @@ describe('random maps by name', () => {
     expect(validateMatchRequest(body('faultline'), o).map.name).toBe('faultline');
     expect(() => validateMatchRequest(body('random-5p-1'), o)).toThrow(/no map called "random-5p-1"/);
     expect(() => validateMatchRequest(body('random-2p-1', 4), o)).toThrow(/has room for 2/);
-  });
+  }, 120_000); // generates 4-player maps: a few seconds here, but near a minute on a busy CI runner
 });
