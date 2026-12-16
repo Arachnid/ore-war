@@ -156,11 +156,11 @@ export class AgentPanel {
       img ? h('img', { src: `data:image/png;base64,${img}`, alt: 'The map image the agent was shown' }) : null,
       clipped(e.observation.text, CLIP_TEXT * 4, 'report-text'),
     ]));
-    for (const d of e.dmsReceived) out.push(h('div', { class: 'dm in' }, this.swatch(d.from), h('b', {}, `From ${this.name(d.from)}`), h('span', { class: 't' }, ` (sent at tick ${d.tick})`), clipped(d.text, CLIP_TEXT, 'text', 'div')));
+    for (const d of e.dmsReceived) out.push(h('div', { class: 'dm in' }, this.swatch(d.from), h('b', {}, `From ${this.name(d.from)}${d.parting ? ', on conceding' : ''}`), h('span', { class: 't' }, ` (sent at tick ${d.tick})`), clipped(d.text, CLIP_TEXT, 'text', 'div')));
     for (const s of e.studied) out.push(h('div', { class: 'studied' }, this.swatch(s.from), h('b', {}, 'Read a captured wreck: '), `${this.name(s.from)}'s ${s.design} #${s.id} (memory, variables and program)`));
     for (const item of e.items) out.push(this.item(item));
     if (e.commands.length) out.push(h('h4', {}, 'Commands'), h('ul', { class: 'cmds mono' }, ...e.commands.map((c) => h('li', {}, c))));
-    for (const d of e.dmsSent) out.push(h('div', { class: 'dm out' }, this.swatch(d.to), h('b', {}, `To ${this.name(d.to)}`), clipped(d.text, CLIP_TEXT, 'text', 'div')));
+    for (const d of e.dmsSent) out.push(h('div', { class: 'dm out' }, this.swatch(d.to), h('b', {}, `To ${this.name(d.to)}${d.parting ? ', on conceding' : ''}`), clipped(d.text, CLIP_TEXT, 'text', 'div')));
     out.push(this.notes(e));
     return out;
   }
@@ -200,7 +200,7 @@ export class AgentPanel {
     const go = h('button', { class: 'link', title: `Show ${this.name(d.from)}'s wake-up at tick ${d.tick}` }, `tick ${d.tick}`);
     go.addEventListener('click', () => this.ctl.showAgent(d.from, this.frameOf(d.tick)));
     const status = d.read === undefined ? 'never read' : d.read <= tick ? `read at tick ${d.read}` : 'not read yet';
-    return h('div', { class: 'dm-row' }, h('div', { class: 'head' }, go, ' ', this.swatch(d.from), h('b', {}, this.name(d.from)), ' → ', this.swatch(d.to), h('b', {}, this.name(d.to)), h('span', { class: 't' }, ` ${status}`)),
+    return h('div', { class: 'dm-row' }, h('div', { class: 'head' }, go, ' ', this.swatch(d.from), h('b', {}, this.name(d.from)), ' → ', this.swatch(d.to), h('b', {}, this.name(d.to)), h('span', { class: 't' }, `${d.parting ? ' · on conceding' : ''} ${status}`)),
       clipped(d.text, CLIP_TEXT, 'text', 'div'));
   }
 }

@@ -245,7 +245,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); side.view.failed.push(tick); } // what it was shown is shown again next time
         else side.view.failed = [];
         if (record.compacted) side.view.notesShown = undefined;
-        for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
+        for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick, ...(dm.parting ? { parting: true as const } : {}) });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },

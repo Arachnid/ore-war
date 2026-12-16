@@ -73,6 +73,11 @@ export class MatchRecord {
     const out: string[] = [];
     out.push(`Your match as ${this.name(me)}, on map "${clip(h.map.name, 60)}": ${plural(n, 'tick')} recorded.`);
     out.push(end ? `Result at tick ${end.tick}: ${standingsText(placesOf(end), (f) => this.name(f)).join(', ')}${end.stopped ? ` (ended early: ${clip(end.stopped, 120)})` : ''}.` : 'Result: none recorded.');
+    // A concession, and the words sent with it: the side it was sent to never woke again to read them.
+    ticks.forEach((r, t) => { for (const e of r.ev) if (e.type === 'conceded' && e.faction !== undefined) {
+      const words = this.replay.wakes.flatMap((w) => (w.faction === e.faction ? w.dms ?? [] : [])).find((d) => d.parting && (d.to === me || e.faction === me));
+      out.push(`${e.faction === me ? 'You' : this.name(e.faction)} conceded at tick ${t}${words ? `, saying: "${clip(oneLine(words.text), 300)}"` : ''}.`);
+    } });
 
     // Economy, every side: what anyone could count from the map after the match.
     if (n) {

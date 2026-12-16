@@ -1155,3 +1155,13 @@ saved runs they would have learned from. A whole match takes about a second (3-4
 per match (60 min) now bounds it, so the ration went (Nick: "give the VM a compiler and the ability to run
 simulations locally"). The door no longer lists or plays it for a repository faction; GET /practice tells the box the
 match's rules. Prep without a box (tests, the built-in tool) keeps the ration.
+
+## Parting words on conceding (2026-12-16)
+
+Nick: when an agent concedes it should be able to say something to the other side. `concede` takes an optional
+`message` (at most 280 characters, `HARNESS.concedeChars`), sent as a direct message marked `parting` to every other
+side still in. It rides the direct-message path, so the replay, the agent panel, the commentary's message lists and
+quote search all have it with no new format. Because the match ends a tick later, the side it goes to never wakes to
+read it: the match record (debrief) says who conceded and what they said, the viewer keeps the parting bubble up at
+full strength to the last frame (where the base stood, as it is gone by then), and the analyst's `conceded` event
+carries the words for the commentator.

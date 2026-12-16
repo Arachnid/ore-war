@@ -171,6 +171,12 @@ export const RELEASES: Release[] = [
       'New for base programs: fleetOutOfSteps(i), for how many ticks in a row bot i of the fleet list has run out of steps (0 if its last run finished, -1 if it is out of contact). Use it to wake yourself with wake(code) when it matters.',
     ],
   },
+  {
+    version: 21, date: '2026-12-16 09:30',
+    notes: [
+      '`orewar concede` takes an optional `--message`: parting words (at most 280 characters) sent to every other side as a direct message when you resign. Spectators see them over your base, and the commentary can quote them. The side you concede to reads them in its debrief, as your debrief now says who conceded and what they said.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -184,7 +190,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * 2026-12-16, no release: cloud/devbox/NARRATE.md (asking a player whose model returns none of its reasoning to
  * summarise its thoughts) reaches the players it is for in their AGENTS.md at every start, and concerns no other.
  */
-export const AGENT_FINGERPRINT = '54126f26a4428670';
+export const AGENT_FINGERPRINT = '6bf8ae297e681ce5';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

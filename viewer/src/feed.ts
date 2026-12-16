@@ -20,7 +20,7 @@ export type FeedItem =
   | { kind: 'call'; id?: string; name: string; summary: string; args: string; result?: string; isError?: boolean }
   | { kind: 'raw'; text: string };
 
-export interface Dm { tick: number; from: number; to: number; text: string; /** tick of the recipient's wake-up that showed it, if any */ read?: number }
+export interface Dm { tick: number; from: number; to: number; text: string; /** tick of the recipient's wake-up that showed it, if any */ read?: number; /** sent with the sender's concession */ parting?: true }
 export interface DiffLine { op: ' ' | '+' | '-'; text: string }
 export interface WakeEntry {
   /** Position in this faction's list of wake-ups. */
@@ -247,7 +247,7 @@ export class AgentFeed {
     addUsage(total, w.usage);
     const before = this.prevNotes[f];
     this.prevNotes[f] = w.notes ?? '';
-    const sent: Dm[] = (w.dms ?? []).map((d) => ({ tick: w.tick, from: f, to: d.to, text: d.text }));
+    const sent: Dm[] = (w.dms ?? []).map((d) => ({ tick: w.tick, from: f, to: d.to, text: d.text, ...(d.parting ? { parting: true as const } : {}) }));
     for (const d of sent) {
       // Kept in order of tick, then sender (stable); nearly always that is the end.
       let i = this.dms.length;
