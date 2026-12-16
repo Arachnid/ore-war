@@ -1926,6 +1926,8 @@ describe('new match form', () => {
     await mapsMade();
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
+    // The match has started: the suggestions belong to the form, so they go with it.
+    expect(await page.locator('#suggest').isHidden()).toBe(true);
     expect(api.posts[0]).toMatchObject({ map: expect.stringMatching(/^random-2p-\d+$/), factions: [{ name: 'GPT-5 5', adapter: 'devbox', model: 'openai/gpt-5.5' }, { name: 'Claude Sonnet 5 5', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }] });
     // None to give: the section stays away.
     api.suggestions = [];
@@ -1970,6 +1972,7 @@ describe('new match form', () => {
     await page.locator('#when-at').fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T18:00`);
     await page.locator('#start').click();
     await page.waitForSelector('#scheduled:not([hidden])');
+    expect(await page.locator('#suggest').isHidden()).toBe(true);
     expect(await page.locator('#scheduled-text').innerText()).toMatch(/^It starts /);
     expect(api.posts).toEqual([]);
     expect(api.fixturePosts).toHaveLength(1);
