@@ -28,7 +28,7 @@ export const BOT_API: ApiFn[] = [
   f('siegePct(): i32', 'What a shot at a base does this tick, as a percentage of the weapon\'s damage: 100 before the siege, then rising to the cap.'),
   f('weaponRange(): i32', 'Own weapon range in cells (0 without a weapon; for a base, its gun\'s): a target is in range when dx*dx + dy*dy <= weaponRange()*weaponRange().'),
   f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
-  f('towing(): i32', 'Id of the wreck this bot is towing, or 0.'),
+  f('towing(): i32', 'Id of the wreck, or of the bot of your own faction, this bot is towing, or 0.'),
   f('random(): i32', 'A random 31-bit number.'),
   // map
   f('mapW(): i32', 'Map width.'),
@@ -70,8 +70,8 @@ export const BOT_API: ApiFn[] = [
   f('fireAt(x: i32, y: i32): i32', `Shoot the tree in a forest cell, as fire() shoots a unit: the same range, clear line (the tree's own cell does not block it), energy and damage, and fired() tells whether it landed. A tree has ${RULES.forestHp} hit points; at 0 it is open ground from the end of the tick. Aimed at a cell with no tree, the shot is not fired and costs nothing. One shot a tick, this or fire. Returns 1 when the request is taken.`),
   f('mine(dir: i32): i32', 'Mine the deposit in the next cell in that direction into cargo.'),
   f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or CRYSTAL from cargo (into its cargo, or a base\'s store). A base gives from its store.'),
-  f('tow(id: i32): i32', 'Hitch a wreck in your cell or one of the 8 around. Needs a hitch.'),
-  f('release(): i32', 'Let go of the wreck you tow. Next to a base it is taken in by it (your own first).'),
+  f('tow(id: i32): i32', 'Hitch a wreck in your cell or one of the 8 around, or a bot of your own faction in one of the 8 around (one that is not towing or in tow). Needs a hitch. A towed bot follows into the cell you leave; each step then costs you extra energy.'),
+  f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first); a bot is left where it stands.'),
   f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, drawing ${RULES.flashPower} W; any break starts the count again. A bot of another faction becomes your faction's. Only a bot whose battery holds ${RULES.flashMaxCharge < 100 ? `at most ${RULES.flashMaxCharge}% of what it can hold` : 'any charge'} can be flashed, checked every tick of the count. Returns the ticks still needed after this one, -2 if the target's battery is too full to be flashed now, or -1 if the target is not a bot beside you, you cannot pay, or this match is played without flashing.`),
   // base only: the factory and the dock
   f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),

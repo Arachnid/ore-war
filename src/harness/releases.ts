@@ -171,6 +171,13 @@ export const RELEASES: Release[] = [
       'New for base programs: fleetOutOfSteps(i), for how many ticks in a row bot i of the fleet list has run out of steps (0 if its last run finished, -1 if it is out of contact). Use it to wake yourself with wake(code) when it matters.',
     ],
   },
+  {
+    version: 21, date: '2026-12-16 09:30',
+    notes: [
+      'A bot design may now have no drive (drive 0): it costs nothing for the drive and never moves by itself.',
+      'A bot with a hitch can now tow a bot of its own faction beside it, as well as a wreck: tow(id) with the bot\'s id. The towed bot follows into the cell the tug leaves, at the usual tow speed, and every step costs the tug 100 Wt more than usual. One tug pulls one bot; a bot in tow cannot tow. The tow breaks if another bot takes the cell the tug left or the towed bot changes sides, and release() leaves it where it stands. A towed bot keeps running its program, so it can mine and fire.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -184,7 +191,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * 2026-12-16, no release: cloud/devbox/NARRATE.md (asking a player whose model returns none of its reasoning to
  * summarise its thoughts) reaches the players it is for in their AGENTS.md at every start, and concerns no other.
  */
-export const AGENT_FINGERPRINT = '54126f26a4428670';
+export const AGENT_FINGERPRINT = '6f804d2c1b909af1';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

@@ -329,6 +329,7 @@ export class Match {
   /** Break a docked bot up: part of its cost comes back as ore, with whatever it held. No wreck is left. */
   private scrapAtDock(u: Unit, base: Unit, ev: SimEvent[]): void {
     if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
+    const tug = this.towedBy(u); if (tug) tug.towing = 0;
     const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, crystal = u.cargoCrystal;
     base.ore += ore; base.crystal += crystal; this.flow(base.faction).salvaged += ore;
     this.state.factions[u.faction].events.push({ tick: this.state.tick, type: 'scrapped', id: u.id, x: u.x, y: u.y, amount: ore });
@@ -476,9 +477,16 @@ export class Match {
     // Towing a wreck in the bot's cell or one of the 8 around.
     for (const u of acting) {
       const id = act(u).tow;
-      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch) continue;
+      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch || !this.here(u)) continue;
       const w = this.wreck(id);
-      if (!w || w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) continue;
+      if (!w) {
+        // A bot of its own faction beside it, that is not towing and not already in tow; a bot in tow cannot tow.
+        const v = R.towBots ? this.byId.get(id) : undefined;
+        if (!v || v === u || v.kind !== 'bot' || v.faction !== u.faction || !this.adjacent(u, v) || v.towing || this.towedBy(v) || this.towedBy(u)) continue;
+        u.towing = v.id;
+        continue;
+      }
+      if (w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) continue;
       w.carriedBy = u.id; w.x = u.x; w.y = u.y; u.towing = w.id;
     }
     for (const u of acting) {
@@ -486,7 +494,7 @@ export class Match {
       const id = u.towing;
       u.towing = 0;
       const w = this.wreck(id);
-      if (!w) continue;
+      if (!w) continue; // a bot in tow is simply let go where it stands
       w.carriedBy = 0; w.x = u.x; w.y = u.y;
       const bases = s.units.filter((b) => b.kind === 'base' && this.adjacent(u, b));
       const base = bases.find((b) => b.faction === u.faction) ?? bases[0];
@@ -601,6 +609,8 @@ export class Match {
       const f = s.factions[u.faction];
       if (u.kind === 'bot') {
         if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
+        // A bot in tow that dies leaves its wreck where it stands, and its tug lets go.
+        const tug = this.towedBy(u); if (tug) tug.towing = 0;
         s.wrecks.push({
           id: u.id, faction: u.faction, designId: u.programDesign, x: u.x, y: u.y, ore: u.ore, cargoCrystal: u.cargoCrystal,
           cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: 0,
@@ -979,7 +989,8 @@ export class Match {
     const R = this.rules;
     const target = new Map<number, number>(); // bot id -> cell it aims at
     for (const u of movers) {
-      if (u.kind !== 'bot' || u.cooldown > 0 || !this.canPay(u, R.moveEnergy)) continue;
+      // No drive, or in tow: it does not move itself. Towing a bot costs more a step.
+      if (u.kind !== 'bot' || u.cooldown > 0 || !this.statsOf(u).moveEvery || this.towedBy(u) || !this.canPay(u, this.stepEnergy(u))) continue;
       const d = this.acts.get(u.id)!.move!;
       const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
       if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
@@ -1011,6 +1022,7 @@ export class Match {
     }
     // What is left moves: queues ending at an empty cell, friendly pairs passing, and rings.
     const going = movers.filter((u) => target.has(u.id));
+    const left = new Map(going.map((u) => [u.id, this.cell(u.x, u.y)]));
     for (const u of going) this.occ.delete(this.cell(u.x, u.y));
     for (const u of going) {
       const c = target.get(u.id)!;
@@ -1018,11 +1030,25 @@ export class Match {
       this.occ.set(c, u.id);
       u.facing = this.acts.get(u.id)!.move!;
       u.did |= 1;
-      this.draw(u, this.perWt(R.moveEnergy));
+      this.draw(u, this.perWt(this.stepEnergy(u)));
       u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
     }
+    // A bot in tow follows its tug into the cell the tug left; if another bot took that cell, the tow breaks.
+    const trailers: Unit[] = [];
+    for (const u of going) {
+      const v = u.towing ? this.byId.get(u.towing) : undefined;
+      if (!v || v.kind !== 'bot') continue;
+      const c = left.get(u.id)!;
+      // Flashed by another faction since it was hitched, or its cell taken: the tow breaks.
+      if (v.faction !== u.faction || this.occ.has(c)) { u.towing = 0; continue; }
+      this.occ.delete(this.cell(v.x, v.y));
+      v.x = c % this.map.width; v.y = (c - v.x) / this.map.width;
+      this.occ.set(c, v.id);
+      trailers.push(v);
+    }
     for (const u of going) this.look(u);
+    for (const v of trailers) this.look(v);
   }
 
   /** The ore a wreck gives the base it is delivered to: scrapPct% of its build cost, plus the ore in its cargo. */
@@ -1065,6 +1091,16 @@ export class Match {
     if (!this.wreck(u.id)) for (const t of this.state.units) if (t.towing === u.id) t.towing = 0;
   }
   /** The bot towing this unit, if any. */
+  towedBy(v: Unit): Unit | undefined {
+    if (v.kind !== 'bot') return undefined;
+    for (const t of this.state.units) if (t.towing === v.id && t !== v) return t;
+    return undefined;
+  }
+  /** Watt-ticks a step costs this bot: more when it has a bot in tow. */
+  private stepEnergy(u: Unit): number {
+    const v = u.towing ? this.byId.get(u.towing) : undefined;
+    return this.rules.moveEnergy + (v && v.kind === 'bot' ? this.rules.towBotEnergy : 0);
+  }
   /** Still on the map: not taken in or destroyed earlier in this tick. */
   private here(u: Unit): boolean { return this.byId.get(u.id) === u; }
   private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }

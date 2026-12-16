@@ -28,7 +28,7 @@ describe('the parts table in the rules', () => {
   const table = partsTable();
 
   it('lists only the levels a design can choose, every column one entry per level', () => {
-    expect(table).toContain('- drive: level 1/2/3: ore 10/25/45; crystal 0/0/20; moveEvery 3/2/1');
+    expect(table).toContain('- drive: level 0/1/2/3 (level 0: none): ore 0/10/25/45; crystal 0/0/0/20; moveEvery 0/3/2/1');
     expect(table).toContain('- weapon: level 0/1/2/3 (level 0: none): ore 0/35/60/70');
     expect(table).toContain('- antenna: level 0/1 (level 0: none): ore 0/10');
     for (const line of table.split('\n')) {

@@ -26,8 +26,10 @@ export function botChecks(parts: Parts, source: string): string[] {
   if (calls(src, 'touchByte') && !calls(src, 'touchFaction') && !calls(src, 'touchFrom'))
     out.push('it reads touch packets without checking touchFaction() or touchFrom(): any unit beside it, an enemy included, can give it orders');
   // Power: what the plant keeps up once the battery is spent.
-  const drive = 100 / s.moveEvery;
-  if ((calls(src, 'move') || calls(src, 'pathDir')) && drive >= 1.5 * s.plant && s.plant > 0) {
+  const moves = calls(src, 'move') || calls(src, 'pathDir');
+  if (moves && !s.moveEvery) out.push('it calls move() but has no drive (drive 0): it never moves by itself, only when another bot tows it');
+  const drive = s.moveEvery ? 100 / s.moveEvery : 0;
+  if (moves && s.moveEvery && drive >= 1.5 * s.plant && s.plant > 0) {
     const steps = Math.floor(s.battery / (100 - s.plant * s.moveEvery));
     out.push(`its plant (${s.plant} W) cannot keep its drive (a step every ${s.moveEvery} tick(s), ${Math.round(drive)} W) going: about ${Math.max(0, steps)} steps at full speed on a full battery, then a step every ${Math.ceil(100 / s.plant)} ticks`);
   }
