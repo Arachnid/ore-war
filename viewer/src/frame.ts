@@ -168,33 +168,38 @@ export class Frame {
       b.setAttribute('aria-pressed', String(on));
       b.classList.toggle('on', on);
     };
-    // On a phone the drawers (Feed, Radio, Agents, Notes) each cover the map: opening one closes the others, or the
-    // one just asked for would open out of sight under another.
-    const only = (keep: 'feed' | 'radio' | 'agents' | 'notes') => {
-      if (!this.phone?.matches) return;
-      if (keep !== 'feed') set(this.feedButton, 'show-feed', false);
-      if (keep !== 'radio') set(this.radioButton, 'show-radio', false);
-      if (keep !== 'agents' && ctl.agent.open) ctl.hideAgent();
-      if (keep !== 'notes' && ctl.notes.open) ctl.showNotes(false);
+    // Feed, Radio and Agents open over the same side of the map: opening one closes the others, or the one just asked
+    // for would open over (or under) another. On a phone the notes and the inspector cover the map too, so they join
+    // in there; on a wider screen the notes sit on the left and the inspector steps aside (frame.css).
+    type Drawer = 'feed' | 'radio' | 'agents' | 'notes' | 'inspector';
+    const only = (keep: Drawer) => {
+      const phone = !!this.phone?.matches;
+      const shut = (d: Drawer) => d !== keep && (phone || (d !== 'notes' && d !== 'inspector' && keep !== 'notes' && keep !== 'inspector'));
+      if (shut('feed')) set(this.feedButton, 'show-feed', false);
+      if (shut('radio')) set(this.radioButton, 'show-radio', false);
+      if (shut('agents') && ctl.agent.open) ctl.hideAgent();
+      if (shut('notes') && ctl.notes.open) ctl.showNotes(false);
+      if (shut('inspector') && ctl.state.inspector) ctl.openInspector(false);
     };
-    // The feed and the radio share the bottom corner: opening one closes the other.
-    const toggle = (b: HTMLButtonElement, cls: string, other?: [HTMLButtonElement, string]) => b.addEventListener('click', () => {
+    const toggle = (b: HTMLButtonElement, cls: string, drawer?: Drawer) => b.addEventListener('click', () => {
       const on = !document.body.classList.contains(cls);
       set(b, cls, on);
-      if (on && other) set(other[0], other[1], false);
-      if (on) only(cls === 'show-feed' ? 'feed' : 'radio');
+      if (on && drawer) only(drawer);
     });
-    toggle(this.feedButton, 'show-feed', [this.radioButton, 'show-radio']);
-    toggle(this.radioButton, 'show-radio', [this.feedButton, 'show-feed']);
+    toggle(this.feedButton, 'show-feed', 'feed');
+    toggle(this.radioButton, 'show-radio', 'radio');
     // Notes open with their file (controller.useNotes); on a phone that would hide the map, so they wait to be asked for.
-    let was = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file };
+    let was = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file, inspector: ctl.state.inspector };
     ctl.onChange(() => {
-      const before = was, now = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file };
+      const before = was, now = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file, inspector: ctl.state.inspector };
       was = now; // before acting: what follows calls back here
+      document.body.classList.toggle('show-agents', now.agent);
       if (now.file !== before.file && now.notes && this.phone?.matches) ctl.showNotes(false);
       else if (now.notes && !before.notes) only('notes');
       else if (now.agent && !before.agent) only('agents');
+      else if (now.inspector && !before.inspector) only('inspector');
     });
+    document.body.classList.toggle('show-agents', ctl.agent.open);
     toggle(this.helpButton, 'show-help');
     // On a small screen each side's card (Timeline) or score (the cut) is one line with a couple of numbers; a tap
     // opens them all to two lines with every number, and another tap closes them. Caught on the way down, so that a
