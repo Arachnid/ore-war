@@ -49,6 +49,13 @@ export const RULES = {
   moveEnergy: 100,  // watt-ticks per step moved
   txEnergy: 25,     // watt-ticks per unit of transmission cost (see txCost): 25 Wt at power 5, 850 at power 40
   towSlowdown: 2,
+  // Towing a friendly bot (Nick, 2026-12-16): a bot with a hitch can tow one bot of its own faction, which follows it
+  // into the cell it leaves. Each step then costs towBotEnergy watt-ticks on top of moveEnergy, at towSlowdown's
+  // pace, and a towed bot cannot tow or be towed by more than one, so there are no trains. With drive 0 (no drive
+  // at all) a bot cannot move itself, so this is how static bots get into place. towBots false: tow() takes wrecks
+  // only (replays recorded before; see checkHeader).
+  towBots: true,
+  towBotEnergy: 100,
   txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
   pathDirCost: 60,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
@@ -99,7 +106,7 @@ export interface Parts {
 // Only top levels take any, and every level below needs only ore: a faction with no crystal can build every ordinary
 // bot. Crystal buys the upgrade, not the army.
 export const PARTS = {
-  drive: { min: 1, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], moveEvery: [0, 3, 2, 1] },
+  drive: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], moveEvery: [0, 3, 2, 1] },
   plant: { min: 1, cost: [0, 0, 20, 50], crystal: [0, 0, 0, 20], watts: [0, 30, 60, 120] },
   battery: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], capacity: [0, 600, 1500, 3000] }, // watt-ticks
   // armour and weapon: the levels below the top need only ore and are tuned so that each wins at equal cost in fights
