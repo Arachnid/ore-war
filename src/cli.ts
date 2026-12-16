@@ -13,6 +13,7 @@ import { Previewer, type Moment } from './commentary/preview';
 import { DEFAULT_CAST, cloudflareTts, voiceCut } from './commentary/voice';
 import { writeLines } from './commentary/writers';
 import { readForm } from './commentary/form';
+import { isEmptyContext, readArenaContext, type ArenaContext } from './commentary/scouting';
 import { parseNotes } from './commentary/notes';
 import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
@@ -118,11 +119,11 @@ const USAGE = `Usage:
                                                                      its config, and commit it
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
-  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>] [--look]
+  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>] [--look] [--arena <arena.json>]
                                                                      have a model study a replay and write its notes
                                                                      and shots files beside it
   arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60 [--parts 4]] [--voice <dir>]
-  arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--form <form.json>]
+  arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--form <form.json>] [--arena <arena.json>]
   arena voice <shots.json> --out <dir> [--cast <cast.json>]
                [--mp4 [file.mp4]] [--dist <dir>]                      record a cut of a match as a video, with its
                                                                      narration as <file.webm>.vtt beside it`;
@@ -509,6 +510,17 @@ async function verify(args: string[], log: Log): Promise<number> {
 }
 
 /** Have a model study one replay and write `<name>.notes.json`, `<name>.shots.json` and `<name>.commentary.json`. */
+/** --arena: what the arena and the contestants did before the match (src/commentary/scouting.ts). */
+function arenaFlag(flags: Record<string, string>): ArenaContext | undefined {
+  if (!flags.arena) return undefined;
+  if (!existsSync(flags.arena)) throw new UserError(`no such arena file: ${flags.arena}`);
+  let raw: unknown;
+  try { raw = JSON.parse(readFileSync(flags.arena, 'utf8')); } catch (e) { throw new UserError(`${flags.arena} is not valid JSON: ${(e as Error).message}`); }
+  const arena = readArenaContext(raw);
+  if (isEmptyContext(arena)) throw new UserError(`${flags.arena}: nothing usable in it (an object with digest and scouts; see src/commentary/scouting.ts)`);
+  return arena;
+}
+
 async function commentate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const [path] = args;
   if (!path || !flags.config) throw new UserError(USAGE);
@@ -528,6 +540,7 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   }
   const bytes = new Uint8Array(readFileSync(path));
   try { parseReplay(bytes); } catch (e) { throw new UserError(`${path} is not a replay: ${(e as Error).message}`); }
+  const arena = arenaFlag(flags);
   // Anything secret goes to the adapter and to the scrubber. Everything written or logged from here on passes the scrubber.
   const secrets: string[] = [];
   const adapter = adapterFor(c, 'commentator', gatewayOf(), secrets);
@@ -543,7 +556,7 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   }
   const look = previewer ? (file: ShotsFile, shot: number, moment: Moment) => previewer!.still(file, shot, moment) : undefined;
   const r = await runCommentary({
-    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets, look,
+    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets, look, arena,
     onProgress: (p) => say(`  round ${p.round}: ${p.toolCalls} tool calls, ${p.notes} note(s), ${p.shots} shot(s)` + (p.usd === null ? '' : `, $${p.usd.toFixed(2)}`)),
   });
   await previewer?.close();
@@ -604,7 +617,7 @@ async function renderCut(args: string[], flags: Record<string, string>, log: Log
 /** The writers' room (src/commentary/writers.ts): a model writes the cast's spoken lines over a finished cut. */
 async function script(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const [path] = args;
-  const usage = 'usage: arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--form <form.json>] [--instructions <text>]';
+  const usage = 'usage: arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--form <form.json>] [--arena <arena.json>] [--instructions <text>]';
   if (!path || !flags.notes || !flags.shots || !flags.config || !flags.out) throw new UserError(usage);
   const read = (p: string, what: string) => { if (!existsSync(p)) throw new UserError(`no such ${what} file: ${p}`); return readFileSync(p); };
   const json = (p: string, what: string): unknown => { try { return JSON.parse(read(p, what).toString('utf8')); } catch (e) { if (e instanceof UserError) throw e; throw new UserError(`${p} is not valid JSON: ${(e as Error).message}`); } };
@@ -624,7 +637,7 @@ async function script(args: string[], flags: Record<string, string>, log: Log): 
   const form = flags.form ? readForm(json(flags.form, 'form')) : undefined;
   if (flags.form && !form!.length) throw new UserError(`${flags.form}: no usable form guide in it (a list of {faction, model, played, won, recent, meetings}; see src/commentary/form.ts)`);
   say(`writers' room: ${c.model} writes the lines for ${shots.file.cast!.map((m) => m.name).join(' and ')}…`);
-  const r = await writeLines({ replay, notes: notes.file, shots: shots.file, adapter, model: c.model!, price: c.price, cast: shots.file.cast, instructions, form });
+  const r = await writeLines({ replay, notes: notes.file, shots: shots.file, adapter, model: c.model!, price: c.price, cast: shots.file.cast, instructions, form, arena: arenaFlag(flags) });
   for (const d of r.dropped) say(`  dropped: ${d}`);
   say(`writers' room: ${describeUsage(r.usage, r.usd)}`);
   writeFileSync(`${flags.out}.writers.json`, JSON.stringify(scrub({ model: c.model, usage: r.usage, usd: r.usd, dropped: r.dropped, error: r.error, transcript: r.transcript }), null, 1));

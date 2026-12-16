@@ -457,7 +457,7 @@ export class Runner {
     let late = false;
     try {
       const r = await runCommentary({
-        replay, adapter: this.commentator!, model: c.model, price, budgets: c.budgets, secrets: this.secrets,
+        replay, adapter: this.commentator!, model: c.model, price, budgets: c.budgets, secrets: this.secrets, arena: c.arena,
         shouldStop: () => this.stopRequested || (late ||= Date.now() >= deadline),
         onProgress: (p) => {
           Object.assign(status, { round: p.round, toolCalls: p.toolCalls, outputTokens: p.outputTokens, notes: p.notes, shots: p.shots, usd: p.usd });
@@ -483,7 +483,7 @@ export class Runner {
   private async script(c: NonNullable<ValidMatch['commentary']>, replay: Uint8Array, status: CommentaryStatus, price: Price | undefined): Promise<void> {
     status.lines = 0;
     try {
-      const w = await writeLines({ replay: parseReplay(replay), notes: this.notesFile!, shots: this.shotsFile!, adapter: this.commentator!, model: c.model, price, form: c.form, tournament: c.tournament });
+      const w = await writeLines({ replay: parseReplay(replay), notes: this.notesFile!, shots: this.shotsFile!, adapter: this.commentator!, model: c.model, price, form: c.form, tournament: c.tournament, arena: c.arena });
       if (w.usd !== null && status.usd !== null) status.usd += w.usd;
       if (!w.file) { status.scriptMessage = `the writers' room wrote no lines: ${this.scrub(w.error ?? 'no script').slice(0, 200)}`; return; }
       this.shotsFile = w.file;

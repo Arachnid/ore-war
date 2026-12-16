@@ -30,7 +30,7 @@ describe('a commentary on a finished match', () => {
     expect(started.status).toBe(202);
     const sent = (await runnerOf(made.id).afterwordSent())!;
     expect(sent.replay).toContain('"k":"end"'); // the replay saved when the match ended
-    expect(JSON.parse(sent.asked)).toEqual({ model: 'claude-late', budgets: { maxUsd: 15 }, form: [] }); // held to the server's limit
+    expect(JSON.parse(sent.asked)).toEqual({ model: 'claude-late', budgets: { maxUsd: 15 }, form: [], arena: { digest: [], scouts: [] } }); // held to the server's limit
     expect(await info(made.id)).toMatchObject({ status: 'done', commentary: { state: 'running', model: 'claude-late', notesUrl: null } });
     expect((await ask(made.id, { model: 'claude-late' })).status).toBe(409); // one at a time
 
