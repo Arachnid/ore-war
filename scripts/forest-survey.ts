@@ -5,7 +5,16 @@
 import { writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { generateMap } from '../src/sim/mapgen';
-import { STEPS, walk, walkFrom, MIDDLE } from '../src/sim/mapgen-core';
+import { STEPS, walkFrom, walk8, MIDDLE } from '../src/sim/mapgen-core';
+
+const DIAG = process.env.DIAG === '1';
+/** Steps (8-way: octile, a diagonal 1.5) from a site; the walk's own numbers are halved when 8-way. */
+const walkAny = (W: number, H: number, open: (j: number) => boolean, x: number, y: number, par: Int32Array) => {
+  if (!DIAG) return walkFrom(W, H, open, x, y, par);
+  const d = walk8(W, H, open, x, y, par), f = new Float64Array(d.length) as unknown as Int32Array;
+  for (let i = 0; i < d.length; i++) (f as unknown as Float64Array)[i] = d[i] < 0 ? -1 : d[i] / 2;
+  return f;
+};
 import type { MapFile } from '../src/sim/types';
 
 const count = Number(process.argv[2] ?? 60), factions = Number(process.argv[3] ?? 2) as 2 | 3 | 4, first = Number(process.argv[4] ?? 1);
@@ -18,9 +27,9 @@ export function forestStats(m: MapFile) {
   const felled = (j: number) => (ch(j) === '.' || ch(j) === '^') && !blocked.has(j);
   const to = (d: Int32Array, x: number, y: number) => { let b = -1; for (const [dx, dy] of STEPS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const v = d[ny * W + nx]; if (v >= 0 && (b < 0 || v + 1 < b)) b = v + 1; } return b; };
   const ps = m.sites.map(() => new Int32Array(W * H));
-  const ds = m.sites.map((s, i) => walkFrom(W, H, standing, s.x, s.y, ps[i]));
+  const ds = m.sites.map((s, i) => walkAny(W, H, standing, s.x, s.y, ps[i]));
   const pf = m.sites.map(() => new Int32Array(W * H));
-  const df = m.sites.map((s, i) => walkFrom(W, H, felled, s.x, s.y, pf[i]));
+  const df = m.sites.map((s, i) => walkAny(W, H, felled, s.x, s.y, pf[i]));
   let forest = 0; for (let j = 0; j < W * H; j++) if (ch(j) === '^') forest++;
   // Base to nearest base.
   const pair = m.sites.map((_s, i) => { let best = -1, bj = -1; m.sites.forEach((t, j) => { if (j !== i) { const v = ds[i][t.y * W + t.x]; if (v >= 0 && (best < 0 || v < best)) { best = v; bj = j; } } }); return { i, j: bj, standing: best, felled: df[i][m.sites[bj].y * W + m.sites[bj].x] }; })[0];
@@ -53,7 +62,7 @@ for (let seed = first; seed < first + count; seed++) {
 }
 const pct = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
-console.log(`${count} ${factions}p maps   p10 / median / p90 / mean`);
+console.log(`${count} ${factions}p maps${DIAG ? ' (8-way)' : ''}   p10 / median / p90 / mean`);
 for (const [k, v] of Object.entries(rows)) console.log(`  ${k.padEnd(18)} ${[0.1, 0.5, 0.9].map((p) => pct(v, p).toFixed(1)).join(' / ')} / ${mean(v).toFixed(2)}`);
 console.log(`  maps with base shortcut >= 15%: ${rows.baseGainPct.filter((v) => v >= 15).length}, rich shortcut >= 6: ${rows.richGainMax.filter((v) => v >= 6).length}`);
 

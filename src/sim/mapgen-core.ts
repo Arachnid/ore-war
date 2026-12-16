@@ -76,6 +76,7 @@ export const STEPS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /** Walking distance from (sx, sy) over cells `open` allows; -1 where it cannot go. */
 export function walk(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number): Int32Array {
+  if (process.env.MAPGEN_DIAG === '1') return octile(walk8(W, H, open, sx, sy));
   const d = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H);
   let head = 0, tail = 0;
   d[sy * W + sx] = 0; q[tail++] = sy * W + sx;
@@ -175,6 +176,7 @@ export function stepsTo(W: number, H: number, d: Int32Array, target: number): nu
 
 /** `walk`, also noting each cell's parent on a shortest way when asked. */
 export function walkFrom(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, parent?: Int32Array): Int32Array {
+  if (process.env.MAPGEN_DIAG === '1') return octile(walk8(W, H, open, sx, sy, parent));
   const d = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H);
   let head = 0, tail = 0;
   d[sy * W + sx] = 0; q[tail++] = sy * W + sx;
@@ -375,7 +377,7 @@ export interface BeltOptions {
   /** Most share a way may grow by over its length with no trees (as GATE_DETOUR). */ detour: number;
   /** Half-lengths to try at each cell of a way. */ halves: number[];
 }
-export const BELTS: BeltOptions = { belts: 5, maxLen: 11, gain: 6, detour: GATE_DETOUR, halves: [2, 3, 4, 5] };
+export const BELTS: BeltOptions = { belts: Number(process.env.NBELTS ?? 5), maxLen: Number(process.env.MAXLEN ?? 11), gain: Number(process.env.GAIN ?? 6), detour: GATE_DETOUR, halves: (process.env.HALVES ?? '2,3,4,5').split(',').map(Number) };
 
 /** Like addGates, but a belt need not close a natural pass: it may be a hedge ending in open ground, so open maps
  *  get them too. It goes across the way between two sites or a site's way to a rich deposit (`rich`, by cell), alone
@@ -402,9 +404,19 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
     const candidates = new Map<string, { cells: number[]; route: number }>();
     // A belt across the way at `cell` (whose next cell toward the site is `p`), up to `half` cells each side, two
     // deep (the row behind, toward the site) with ragged edges, so it reads as a belt of wood. Null if too long.
-    const beltAt = (cell: number, p: number, half: number): number[] | null => {
-      const x = cell % W, y = (cell - x) / W, px = p % W;
-      const [ax, ay] = px !== x ? [0, 1] : [1, 0];
+    // A belt across `way` at its k-th cell, facing along the way (dir +1: toward the site, -1: away) as it runs over
+    // the next few cells, so a belt across a diagonal way is a diagonal line (8-way moves cannot cut past its corners).
+    const snap = (vx: number, vy: number): [number, number] => {
+      const a = Math.round(Math.atan2(vy, vx) / (Math.PI / 4));
+      return [Math.round(Math.cos((a * Math.PI) / 4)), Math.round(Math.sin((a * Math.PI) / 4))];
+    };
+    const beltAt = (way: number[], k: number, dir: number, half: number): number[] | null => {
+      const cell = way[k], ahead = way[Math.max(0, Math.min(way.length - 1, k + dir * 4))];
+      if (ahead === cell) return null;
+      const x = cell % W, y = (cell - x) / W;
+      let [bx, by] = snap(ahead % W - x, Math.floor(ahead / W) - y);
+      if (process.env.OLDBELT && bx && by) { const px = way[k + dir] ?? cell; [bx, by] = px % W !== x ? [Math.sign(px % W - x), 0] : [0, Math.sign(Math.floor(px / W) - y)]; }
+      const [ax, ay] = [-by, bx];
       const line = [cell];
       for (const sign of [1, -1]) {
         let lx = x, ly = y;
@@ -415,11 +427,12 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
         }
       }
       if (line.length > o.maxLen) return null;
-      const [bx, by] = [p % W - x, Math.floor(p / W) - y];
       const cells = new Set(line);
       for (const i of line) {
         const lx = i % W, ly = (i - lx) / W;
         if (openAt(lx + bx, ly + by)) cells.add((ly + by) * W + lx + bx);
+        // A diagonal line's row behind sits corner to corner with it; fill between, so the belt reads as one band.
+        if (bx && by && openAt(lx + bx, ly)) cells.add(ly * W + lx + bx);
         const h = hash(lx, ly, c.seed + 91);
         if (h < 0.3 && openAt(lx - bx, ly - by)) cells.add((ly - by) * W + lx - bx);
         else if (h > 0.75 && openAt(lx + 2 * bx, ly + 2 * by)) cells.add((ly + 2 * by) * W + lx + 2 * bx);
@@ -446,7 +459,7 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
     for (const [ri, way] of ways.entries()) {
       if (!way) continue;
       for (let k = 0; k + 1 < way.length; k += 2) for (const half of o.halves) {
-        const one = beltAt(way[k], way[k + 1], half);
+        const one = beltAt(way, k, 1, half);
         if (one) add(one, ri);
       }
     }
@@ -462,8 +475,8 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
         const k2 = at(k);
         if (k2 < 0 || k2 + 1 >= w2.length || (w2 === way && Math.abs(k2 - k) < 6)) continue;
         for (const half of o.halves) {
-          const one = beltAt(way[k], way[k + 1], half);
-          const two = w2 === way ? beltAt(way[k2 + 1], way[k2], half) : beltAt(w2[k2], w2[k2 + 1], half);
+          const one = beltAt(way, k, 1, half);
+          const two = w2 === way ? beltAt(way, k2 + 1, -1, half) : beltAt(w2, k2, 1, half);
           if (one && two) add([...new Set([...one, ...two])], ri);
         }
       }
@@ -536,3 +549,42 @@ export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDep
   }
   return planted;
 }
+
+// PROTOTYPE (8-way): octile walking cost, doubled (a straight step costs 2, a diagonal 3), no cutting past a corner
+// that is not open. -1 where it cannot go.
+export const STEPS8: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
+export function walk8(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, parent?: Int32Array): Int32Array {
+  const N = W * H, d = new Int32Array(N).fill(-1), ok = new Uint8Array(N);
+  for (let i = 0; i < N; i++) ok[i] = open(i) ? 1 : 0;
+  if (parent) parent.fill(-1);
+  // Costs are 2 or 3, so four rings of buckets hold every pending cost.
+  const ring = [new Int32Array(N * 2), new Int32Array(N * 2), new Int32Array(N * 2), new Int32Array(N * 2)], len = [0, 0, 0, 0];
+  const s0 = sy * W + sx;
+  d[s0] = 0; ring[0][len[0]++] = s0;
+  let pending = 1;
+  for (let k = 0; pending > 0; k++) {
+    const r = k & 3, list = ring[r];
+    for (let q = 0; q < len[r]; q++) {
+      const c = list[q];
+      pending--;
+      if (d[c] !== k) continue;
+      const cx = c % W, cy = (c - cx) / W;
+      for (let i = 0; i < 8; i++) {
+        const dx = STEPS8[i][0], dy = STEPS8[i][1], nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const n = ny * W + nx;
+        if (!ok[n]) continue;
+        if (i >= 4 && (!ok[cy * W + nx] || !ok[ny * W + cx])) continue;
+        const nd = k + (i >= 4 ? 3 : 2);
+        if (d[n] !== -1 && d[n] <= nd) continue;
+        d[n] = nd; if (parent) parent[n] = c;
+        const rr = nd & 3; ring[rr][len[rr]++] = n; pending++;
+      }
+    }
+    len[r] = 0;
+  }
+  return d;
+}
+
+/** PROTOTYPE: doubled octile costs to whole steps, rounded up. */
+export function octile(d: Int32Array): Int32Array { for (let i = 0; i < d.length; i++) if (d[i] > 0) d[i] = Math.ceil(d[i] / 2); return d; }
