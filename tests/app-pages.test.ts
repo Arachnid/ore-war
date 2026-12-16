@@ -1825,7 +1825,7 @@ describe('new match form', () => {
     }
   });
 
-  it('starts a match: posts exactly the request and keeps the stop token', async () => {
+  it('starts a match: posts exactly the request and says where to stop it', async () => {
     await openForm();
     await modelsIn();
     await page.locator('#add-faction').click();
@@ -1852,27 +1852,17 @@ describe('new match form', () => {
       commentary: { model: 'anthropic/claude-opus-5.5', budgets: { maxUsd: 5 }, minInterest: 40 },
     }]);
     expect(map).toMatch(/^random-3p-\d+$/);
-    const id = [...api.tokens.keys()].at(-1)!, token = api.tokens.get(id)!;
+    const id = api.running[0].id;
     expect(await page.locator('#watch-link').innerText()).toBe(`${api.url}/m/${id}`);
     expect(await page.locator('#watch-go').getAttribute('href')).toBe(`/m/${id}`);
-    expect(await page.locator('#stop-token').innerText()).toBe(token);
-    expect(await page.locator('#keep-note').innerText()).toMatch(/Keep this token/);
+    expect(await page.locator('#stop-note').innerText()).toMatch(/Stop match/);
+    expect(await page.locator('#stop-token').count()).toBe(0); // no stop tokens: the admin stops any match from its page
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('done');
     expect(await page.locator('#setup').isHidden()).toBe(true);
-    // the stop token is kept for this tab, under the match's id
-    expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
     expect(page.url()).toBe(`${api.url}/admin/new`);
     await page.screenshot({ path: join(root, 'out/app-new-started.png'), fullPage: true });
-    // the helper the watch page will use works with what was kept: the token stops the match
-    const stopped = await page.evaluate(async ([matchId, key]) => {
-      const t = sessionStorage.getItem(key)!;
-      const res = await fetch(`/api/matches/${matchId}/stop`, { method: 'POST', headers: { authorization: `Bearer ${t}` } });
-      return res.status;
-    }, [id, `orewar.stop.${id}`]);
-    expect(stopped).toBe(202);
     await page.locator('#watch-go').click();
     await page.waitForURL(`${api.url}/m/${id}`);
-    expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
   });
 
   it('shows a refusal from the server as text and lets the form be sent again', async () => {

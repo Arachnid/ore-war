@@ -1,7 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GalleryPage as GalleryResponse, MatchInfo } from '../../src/server/api';
-import { BASE, app, CLOSING, E, END, HEADER, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, playedBy, post, push, roomOf, tick, until, watch } from './helpers';
+import { BASE, accessToken, app, asAdmin, CLOSING, E, END, forgersKey, HEADER, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, playedBy, post, push, roomOf, tick, until, watch } from './helpers';
 import { TEST_COMMIT } from './worker';
 
 afterEach(cleanUp);
@@ -15,7 +15,7 @@ describe('a match from creation to the gallery', () => {
     const made = await create({ seed: 7 });
     expect(made.id).toMatch(/^[a-z0-9]{16}$/);
     expect(made.watchUrl).toBe(`/m/${made.id}`);
-    expect(made.stopToken).toMatch(/^[0-9a-f]{64}$/);
+    expect('stopToken' in made).toBe(false); // only the admin stops a match
 
     // The runner got the whole request, with the server's default spend cap. It holds no key: the gateway pays.
     const seen = await fake(made.id).look();
@@ -215,37 +215,52 @@ describe('watching', () => {
 });
 
 describe('stopping', () => {
-  it('refuses a wrong or missing token and stops with the right one', async () => {
+  const stop = (id: string, headers: Record<string, string> = {}) => post(`/api/admin/matches/${id}/stop`, {}, headers);
+
+  it('lets only the admin stop a match, whoever started it', async () => {
     const made = await create();
     await push(made.id, OPENING);
-    const stop = (headers: Record<string, string>, body: unknown = {}) => post(`/api/matches/${made.id}/stop`, body, headers);
-
-    expect((await stop({})).status).toBe(403);
-    expect((await stop({ authorization: 'Bearer nope' })).status).toBe(403);
-    expect((await stop({ authorization: `Bearer ${made.stopToken.replace(/.$/, made.stopToken.endsWith('0') ? '1' : '0')}` })).status).toBe(403);
-    expect((await stop({}, { stopToken: 'wrong' })).status).toBe(403);
+    // Stop tokens are gone: the public address says where stopping went, and Access must vouch for the admin.
+    const old = await post(`/api/matches/${made.id}/stop`, {});
+    expect(old.status).toBe(410);
+    expect(((await old.json()) as { error: string }).error).toContain(`/api/admin/matches/${made.id}/stop`);
+    expect((await stop(made.id, { 'cf-access-jwt-assertion': '' })).status).toBe(401);
+    expect((await stop(made.id, { 'cf-access-jwt-assertion': await accessToken({}, await forgersKey()) })).status).toBe(401);
     expect((await fake(made.id).look()).stopped).toBe(false);
 
-    const ok = await stop({ authorization: `Bearer ${made.stopToken}` });
+    const ok = await stop(made.id);
     expect(ok.status).toBe(202);
+    expect(await ok.json()).toEqual({ ok: true });
     expect((await fake(made.id).look()).stopped).toBe(true);
-    // The token also works in the body, and stopping twice is harmless.
-    expect((await stop({}, { stopToken: made.stopToken })).status).toBe(202);
+    expect((await stop(made.id)).status).toBe(202); // stopping twice is harmless
 
     // The runner ends the match at its next wake-up; the replay is whole and the match counts as done.
     await push(made.id, CLOSING);
     await until(() => info(made.id), (m) => m.status === 'done', 'done');
-    expect((await stop({ authorization: `Bearer ${made.stopToken}` })).status).toBe(409);
-    expect((await post('/api/matches/aaaaaaaaaaaaaaaa/stop', {}, { authorization: `Bearer ${made.stopToken}` })).status).toBe(404);
+    expect((await stop(made.id)).status).toBe(409);
+    expect((await stop('aaaaaaaaaaaaaaaa')).status).toBe(404);
+    expect((await stop('not-an-id')).status).toBe(404);
+    expect((await app.fetch(new Request(`${BASE}/api/admin/matches/${made.id}/stop`, { headers: await asAdmin() }))).status).toBe(405);
   });
 
-  it('stores only a hash of the token', async () => {
+  it('ends a stuck match hard once the grace has passed, when its runner will not take the stop', async () => {
     const made = await create();
-    const row = await E.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(made.id).first<Record<string, unknown>>();
-    expect(JSON.stringify(row)).not.toContain(made.stopToken);
-    expect(row!.stop_token_hash).toMatch(/^[0-9a-f]{64}$/);
-    const stored = await runInDurableObject(roomOf(made.id), (_room, state) => JSON.stringify(state.storage.sql.exec('SELECT * FROM meta').toArray()));
-    expect(stored).not.toContain(made.stopToken);
+    await push(made.id, OPENING);
+    await fake(made.id).breakStop(true);
+    expect((await stop(made.id)).status).toBe(202);
+    expect((await fake(made.id).look()).stopped).toBe(false);
+    const asked = await runInDurableObject(roomOf(made.id), (room) => (room as any).meta.stopRequested as number | null);
+    expect(asked).toBeTypeOf('number');
+    await runInDurableObject(roomOf(made.id), (room) => { (room as any).meta.stopRequested = Date.now() - 181_000; (room as any).save(); });
+    await runDurableObjectAlarm(roomOf(made.id));
+    const over = await until(() => info(made.id), (m) => m.status === 'failed', 'failed');
+    expect(over.error).toBe('the match did not stop when asked');
+  });
+
+  it('keeps no stop token', async () => {
+    const made = await create();
+    const row = await E.DB.prepare('SELECT stop_token_hash FROM matches WHERE id = ?').bind(made.id).first<{ stop_token_hash: string }>();
+    expect(row!.stop_token_hash).toBe('');
   });
 });
 

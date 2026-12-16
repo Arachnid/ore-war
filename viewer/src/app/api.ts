@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type GatewayCap, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, adminStopPath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type GatewayCap, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import { ADMIN_SUGGESTIONS_PATH, type Suggestion, type SuggestionsPage } from '../../../src/server/suggest';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
@@ -219,14 +219,14 @@ export async function createMatch(request: CreateMatchBody, doFetch: Fetch = the
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(request),
     cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer', redirect: 'manual',
   });
-  if (!res || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string' || typeof res.stopToken !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);
+  if (!res || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);
   return res;
 }
 
-/** Ends a match at its next wake-up. The token goes in the Authorization header, never in the address. */
-export async function stopMatch(id: string, stopToken: string, doFetch: Fetch = theFetch): Promise<void> {
-  await json<unknown>(doFetch, `${API}/matches/${encodeURIComponent(id)}/stop`, {
-    method: 'POST', headers: { authorization: `Bearer ${stopToken}` }, cache: 'no-store',
+/** Ends a running match at its next wake-up: the admin only (Cloudflare Access checks who asks). */
+export async function stopMatch(id: string, doFetch: Fetch = theFetch): Promise<void> {
+  await json<unknown>(doFetch, adminStopPath(encodeURIComponent(id)), {
+    method: 'POST', cache: 'no-store', credentials: 'same-origin', redirect: 'manual',
   });
 }
 

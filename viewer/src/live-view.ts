@@ -2,7 +2,6 @@
 // what the agents have spent, how its commentary is coming on, and a button that follows the newest tick. Reads `controller.live`; acts only
 // through the controller. Its elements and their styles are made here, so the page itself does not change.
 import { stopMatch } from './app/api';
-import { forgetStopToken, stopTokenFor } from './app/stop-token';
 import type { Controller, LiveState } from './controller';
 import { waitingOn } from './activity-view';
 
@@ -56,7 +55,7 @@ export class LiveView {
   private button = document.createElement('button');
   private shown = '';
 
-  /** `stop`: the creator's Stop button (see stopButton), shown beside the mark while the match is live. */
+  /** `stop`: the admin's Stop button (see stopButton), shown beside the mark while the match is live. */
   constructor(private ctl: Controller, private factions: readonly string[], private stop: HTMLElement | null = null) {
     const style = document.createElement('style');
     style.textContent = STYLE;
@@ -101,11 +100,9 @@ export class LiveView {
   }
 }
 
-/** The Stop button for a hosted match, for the tab that created it: null when this tab holds no stop token for it
- *  (the setup page keeps the token in sessionStorage). Stopping ends the match at its next wake-up; the replay is kept. */
-export function stopButton(id: string): HTMLButtonElement | null {
-  const token = stopTokenFor(id);
-  if (!token) return null;
+/** The admin's Stop button for a hosted match (the page shows it only to the admin, admin-tools.ts isAdmin; the
+ *  server checks again). Stopping ends the match at its next wake-up, or hard after a grace if it is stuck; the replay is kept. */
+export function stopButton(id: string): HTMLButtonElement {
   const button = document.createElement('button');
   button.id = 'stop';
   const idle = () => { button.disabled = false; button.textContent = 'Stop match'; };
@@ -113,7 +110,7 @@ export function stopButton(id: string): HTMLButtonElement | null {
   button.title = 'End this match at its next wake-up (or its commentary, once the match is over). The replay is kept.';
   button.addEventListener('click', () => {
     button.disabled = true; button.textContent = 'Stopping…';
-    stopMatch(id, token).then(() => forgetStopToken(id), (e: unknown) => { idle(); button.title = `The match was not stopped. ${e instanceof Error ? e.message : ''}`; });
+    stopMatch(id).then(() => { button.textContent = 'Stop asked'; }, (e: unknown) => { idle(); button.title = `The match was not stopped. ${e instanceof Error ? e.message : ''}`; });
   });
   return button;
 }

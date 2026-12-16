@@ -6,8 +6,8 @@ import type { CommentaryPlan, Game, PlayoffSize, ScheduleSettings, Slot, Standin
 
 /** `POST /api/matches` body: a MatchRequest plus `public` (default true: listed in the gallery when finished). */
 export type CreateMatchBody = MatchRequest & { public?: boolean };
-/** `POST /api/matches` answers 201 with this. The stop token is shown this once. */
-export interface CreateMatchResponse { id: string; /** `/m/<id>` */ watchUrl: string; stopToken: string }
+/** `POST /api/matches` answers 201 with this. Only the admin stops a match early (`adminStopPath`). */
+export interface CreateMatchResponse { id: string; /** `/m/<id>` */ watchUrl: string }
 
 /** `starting`: created, the runner not yet begun. Then the runner's phases (`commentary`: the match itself is
  *  over and its replay saved; the commentator is still writing). */
@@ -133,7 +133,9 @@ export const ADMIN_MATCHES_PATH = '/api/admin/matches';
 /** `DELETE` cancels one that has not started: 204. */
 export const adminFixturePath = (id: string): string => `${ADMIN_FIXTURES_PATH}/${id}`;
 
-/** `POST /api/matches/:id/stop` with `Authorization: Bearer <stopToken>` answers 202 with this. */
+/** `POST` (the admin only, behind Cloudflare Access) ends a running match at its next wake-up, whoever started it:
+ *  202 with `StopReply`. A runner that does not answer is stopped hard once the stop grace has passed. */
+export const adminStopPath = (id: string): string => `${ADMIN_MATCHES_PATH}/${id}/stop`;
 export interface StopReply { ok: true }
 export type ApiError = ErrorReply;
 

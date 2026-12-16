@@ -14,6 +14,7 @@ import { ActivityView } from './activity-view';
 import { ReplayModel } from './model';
 import { loadModelNames } from './app/names';
 import { wrappingUp } from './app/format';
+import { isAdmin } from './app/admin-tools';
 import { NotesView } from './notes-view';
 import { resimPart } from '../../src/replay/resim';
 import { LocalResim, WorkerResim } from './resim-client';
@@ -229,6 +230,8 @@ async function load(url: string): Promise<void> {
 /** A hosted match, by id: the explorer on its replay if it is over, or else following it live. */
 async function watch(id: string): Promise<void> {
   say('LIVE · connecting…');
+  // Only the admin may stop a match (Cloudflare Access says who that is): asked alongside the match itself.
+  const admin = isAdmin();
   let info: MatchInfo | null = null;
   try {
     const res = await fetch(matchPath(encodeURIComponent(id)), { cache: 'no-store' });
@@ -267,7 +270,7 @@ async function watch(id: string): Promise<void> {
   // If the stream cannot be had after all (the match ended a while ago), its replay will do.
   await named;
   const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
-  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id), id);
+  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), (await admin) ? stopButton(id) : null, id);
 }
 
 // A page at /m/<id> (or ?match=<id>) is a hosted match on this origin; ?live=<replay-url>&rate= plays a recorded

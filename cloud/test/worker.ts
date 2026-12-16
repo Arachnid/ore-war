@@ -58,6 +58,7 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
   private state: FakeState = { request: null, booted: false, up: false, stopped: false, halted: false, connects: [], replays: 0, events: 0 };
   private firstSeq = 1; // the runner numbers its events from 1
   private replayBroken = false;
+  private stopBroken = false;
   private files: { notes?: string; shots?: string } = {};
   private filesBroken = false;
   private afterword: { replay: string; asked: string } | null = null;
@@ -109,6 +110,7 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       return text === undefined ? Response.json({ error: 'there is none' }, { status: 404 }) : new Response(text, { headers: { 'content-type': 'application/json' } });
     }
     if (request.method === 'POST' && url.pathname === '/stop') {
+      if (this.stopBroken) return Response.json({ error: 'stuck' }, { status: 500 });
       this.state.stopped = true;
       return Response.json({ ok: true });
     }
@@ -142,6 +144,8 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
   /** The Container dies. */
   async crash(): Promise<void> { this.down(); }
   async breakReplay(broken: boolean): Promise<void> { this.replayBroken = broken; }
+  /** A runner that refuses every stop, as a stuck one does. */
+  async breakStop(broken: boolean): Promise<void> { this.stopBroken = broken; }
   /** What `GET /notes` and `GET /shots` answer, as text: the commentary's files. */
   async setFiles(files: { notes?: string; shots?: string }): Promise<void> { this.files = files; }
   async breakFiles(broken: boolean): Promise<void> { this.filesBroken = broken; }

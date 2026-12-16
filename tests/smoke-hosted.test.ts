@@ -26,7 +26,7 @@ describe('smoke test of a deployed site', () => {
     const states = ['starting', 'running', 'done'];
     let created: unknown;
     const { f, calls } = site([
-      (u, i) => (u.endsWith('/api/matches') && i?.method === 'POST' ? (created = JSON.parse(String(i.body)), json({ id: 'abc', watchUrl: '/m/abc', stopToken: 't' }, 201)) : undefined),
+      (u, i) => (u.endsWith('/api/matches') && i?.method === 'POST' ? (created = JSON.parse(String(i.body)), json({ id: 'abc', watchUrl: '/m/abc' }, 201)) : undefined),
       (u) => (u.endsWith('/api/matches/abc') ? json(info(states.shift()!)) : undefined),
       (u) => (u.endsWith('/api/matches/abc/replay') ? gzip() : undefined),
     ]);
@@ -62,7 +62,7 @@ describe('smoke test of a deployed site', () => {
 
   it('fails with the reason a match failed', async () => {
     const { f } = site([
-      (u, i) => (i?.method === 'POST' ? json({ id: 'abc', watchUrl: '/m/abc', stopToken: 't' }, 201) : undefined),
+      (u, i) => (i?.method === 'POST' ? json({ id: 'abc', watchUrl: '/m/abc' }, 201) : undefined),
       (u) => (u.endsWith('/api/matches/abc') ? json(info('failed', { error: 'the runner did not start' })) : undefined),
     ]);
     await expect(smoke('https://s.test', { fetch: f, ...quiet })).rejects.toThrow('failed: the runner did not start');
@@ -70,7 +70,7 @@ describe('smoke test of a deployed site', () => {
 
   it('fails when the match takes too long', async () => {
     const { f } = site([
-      (u, i) => (i?.method === 'POST' ? json({ id: 'abc', watchUrl: '/m/abc', stopToken: 't' }, 201) : undefined),
+      (u, i) => (i?.method === 'POST' ? json({ id: 'abc', watchUrl: '/m/abc' }, 201) : undefined),
       (u) => (u.endsWith('/api/matches/abc') ? json(info('running', { ticks: 12 })) : undefined),
     ]);
     await expect(smoke('https://s.test', { fetch: f, ...quiet, matchTimeoutMs: 20_000, pollMs: 5_000 }))
@@ -79,7 +79,7 @@ describe('smoke test of a deployed site', () => {
 
   it('fails when the match ends without ticks or a usable replay', async () => {
     const make = (extra: object, replay?: Response) => site([
-      (u, i) => (i?.method === 'POST' ? json({ id: 'abc', watchUrl: '/m/abc', stopToken: 't' }, 201) : undefined),
+      (u, i) => (i?.method === 'POST' ? json({ id: 'abc', watchUrl: '/m/abc' }, 201) : undefined),
       (u) => (u.endsWith('/api/matches/abc') ? json(info('done', extra)) : undefined),
       (u) => (u.endsWith('/replay') ? replay ?? gzip() : undefined),
     ]).f;

@@ -236,7 +236,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     // End goes to the last tick, where the result is.
     await page.keyboard.press('End');
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
-    expect(await page.locator('#stop').isHidden()).toBe(true); // the creator's button goes when the match is over
+    expect(await page.locator('#stop').isHidden()).toBe(true); // the admin's button goes when the match is over
     const events = w.frames.map((f) => JSON.parse(f));
     expect(events.filter((e) => e.type === 'status').map((e) => e.phase)).toContain('running');
     const last = events[events.length - 1];
@@ -271,17 +271,17 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect((await gallery()).running!.map((m) => [m.id, m.status])).toEqual([[id, 'running']]);
 
     // Someone else opens the link mid-match. The server no longer holds the first lines, so they come from the
-    // replay so far; this tab has no stop token, so no Stop button.
+    // replay so far. On this stand-in every visitor is the admin (no Cloudflare Access), so it too may stop the match.
     const other = await watchedPage(await browser.newContext({ viewport: { width: 1280, height: 800 } }));
     await other.page.goto(`${hosted.url}/m/${id}?frame=full`);
     await other.page.waitForSelector('#live[data-phase="running"]', { timeout: 120_000 });
     await expect.poll(() => length(other.page), { timeout: 60_000 }).toBe(500);
     expect(JSON.parse(other.frames[0])).toMatchObject({ type: 'gap', replayUrl: `/api/matches/${id}/replay` });
-    expect(await other.page.locator('#stop').count()).toBe(0);
+    expect(await other.page.locator('#stop').innerText()).toBe('Stop match');
 
-    // The creator stops it. The runner has the request before the wake-up it stands at is answered, so the match
+    // The admin stops it. The runner has the request before the wake-up it stands at is answered, so the match
     // ends at the next one, tick 600, far short of its tick cap; and both tabs see the same match.
-    const [stopped] = await Promise.all([page.waitForResponse((r) => r.url().endsWith(`/api/matches/${id}/stop`), { timeout: 120_000 }), page.locator('#stop').click()]);
+    const [stopped] = await Promise.all([page.waitForResponse((r) => r.url().endsWith(`/api/admin/matches/${id}/stop`), { timeout: 120_000 }), page.locator('#stop').click()]);
     expect(stopped.status()).toBe(202);
     await model.pass(1);
     await page.waitForSelector('#live[data-phase="done"]', { timeout: 120_000 });

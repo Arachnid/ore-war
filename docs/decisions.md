@@ -1222,3 +1222,8 @@ Nick chose "diagonal, longer belts":
   rich deposit on 44 (22). Scripted games (scripts/forest-games.ts, 40 maps x 10, 8-way engine): which site wins
   unchanged (mean |site win rate - 0.5| 0.062 v 0.050, no one-sided map), decided games' median length 1,178 ticks
   (1,130), examples fell a median 8 trees (5). Generation time unchanged.
+
+## Admin stops any match (2026-12-16)
+- Nick: replace stop tokens with a general admin right to cancel matches. Stop tokens are gone (none issued, `stop_token_hash` stored as `''`); `POST /api/admin/matches/:id/stop` behind Cloudflare Access stops any running match, and the match page shows **Stop match** to the admin only. The old public `/stop` answers 410.
+- **[call]** An admin stop is recorded even when the runner does not answer, so a stuck match is ended hard after the stop grace instead of the stop being refused with 502.
+- Scheduled matches were already cancelled from the /admin fixtures desk (tournament games from their tournament); unchanged.
