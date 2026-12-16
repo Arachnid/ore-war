@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import type { NotesFile } from '../src/commentary/notes';
-import type { ShotsFile } from '../src/commentary/shots';
-import { OUTRO_HOLD_MS, checkScript, coldOpen, spanText, talkShare, withOutro, writeLines, writersPrompt } from '../src/commentary/writers';
+import { playMs, type ShotsFile } from '../src/commentary/shots';
+import type { TournamentContext } from '../src/commentary/form';
+import { OUTRO_HOLD_MS, SETTING_MS, checkScript, coldOpen, settingShot, withRoomToSet, spanText, talkShare, withOutro, writeLines, writersPrompt } from '../src/commentary/writers';
 import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
 import type { Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
@@ -201,8 +202,59 @@ describe("the writers' room", () => {
       { faction: 'Blue', model: 'b/blue', played: 1, won: 1, recent: [], meetings: [{ opponent: 'Red', played: 1, won: 1, lost: 0, drew: 0 }] }];
     const p = writersPrompt({ replay, notes, shots, cast, form });
     expect(p).toContain('# The tale of the tape');
-    expect(p).toContain('over the shot that sets the scene (shot 2)');
+    expect(p).toContain('over the shot that sets the scene (shot 2, the first after the cold open)');
+    expect(p).toContain('Take two or three lines to say who these contestants are coming in');
+    expect(p).not.toContain('# The tournament');
     expect(writersPrompt({ replay, notes, shots, cast })).not.toContain('# The tale of the tape');
     expect(p).toContain('no "how did it come to this", "let\'s rewind"');
+  });
+
+  const tournament: TournamentContext = {
+    name: 'Open Weights Cup Dec 2026', stage: 'Semi-final', format: '8 models. 4 Swiss rounds, then the top 4 play knockout playoffs.',
+    stakes: 'Knockout: the winner goes through to the final, the loser is out.', table: [{ name: 'Red', won: 4, lost: 0, drew: 0 }, { name: 'Blue', won: 3, lost: 1, drew: 0 }],
+    sides: [{ faction: 'Red', rank: 1, won: 4, lost: 0, drew: 0, games: [{ stage: 'Round 1', opponent: 'Kimi', result: 'won' }] },
+      { faction: 'Blue', rank: 2, won: 3, lost: 1, drew: 0, games: [{ stage: 'Round 1', opponent: null, result: 'bye' }] }],
+  };
+
+  it('puts a tournament game\'s tournament, stage and records first in the tale of the tape', () => {
+    const p = writersPrompt({ replay, notes, shots, cast, tournament });
+    expect(p).toContain('# The tale of the tape');
+    expect(p).toContain('This match is a game of a tournament, and that comes first: say which tournament it is and which game');
+    expect(p).toContain('# The tournament');
+    expect(p).toContain('This match is the Semi-final of the Open Weights Cup Dec 2026.');
+    expect(p).toContain('What this match decides: Knockout: the winner goes through to the final');
+    expect(p).toContain('Red in this tournament so far: 4 won, 0 lost, 1st in the standings.');
+    expect(p).toContain('  - Round 1: a bye (no opponent, counted as a win)');
+    expect(p).toContain('a line that rests only on the tournament');
+    expect(p).not.toContain('# Form coming in');
+  });
+
+  it('gives the shot after the cold open time enough to set the scene', async () => {
+    expect(settingShot(shots)).toBe(1);
+    expect(settingShot({ ...shots, shots: shots.shots.slice(1) })).toBe(0);
+    // A moving shot plays slower, its ticks the same.
+    const roomy = withRoomToSet(shots, SETTING_MS.tournament);
+    expect(roomy.shots[1]).toMatchObject({ from: 0, to: 199, speed: 8 });
+    expect(playMs(roomy.shots[1])).toBeGreaterThanOrEqual(SETTING_MS.tournament);
+    expect(roomy.shots[0]).toBe(shots.shots[0]);
+    // A still holds; a shot long enough already, or a cut with only its closing card, is left as it is.
+    const still = withRoomToSet({ ...shots, shots: [shots.shots[0], { ...shots.shots[1], speed: 0, holdMs: 1000 }] }, 15_000);
+    expect(still.shots[1].holdMs).toBe(15_000);
+    const slowest = withRoomToSet({ ...shots, shots: [shots.shots[0], { ...shots.shots[1], to: 9, speed: 1 }] }, 15_000);
+    expect(slowest.shots[1]).toMatchObject({ speed: 1, holdMs: 5000 });
+    expect(withRoomToSet(roomy, SETTING_MS.form)).toBe(roomy);
+    const closing = withOutro({ ...shots, shots: [] }, replay);
+    expect(withRoomToSet(closing, 15_000)).toBe(closing);
+    // The writers' room makes the room, and says so.
+    const m = model({ lines: [{ shot: 2, speaker: 0, text: 'Welcome to the semi-final of the Open Weights Cup.', notes: [] }] });
+    const r = await writeLines({ replay, notes, shots, adapter: m, model: 'm', cast, tournament });
+    expect(r.file!.shots[1].speed).toBe(8);
+    expect(m.asked[0].system).toMatch(/Shot 2: ticks 0 to 199 \(0:00 to 0:19\) at 8 a second, 25\.0 s on screen/);
+    const f = await writeLines({ replay, notes, shots, adapter: model({ lines: [{ shot: 1, speaker: 0, text: 'Hello.', notes: [] }] }), model: 'm', cast,
+      form: [{ faction: 'Red', model: 'a/red', played: 2, won: 1, recent: [], meetings: [] }] });
+    expect(playMs(f.file!.shots[1])).toBeGreaterThanOrEqual(SETTING_MS.form);
+    expect(f.file!.shots[1].speed).toBe(13);
+    const none = await writeLines({ replay, notes, shots, adapter: model({ lines: [{ shot: 1, speaker: 0, text: 'Hello.', notes: [] }] }), model: 'm', cast });
+    expect(none.file!.shots[1].speed).toBe(100);
   });
 });

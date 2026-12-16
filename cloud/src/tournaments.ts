@@ -7,8 +7,9 @@ import {
   type ModelTournamentsPage, type TournamentSeries, type TournamentView, type TournamentsPage,
 } from '../../src/server/api';
 import type { MatchRequest } from '../../src/server/protocol';
+import type { TournamentContext } from '../../src/commentary/form';
 import {
-  HHMM, MONTH_KEY, PLAYOFF_SIZES, SERIES_SLUG, advance, commentaryFor, monthOf, slugOf, stageLabel, startable, tournamentName,
+  HHMM, MONTH_KEY, PLAYOFF_SIZES, SERIES_SLUG, advance, commentaryFor, matchContext, monthOf, slugOf, stageLabel, startable, tournamentName,
   type CommentaryPlan, type Game, type GameStatus, type PlayoffSize, type ScheduleSettings, type Stage, type Tournament, type TournamentConfig, type TournamentStatus, type Withdrawal,
 } from '../../src/server/tournament';
 import { fittingCap } from '../../src/harness/estimate';
@@ -347,6 +348,29 @@ export async function fixtureTournaments(env: Env, gameIds: readonly string[]): 
     .bind(...gameIds).all<{ id: string; stage: Stage; round: number; series: string; month: string; config: string; name: string | null }>()).results;
   for (const r of rows) out.set(r.id, { name: tournamentName(r.name ?? r.series, r.month), path: tournamentPagePath(r.series, r.month), label: stageLabel(r, (JSON.parse(r.config) as TournamentConfig).playoff) });
   return out;
+}
+
+/**
+ * Where a match stands in its tournament, for its commentary (src/commentary/form.ts): by the game a fixture plays
+ * (`game`, as the match starts) or else by the match. Null when the match is no tournament game, or on any error.
+ */
+export async function tournamentContextOf(env: Env, factions: readonly { name: string; model?: string | null }[], before: number, by: { game?: string | null; match?: string }): Promise<TournamentContext | null> {
+  try {
+    let gameId = by.game ?? null;
+    if (!gameId && by.match) {
+      gameId = (await env.DB.prepare('SELECT id FROM tournament_games WHERE match_id = ? ORDER BY created DESC LIMIT 1').bind(by.match).first<{ id: string }>())?.id
+        ?? (await env.DB.prepare('SELECT tournament_game AS id FROM fixtures WHERE match_id = ? AND tournament_game IS NOT NULL LIMIT 1').bind(by.match).first<{ id: string }>())?.id ?? null;
+    }
+    if (!gameId) return null;
+    const [t] = await load(env, 'id = (SELECT tournament FROM tournament_games WHERE id = ?)', gameId);
+    if (!t) return null;
+    const [matches, labels] = await matchesAndLabels(env, [t]);
+    const finishedAt = new Map([...matches].flatMap(([id, m]) => (m.finished === null ? [] : [[id, m.finished] as [string, number]])));
+    return matchContext(t, gameId, before, finishedAt, factions, labels, valuesOf(matches));
+  } catch (e) {
+    console.error(`tournament context: ${e instanceof Error ? e.message : String(e)}`);
+    return null;
+  }
 }
 
 // ---- The cron run -----------------------------------------------------------------------------------------------

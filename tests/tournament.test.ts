@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advance, bracketOrder, commentaryFor, gamesToPlay, inWindow, monthOf, nextOpen, pairUp, places, SEAM_INTEREST, slugOf, standings, startable,
+  advance, bracketOrder, commentaryFor, gamesToPlay, inWindow, matchContext, monthOf, nextOpen, pairUp, places, SEAM_INTEREST, slugOf, standings, startable,
   suggestedRounds, tournamentName, upcoming, type Game, type Tournament, type TournamentConfig,
 } from '../src/server/tournament';
 import { RICHNESS } from '../viewer/src/app/format';
@@ -195,5 +195,51 @@ describe('cost and commentary', () => {
     expect(commentaryFor('playoffs', 'playoff')).toEqual({ model: 'anthropic/claude-opus-5.5' });
     expect(commentaryFor('seam', 'swiss')).toEqual({ model: 'anthropic/claude-opus-5.5', minInterest: SEAM_INTEREST });
     expect(commentaryFor('none', 'playoff')).toBeNull();
+  });
+});
+
+describe('what the commentary is told', () => {
+  it('says the stage, what it decides, and each side\'s record from the games decided before the match began', () => {
+    const [a, b, c, d] = M(4);
+    const r1 = [done(a, b, a, { matchId: 'm1' }), done(c, d, null, { matchId: 'm2', slot: 1 })];
+    const r2 = [done(a, c, a, { round: 2, matchId: 'm3' }), done(b, d, d, { round: 2, slot: 1, matchId: 'm4' })];
+    const game = done(a, d, null, { stage: 'swiss', round: 3, status: 'waiting', matchId: null });
+    const late = done(b, c, b, { round: 3, slot: 1, matchId: 'm5' });
+    const t = make([a, b, c, d], { rounds: 3, playoff: 2 }, [...r1, ...r2, game, late]);
+    const finished = new Map([['m1', T0], ['m2', T0], ['m3', T0 + HOUR], ['m4', T0 + HOUR], ['m5', T0 + 3 * HOUR]]);
+    const ctx = matchContext(t, game.id, T0 + 2 * HOUR, finished, [{ name: 'Alpha', model: a }, { name: 'Delta', model: d }], new Map([[b, 'Bee']]))!;
+    expect(ctx).toMatchObject({ name: 'Open Weights Cup Dec 2026', stage: 'Round 3', stakes: 'The last Swiss round: after it the top 2 go through to the playoffs.' });
+    expect(ctx.format).toBe('4 models. 3 Swiss rounds: each round pairs models on the same record that have not met yet. Then the top 2 play knockout playoffs (the final); a drawn playoff game is played again.');
+    // m5 ended after this match began: Bee's win over c is not known yet.
+    expect(ctx.table).toEqual([{ name: 'Alpha', won: 2, lost: 0, drew: 0 }, { name: 'Delta', won: 1, lost: 0, drew: 1 }, { name: 'c', won: 0, lost: 1, drew: 1 }, { name: 'Bee', won: 0, lost: 2, drew: 0 }]);
+    expect(ctx.sides).toEqual([
+      { faction: 'Alpha', rank: 1, won: 2, lost: 0, drew: 0, games: [{ stage: 'Round 1', opponent: 'Bee', result: 'won' }, { stage: 'Round 2', opponent: 'c', result: 'won' }] },
+      { faction: 'Delta', rank: 2, won: 1, lost: 0, drew: 1, games: [{ stage: 'Round 1', opponent: 'c', result: 'drew' }, { stage: 'Round 2', opponent: 'Bee', result: 'won' }] },
+    ]);
+    expect(matchContext(t, 'nope', T0, finished, [])).toBeNull();
+  });
+
+  it('knows the playoffs, byes, walkovers and a tournament with none decided yet', () => {
+    const [a, b, c, d, e] = M(5);
+    const semi = done(a, d, null, { stage: 'playoff', round: 1, status: 'waiting' });
+    const t = make([a, b, c, d, e], { rounds: 1, playoff: 4 }, [done(a, null as unknown as string, a, { b: null }), done(b, d, d, { status: 'dropped', slot: 1 }), semi]);
+    const ctx = matchContext(t, semi.id, T0, new Map(), [{ name: 'A', model: a }, { name: 'D', model: d }])!;
+    expect(ctx.stage).toBe('Semi-final');
+    expect(ctx.stakes).toBe('Knockout: the winner goes through to the final, the loser is out.');
+    expect(ctx.format).toContain('Then the top 4 play knockout playoffs (semi-finals, then the final)');
+    expect(ctx.sides.map((s) => s.games)).toEqual([[{ stage: 'Round 1', opponent: null, result: 'bye' }], [{ stage: 'Round 1', opponent: 'b', result: 'walkover' }]]);
+    const first = done(a, b, null, { status: 'waiting' });
+    const fresh = matchContext(make([a, b], { rounds: 2, playoff: 0 }, [first]), first.id, T0, new Map(), [])!;
+    expect(fresh).toMatchObject({ table: [], stakes: 'Round 1 of 2: whoever leads after round 2 wins the tournament.' });
+    expect(fresh.sides.map((s) => [s.faction, s.rank, s.games])).toEqual([['a', null, []], ['b', null, []]]);
+    expect(fresh.format).toContain('No playoffs: whoever leads after the Swiss rounds wins.');
+    const last = done(a, b, null, { status: 'waiting', round: 2 });
+    expect(matchContext(make([a, b], { rounds: 2, playoff: 0 }, [last]), last.id, T0, new Map(), [])!.stakes).toBe('The last round: whoever leads after it wins the tournament.');
+    const fin = done(a, b, null, { stage: 'playoff', round: 1, status: 'waiting' });
+    expect(matchContext(make([a, b], { rounds: 1, playoff: 2 }, [fin]), fin.id, T0, new Map(), [])!.stakes).toBe('The winner takes the Open Weights Cup Dec 2026.');
+    const prior = done(a, b, a, { stage: 'prior', round: 0 });
+    expect(matchContext(make([a, b], { rounds: 1, playoff: 0 }, [prior]), prior.id, T0, new Map(), [])!.stakes).toMatch(/^Played before the tournament began/);
+    const bye = done(a, null as unknown as string, a, { b: null });
+    expect(matchContext(make([a, b], {}, [bye]), bye.id, T0, new Map(), [])).toBeNull();
   });
 });

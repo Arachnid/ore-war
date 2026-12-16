@@ -11,7 +11,7 @@ import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSi
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
-import { runTournaments, tournamentsApi } from './tournaments';
+import { runTournaments, tournamentContextOf, tournamentsApi } from './tournaments';
 import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
@@ -134,7 +134,7 @@ type Started = { ok: true; id: string; stopToken: string } | { ok: false; status
 
 /** Takes a slot and starts the match in its room: what `POST /api/matches` does once the request and its sender
  *  are accepted, and what a due fixture does. 503 when every slot is taken. */
-async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof validateCreate>['request'], isPublic: boolean, now: number): Promise<Started> {
+async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof validateCreate>['request'], isPublic: boolean, now: number, tournamentGame: string | null = null): Promise<Started> {
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
   const canRate = rateable(match.factions, isPublic);
@@ -157,7 +157,16 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   let started;
   try {
     // The writers' room is told what each contestant did before this match.
-    if (match.commentary) match.commentary.form = await buildForm(env, match.factions, now, id).catch(() => []);
+    // And, for a tournament game, where it stands in the tournament. Only the site sets these, never the request.
+    if (match.commentary) {
+      match.commentary.form = await buildForm(env, match.factions, now, id).catch(() => []);
+      const tournament = tournamentGame ? await tournamentContextOf(env, match.factions, now, { game: tournamentGame }) : null;
+      if (tournament) match.commentary.tournament = tournament; else delete match.commentary.tournament;
+    }
+    if (later) {
+      // A commentary that waits on the interest score is started afterwards (afterword.ts), which looks the game up by the match.
+      delete later.tournament;
+    }
     started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate, ...(later ? { commentaryIf: later } : {}) });
   } catch {
     started = { ok: false as const, status: 502, error: 'the match could not be started' };
@@ -719,11 +728,11 @@ async function page(request: Request, env: Env, path: string): Promise<Response>
 /** One cron run: start the fixtures that are due. */
 export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof runDueFixtures> {
   const limits = limitsOf(env);
-  return runDueFixtures(env, now, async (match, isPublic) => {
+  return runDueFixtures(env, now, async (match, isPublic, tournamentGame) => {
     // Only running matches count here: the other fixtures were checked against this one when they were scheduled.
     const clash = await findClash(env, limits, match, Date.now(), { fixtures: false });
     if (clash) return { ok: false, status: 409, error: clashMessage(clash), busy: true };
-    return startMatch(env, limits, match, isPublic, Date.now());
+    return startMatch(env, limits, match, isPublic, Date.now(), tournamentGame ?? null);
   });
 }
 
