@@ -196,6 +196,14 @@ export class Frame {
       else if (now.agent && !before.agent) only('agents');
     });
     toggle(this.helpButton, 'show-help');
+    // On a small screen each side's card (Timeline) or score (the cut) is one line with a couple of numbers; a tap
+    // opens them all to two lines with every number, and another tap closes them. Caught on the way down, so that a
+    // tap on a card there does not also fly to that side's base. Cards and score are redrawn, so it is asked here.
+    stage.addEventListener('click', (e) => {
+      if (!this.phone?.matches || !(e.target instanceof Element) || !e.target.closest('#factions .faction, #cut-score')) return;
+      e.stopPropagation();
+      document.body.classList.toggle('stats-open');
+    }, true);
     document.getElementById('agents-toggle')?.before(this.feedButton, this.radioButton);
     (document.getElementById('drawer-toggles') ?? document.getElementById('transport'))?.append(this.helpButton);
     const chosen = () => document.body.classList.toggle('chosen', (this.ctl.state.selected ?? this.ctl.state.deposit) !== null);
