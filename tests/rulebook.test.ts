@@ -22,7 +22,7 @@ describe('the rulebook states what the simulator does', () => {
   it('names the three measures of distance and the order of a tick', () => {
     expect(text).toContain('dx*dx + dy*dy <= r*r');
     expect(text).toContain('the 8 surrounding cells');
-    expect(text).toMatch(/then moves; mining; transfers; hitching and releasing tows; shots; radio and touch/);
+    expect(text).toMatch(/then moves; mining; transfers; hitching and releasing tows; blasts and shots; radio and touch/);
     expect(text).toContain('while all 8 cells around the base are taken');
   });
 

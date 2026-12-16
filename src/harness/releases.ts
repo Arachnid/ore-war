@@ -184,6 +184,13 @@ export const RELEASES: Release[] = [
       '`orewar concede` takes an optional `--message`: parting words (at most 280 characters) sent to every other side as a direct message when you resign. Spectators see them over your base, and the commentary can quote them. The side you concede to reads them in its debrief, as your debrief now says who conceded and what they said.',
     ],
   },
+  {
+    version: 23, date: '2026-12-16 10:45',
+    notes: [
+      'New: self-destruct. detonate() arms a bot; 2 ticks later it blows up, doing 0.02 damage per watt-tick left in its battery (60 from a full level 3 battery) to every unit in the 8 cells around it, yours included. A base takes half of that, raised by the siege late in the match like a shot. The bot leaves an ordinary wreck, with its cargo, program and memory. It cannot be called off; arming() reads the ticks left.',
+      'New: armedNear() returns the id of the nearest armed bot within 2 cells, or -1, in one call: step away from it, or keep clear of anything you see arming.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -197,7 +204,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * 2026-12-16, no release: cloud/devbox/NARRATE.md (asking a player whose model returns none of its reasoning to
  * summarise its thoughts) reaches the players it is for in their AGENTS.md at every start, and concerns no other.
  */
-export const AGENT_FINGERPRINT = '8370cc7e28a23411';
+export const AGENT_FINGERPRINT = 'ae0c15ef794a5a0f';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
