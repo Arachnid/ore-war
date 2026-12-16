@@ -336,6 +336,14 @@ export const HARNESS = {
   // backoff. We're throwing away a lot of work when we void a match." The 15-minute cap on a wait is my choice.
   devbox: { silentMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000,
     outage: { ms: 6 * 3600_000, backoffMs: [30_000, 60_000, 120_000, 240_000, 480_000, 900_000] } },
+  // A team (a person and the agent they bring, playing from their own machine with the `orewar` kit: the centaur arena,
+  // docs/decisions-centaur.md). Its clock is the match's (matchMs), and it ends its own turns with `orewar wait`. A
+  // turn in which nothing is heard from it (no game command, no `orewar ping`) for keepaliveMs is ended for it, and its
+  // bots play on: the team chooses the time with `orewar wait --keepalive <minutes>`, 5 minutes unless it says, 1 to
+  // 30 (Nick, 2026-12-16; the bounds are my choice). holdMs: how long one `orewar wait` request is held before it is
+  // answered "nothing yet" and asked again, short of what proxies allow an idle connection. sourceBytes: the most
+  // source one saved design may have (Nick: "for example 64 KB per design").
+  team: { keepaliveMs: 5 * 60_000, keepaliveMinMs: 60_000, keepaliveMaxMs: 30 * 60_000, holdMs: 25_000, sourceBytes: 64 * 1024 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image

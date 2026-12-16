@@ -37,7 +37,7 @@ function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string): 
   for (const k of Object.keys(v)) if (!allowed.includes(k)) bad(`${what}: "${k.slice(0, 40)}" is not a setting this server accepts (it takes ${allowed.join(', ')})`);
 }
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'none'];
-const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort', 'box'];
+const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort', 'box', 'team'];
 const BUDGET_KEYS = Object.keys(DEFAULT_BUDGETS) as (keyof Budgets)[];
 const COMMENTARY_KEYS = ['model', 'effort', 'budgets', 'form', 'tournament'];
 const CAP_KEYS = Object.keys(LIMITS.commentary.max) as (keyof CommentaryCaps)[];
@@ -156,8 +156,21 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
     if (names.has(f.name.toLowerCase())) return bad(`${what}.name: two factions are called "${f.name}"`);
     names.add(f.name.toLowerCase());
     // "gateway" (the built-in agent loop) is gone: a model plays from its own dev box.
-    if (f.adapter !== 'scripted' && f.adapter !== 'devbox') return bad(`${what}.adapter: must be "scripted" or "devbox" (a model plays from its own dev box)`);
+    // "team" is the hosted app's to send, for a challenge's match: no caller of its own API can ask for one.
+    if (f.adapter !== 'scripted' && f.adapter !== 'devbox' && f.adapter !== 'team') return bad(`${what}.adapter: must be "scripted" or "devbox" (a model plays from its own dev box)`);
     if ((f.adapter === 'devbox') !== (f.box !== undefined)) return bad(`${what}.box: ${f.adapter === 'devbox' ? 'a dev-box faction needs one' : 'only a dev-box faction has one'}`);
+    if ((f.adapter === 'team') !== (f.team !== undefined)) return bad(`${what}.team: ${f.adapter === 'team' ? 'a team faction needs one' : 'only a team faction has one'}`);
+    if (f.adapter === 'team') {
+      // A team plays from its own machine and calls its own model, if it has one: nothing of a model is said here.
+      for (const k of ['model', 'vision', 'effort']) if (f[k] !== undefined) return bad(`${what}.${k}: a team faction has no ${k}`);
+      const t = f.team;
+      if (!isObject(t)) return bad(`${what}.team: must be an object`);
+      onlyKeys(t, ['token'], `${what}.team`);
+      if (typeof t.token !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(t.token)) return bad(`${what}.team.token: must be 16 to 200 letters, digits, "_" or "-"`);
+      if (factions.some((o) => o.team?.token === t.token)) return bad(`${what}.team.token: two teams have the same token`);
+      factions.push({ name: f.name, adapter: 'team', team: { token: t.token } });
+      continue;
+    }
     if (f.adapter === 'scripted') {
       for (const k of FACTION_KEYS.slice(2)) if (f[k] !== undefined) return bad(`${what}.${k}: a scripted faction has no ${k}`);
       factions.push({ name: f.name, adapter: 'scripted' });
