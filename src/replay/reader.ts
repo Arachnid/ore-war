@@ -28,6 +28,8 @@ export function checkHeader(line: HeaderLine): HeaderLine {
   // Recorded before bots could tow friendly bots (2026-12-16): tow() took wrecks only.
   if (line.rules && (line.rules as { towBots?: boolean }).towBots === undefined) line.rules = { ...line.rules, towBots: false };
   if (line.rules && (line.rules as { blast?: unknown }).blast === undefined) line.rules = { ...line.rules, blast: null };
+  // Recorded before diagonal moves: four ways only.
+  if (line.rules && (line.rules as { diagonal?: boolean }).diagonal === undefined) line.rules = { ...line.rules, diagonal: false };
   return line;
 }
 

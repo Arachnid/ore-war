@@ -63,6 +63,13 @@ export const RULES = {
   // ordinary wreck, cargo and memory intact. null: no self-destruct (and replays recorded before).
   blast: { dmgPerWt: 0.02, armTicks: 2, radius: 1, baseFactor: 0.5 } as null | { dmgPerWt: number; armTicks: number; radius: number; baseFactor: number },
   txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
+  // Eight ways (Nick, 2026-12-16): move() and mine() also take 4 NE, 5 SE, 6 SW, 7 NW, after N E S W so that code written
+  // for four ways keeps working. A diagonal step takes diagonalPct% of a straight one's wait and energy, and is refused
+  // when either cell it cuts past is mountain, forest or water, so what can be reached is as with four ways (a diagonal
+  // line of trees is still a wall). In the arena and in whole games the balance came out as before (report:
+  // https://claude.ai/artifact/8bNgkeVMUuWWoFLyjwmCe3). false: four ways only (replays recorded before; see checkHeader).
+  diagonal: true,
+  diagonalPct: 150,
   pathDirCost: 60,
   // Steps each of the query calls (seenNearest, seenBest, seenIndex, touchRead, terrainRect, baseId) charges, on top of
   // the call itself (Nick, 2026-12-16): they replace loops of hundreds of steps, and a small charge keeps a premium on

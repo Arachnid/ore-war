@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bearing16, lineOfSight, pathDir, pathStep, dist2 } from '../src/sim/geometry';
+import { bearing16, lineOfSight, pathDir, pathStep, pathStepReference, dist2 } from '../src/sim/geometry';
 import { Rng } from '../src/sim/rng';
 import { designCost, designStats, validateParts, RULES } from '../src/config';
 
@@ -107,5 +107,29 @@ describe('parts', () => {
     expect(RULES.channels).toBe(8);
     expect(RULES.touchBytes).toBe(256);
     expect(RULES.mixThresholdPct).toBe(50);
+  });
+});
+
+describe('pathStep search', () => {
+  it('gives exactly the answer of a whole-map breadth-first search or Dijkstra, four ways and eight', () => {
+    let seed = 7;
+    const r = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    let compared = 0;
+    for (let t = 0; t < 400; t++) {
+      const w = 3 + Math.floor(r() * 30), h = 3 + Math.floor(r() * 30), dens = r() * 0.45;
+      const wall = Array.from({ length: w * h }, () => r() < dens);
+      // Corners mostly agree with the walls, and sometimes not (pathDir's corners are its knowledge of the land).
+      const cut = Array.from({ length: w * h }, (_v, i) => (wall[i] ? r() < 0.9 : r() < 0.05));
+      const open = (x: number, y: number) => !wall[y * w + x];
+      const corner = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !cut[y * w + x];
+      for (let q = 0; q < 10; q++) {
+        const sx = Math.floor(r() * w), sy = Math.floor(r() * h), tx = Math.floor(r() * w), ty = Math.floor(r() * h);
+        for (const diag of [undefined, { corner }]) {
+          expect(pathStep(open, w, h, sx, sy, tx, ty, diag)).toEqual(pathStepReference(open, w, h, sx, sy, tx, ty, diag));
+          compared++;
+        }
+      }
+    }
+    expect(compared).toBe(8000);
   });
 });

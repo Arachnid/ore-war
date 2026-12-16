@@ -197,6 +197,12 @@ export const RELEASES: Release[] = [
       'New calls that replace loops over scan() results, at 15 steps each (a loop costs 25 to 50 steps per thing in sight): seenNearest(kinds, who, maxD2) for the nearest match, e.g. seenNearest(1 << BOT, 2, weaponRange() * weaponRange()) for the nearest enemy bot in range; seenBest(kinds, who, maxD2, key) for the lowest hit points (key 0) or charge (key 1); seenIndex(id) to find a tracked unit again. Cheaper thinking leaves more power for moving and shooting.',
       'New: touchRead(i, ptr, max) copies a whole touch packet into memory at once. Reading a long packet with touchByte in a loop could run out of steps before the end, and a packet is gone after its tick. terrainRect(x, y, w, h, ptr) reads a block of the map, and baseId() gives your base\'s id.',
     ],
+  },  {
+    version: 25, date: '2026-12-16 12:00',
+    notes: [
+      'Bots now move diagonally as well: move() and mine() take NE (4), SE (5), SW (6) and NW (7) after N, E, S, W (0 to 3, unchanged). A diagonal step costs 1.5 times a straight one in time and energy (the fraction carries over: a moveEvery 1 drive steps diagonally on waits of 1 and 2 ticks alternately). It cannot cut the corner of a mountain, tree or water (both straight cells it passes must be open ground), and two enemy bots cannot cross diagonally through each other in the same tick. Code that only ever moves N, E, S, W still works.',
+      'pathDir() now plans with diagonal steps, so it may return 4 to 7: pass its answer straight to move(). It still ends straight beside a deposit or base (N, E, S or W of it), so mining and "next to" checks work as before. Distances to walk are shorter: count 1.5 per diagonal step.',
+    ],
   },
 ];
 
@@ -217,7 +223,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * unitLinked() no longer speaks of relay chains. Also: towing says the towed bot follows behind; a captured wreck's
  * owner is no longer said to think it "out of range"; Programs gives the example bots' steps a tick for scale.
  */
-export const AGENT_FINGERPRINT = 'e9424d9fd3d5b6c7';
+export const AGENT_FINGERPRINT = '4ac828c517a6bc65';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
