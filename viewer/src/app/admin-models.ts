@@ -8,7 +8,7 @@ import { createEndpoint, createPlayer, deleteEndpoint, deletePlayer, listEndpoin
 import { $, h } from './dom';
 import { open, refused } from './admin-gate';
 import { buildEndpoint, customModel, slugFrom, type Endpoint, type EndpointField } from './endpoints';
-import { buildPlayer, endpointOf, guessPlayer, playable, TIER_NAMES, type Player, type PlayerField } from './players';
+import { buildPlayer, EFFORT_STOPS, effortLabel, endpointOf, guessPlayer, playable, TIER_NAMES, type Player, type PlayerField, type ThinkingEffort } from './players';
 import { KNOWN_MODELS } from './request';
 
 let editing: Endpoint | null = null;
@@ -117,7 +117,7 @@ function playerRow(p: Player): HTMLElement {
     setTimeout(() => { if (remove.isConnected && !remove.disabled) { delete remove.dataset.armed; remove.classList.remove('danger'); remove.textContent = 'Delete'; } }, 5000);
   });
   return h('tr', { class: state.ok ? '' : 'off', 'data-model': p.model },
-    h('th', { scope: 'row', class: 'who' }, p.label, h('small', {}, p.model), p.note ? h('small', { class: 'pnote' }, p.note) : ''),
+    h('th', { scope: 'row', class: 'who' }, p.label, h('small', {}, p.model), p.note ? h('small', { class: 'pnote' }, p.note) : '', p.narrate ? h('small', { class: 'pnote' }, 'Thinks out loud') : '', p.effort ? h('small', { class: 'pnote' }, `Thinking effort: ${effortLabel(p.effort)}`) : ''),
     h('td', { class: 'hm' }, TIER_NAMES[p.tier]),
     h('td', { class: 'hm' }, via),
     h('td', {}, state.why),
@@ -143,7 +143,21 @@ function resetPlayer(): void {
   $('p-cancel').hidden = true;
   $('p-save-state').textContent = '';
   showPlayerErrors({});
+  setEffort(null);
 }
+
+/** The thinking effort slider, at an effort, and the words beside it. */
+function setEffort(e: ThinkingEffort | null): void {
+  input('p-effort').value = String(Math.max(0, EFFORT_STOPS.indexOf(e)));
+  showEffort();
+}
+function showEffort(): void {
+  const e = EFFORT_STOPS[Number(input('p-effort').value)] ?? null;
+  $('p-effort-value').textContent = e ? `${effortLabel(e)}: every call asks for ${e} reasoning effort.` : 'Default: no effort is sent.';
+  input('p-effort').setAttribute('aria-valuetext', effortLabel(e));
+}
+input('p-effort').addEventListener('input', showEffort);
+showEffort();
 
 function startPlayerEdit(p: Player): void {
   resetPlayer();
@@ -155,6 +169,8 @@ function startPlayerEdit(p: Player): void {
   $<HTMLSelectElement>('p-tier').value = p.tier;
   input('p-note').value = p.note ?? '';
   input('p-enabled').checked = p.enabled;
+  input('p-narrate').checked = p.narrate;
+  setEffort(p.effort);
   $('p-cancel').hidden = false;
   $('m-edit').scrollIntoView({ block: 'start' });
   input('p-label').focus({ preventScroll: true });
@@ -175,7 +191,7 @@ function showPlayerErrors(errors: Partial<Record<PlayerField, string>>): void {
 async function submitPlayer(): Promise<void> {
   const built = buildPlayer({
     model: input('p-model').value, label: input('p-label').value, vendor: input('p-vendor').value,
-    tier: $<HTMLSelectElement>('p-tier').value, note: input('p-note').value, enabled: input('p-enabled').checked,
+    tier: $<HTMLSelectElement>('p-tier').value, note: input('p-note').value, enabled: input('p-enabled').checked, narrate: input('p-narrate').checked, effort: EFFORT_STOPS[Number(input('p-effort').value)] ?? null,
   }, editingPlayer, players);
   const note = $('p-save-state');
   if ('errors' in built) { showPlayerErrors(built.errors); note.textContent = ''; return; }

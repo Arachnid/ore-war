@@ -84,6 +84,8 @@ fi
 # The box's instructions and the API declarations (orewar.d.ts, orewar-test.d.ts), fresh from this image every start,
 # and kept out of git.
 cp "$GAME_SRC/AGENTS.md" AGENTS.md
+# A player whose model returns none of its reasoning is asked to summarise it in plain text (players.narrate).
+if [ "${OREWAR_NARRATE:-}" = 1 ] && [ -f "$GAME_SRC/NARRATE.md" ]; then cat "$GAME_SRC/NARRATE.md" >> AGENTS.md; fi
 game types "$WORK" >/dev/null
 for f in AGENTS.md orewar.d.ts orewar-test.d.ts; do grep -qx "$f" .git/info/exclude 2>/dev/null || echo "$f" >> .git/info/exclude; done
 

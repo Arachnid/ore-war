@@ -70,7 +70,7 @@ export function cannedUnranked(): ModelRating[] {
 /** Public players: one that has played (unranked), one that has not. Labels and lines for the pages. */
 export function cannedPublicPlayers(): Player[] {
   const p = (model: string, label: string, vendor: string, tier: Player['tier'], description: string | null): Player => ({
-    model, repo: model.replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled: true, note: null, description, created: Date.UTC(2026, 11, 13),
+    model, repo: model.replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled: true, note: null, description, narrate: false, effort: null, created: Date.UTC(2026, 11, 13),
   });
   return [p('moonshotai/kimi-k3.1-pro', 'Kimi K3.1 Pro', 'Moonshot AI', 'mid', 'Mid-tier model from Moonshot AI.'), p('openai/gpt-6-luna', 'GPT-6 Luna', 'OpenAI', 'cheap', null)];
 }
@@ -156,7 +156,7 @@ export function cannedSuggestions(): Suggestion[] {
 
 /** A few players: two catalogue models, one held back, and one on a custom endpoint. */
 export function cannedPlayers(): Player[] {
-  const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, description: null, created: 1_797_000_000_000 });
+  const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, description: null, narrate: false, effort: null, created: 1_797_000_000_000 });
   return [
     p('anthropic/claude-opus-5.5', 'Claude Opus 5.5', 'Anthropic', 'frontier'),
     p('openai/gpt-5.5', 'GPT-5.5', 'OpenAI', 'frontier'),
@@ -448,7 +448,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         if (method === 'GET') return send(res, 200, { players: api.players } satisfies PlayersPage);
         const asked = body as CreatePlayerBody;
         if (api.players.some((p) => p.model === asked.model)) return send(res, 409, { error: `${asked.model} is already a player` });
-        const made: Player = { model: asked.model, repo: asked.model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label: asked.label, vendor: asked.vendor, tier: asked.tier, enabled: asked.enabled !== false, note: asked.note ?? null, description: asked.description ?? null, created: Date.now() };
+        const made: Player = { model: asked.model, repo: asked.model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label: asked.label, vendor: asked.vendor, tier: asked.tier, enabled: asked.enabled !== false, note: asked.note ?? null, description: asked.description ?? null, narrate: asked.narrate ?? false, effort: asked.effort ?? null, created: Date.now() };
         api.players.push(made);
         return send(res, 201, made);
       }

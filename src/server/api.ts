@@ -202,6 +202,8 @@ export const fleetPath = (model: string): string => `/api/models/fleet?name=${en
 
 /** A player: one model, with its own repository and dev box for good (cloud/src/devbox.ts keys both by `repo`). */
 export type PlayerTier = 'frontier' | 'mid' | 'cheap';
+export type ThinkingEffort = 'low' | 'medium' | 'high';
+export const THINKING_EFFORTS: readonly ThinkingEffort[] = ['low', 'medium', 'high'];
 export interface Player {
   /** Its AI Gateway catalogue id, e.g. "anthropic/claude-opus-5.5". */
   model: string;
@@ -216,14 +218,20 @@ export interface Player {
   note: string | null;
   /** A line about the model for its page (who makes it, what kind of model); null for none. */
   description: string | null;
+  /** Asked to summarise its thinking in plain text each turn (cloud/devbox/NARRATE.md): for a model whose own
+   *  reasoning never comes back to us, so people watching can follow it. */
+  narrate: boolean;
+  /** The reasoning effort its model is asked for, or null for none (the model's own default). Claude returns a
+   *  summary of its thinking only when given one. */
+  effort: ThinkingEffort | null;
   /** Milliseconds since 1970. */
   created: number;
 }
 /** `GET /api/players` (anyone): the enabled players. `GET /api/admin/players`: every player. Strongest tier first. */
 export interface PlayersPage { players: Player[] }
 /** `POST /api/admin/players` adds one (201 with the Player); `PATCH /api/admin/players/:repo` changes label, vendor,
- *  tier, enabled, note or description; `DELETE /api/admin/players/:repo` removes the entry (its repository and saved disk stay). */
-export interface CreatePlayerBody { model: string; label: string; vendor: string; tier: PlayerTier; enabled?: boolean; note?: string | null; description?: string | null }
+ *  tier, enabled, note, description, narrate or effort; `DELETE /api/admin/players/:repo` removes the entry (its repository and saved disk stay). */
+export interface CreatePlayerBody { model: string; label: string; vendor: string; tier: PlayerTier; enabled?: boolean; note?: string | null; description?: string | null; narrate?: boolean; effort?: ThinkingEffort | null }
 export type UpdatePlayerBody = Partial<Omit<CreatePlayerBody, 'model'>>;
 export const PLAYERS_PATH = '/api/players';
 export const ADMIN_PLAYERS_PATH = '/api/admin/players';
