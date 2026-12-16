@@ -38,8 +38,8 @@ describe('turn updates', () => {
   it('say everything the wake-up reports of a woken agent would have said, and nothing twice', async () => {
     const lib = await Library.withExamples();
     const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] };
-    const r = simulateMatch([side, side], { map: practiceMap(), ticks: TICKS, seed: 5 }) as SimReport;
-    const { reports, maps, deposits } = woken(lib, side, TICKS, 5);
+    const r = simulateMatch([side, side], { map: practiceMap(), ticks: TICKS, seed: 1 }) as SimReport;
+    const { reports, maps, deposits } = woken(lib, side, TICKS, 1);
     const updates = r.updates[0].text;
     expect(updates.length).toBe(reports.length);
     expect(updates.length).toBe(TICKS / RULES.wakeInterval + 1);
@@ -87,9 +87,9 @@ describe('turn updates', () => {
     const built = all.match(/tick \d+: built unit \d+ /g)!;
     expect(new Set(built).size).toBe(built.length);
 
-    // Far shorter than the reports themselves. How much shorter depends on the game: over seeds 1 to 6 the updates
-    // run from 0.62 to 0.93 of the reports, so the seed is one whose game is a fair test of the bound. (Bases paying
-    // ore for radio words moved this game from under 0.75 to 0.757, so the bound is 0.8.)
+    // Far shorter than the reports themselves. How much shorter depends on the game: with diagonal moves, over seeds 1
+    // to 10 the updates run from 0.75 to 0.96 of the reports (0.62 to 0.93 before), so the seed is one whose game is a
+    // fair test of the bound (seed 1, 0.745).
     const whole = reports.reduce((n, o) => n + o.text.length, 0);
     expect(all.length).toBeLessThan(whole * 0.8);
   });

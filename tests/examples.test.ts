@@ -89,7 +89,9 @@ describe('example designs', () => {
       const { m, bot, chops, felled } = await cross('fighter', 2, 300);
       expect(chops.length).toBeGreaterThan(0);
       expect(felled).toEqual(expect.arrayContaining(['12,5', '13,5'])); // the two trees straight ahead
-      expect(chops.every((c) => c[2] === 5)).toBe(true);                // on its own row: it never turned off
+      // Within a row of its own (with diagonal steps the way it believes shortest may drift a row before the belt):
+      // it never turned off to go round.
+      expect(chops.every((c) => Math.abs(c[2] - 5) <= 1)).toBe(true);
       const enemy = m.unit(m.state.factions[1].baseId);
       expect(enemy ? enemy.hp : 0).toBeLessThan(m.rules.base.hp);
       expect(bot.x).toBeGreaterThan(14);
@@ -110,8 +112,11 @@ describe('example designs', () => {
       const recs = run(m, 400);
       const chops = recs.flatMap((r) => r.chops ?? []).filter((c) => c[0] === bot.id);
       expect(chops.length).toBeGreaterThan(0); // behind the tree it cannot see, so it takes the belt for thin
-      expect(m.map.forest[5 * 30 + 12]).toBeGreaterThan(0);
-      expect(new Set(chops.map((c) => `${c[1]},${c[2]}`))).toEqual(new Set(['12,5'])); // and does not start on another
+      const tried = new Set(chops.map((c) => `${c[1]},${c[2]}`));
+      expect(tried.size).toBe(1); // and does not start on another
+      const [tx, ty] = [...tried][0].split(',').map(Number);
+      expect([tx, Math.abs(ty - 5) <= 1]).toEqual([12, true]); // the first tree of the belt, about straight ahead
+      expect(m.map.forest[ty * 30 + tx]).toBeGreaterThan(0);
       expect(bot.x).toBeGreaterThan(14);
     });
   });

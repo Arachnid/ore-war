@@ -16,8 +16,9 @@ let scripted: Replay, agents: Replay, signals: Replay;
 let S: Analyst, A: Analyst, G: Analyst;
 beforeAll(async () => {
   const out = mkdtempSync(join(tmpdir(), 'arena-analyst-'));
-  // Long enough for first contacts, shots, bots destroyed and wrecks.
-  expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2000'], () => {})).toBe(0);
+  // Long enough for first contacts, shots, bots destroyed and wrecks, and short of the first base falling (1790 with
+  // diagonal moves), so the match runs to its cap.
+  expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '1700'], () => {})).toBe(0);
   scripted = parseReplay(readFileSync(join(out, 'match-1.replay.gz')));
   agents = parseReplay(await agentMatch(400));
   signals = parseReplay(await signalMatch());
@@ -51,17 +52,17 @@ describe('match summary', () => {
   it('says who played, how it ended, what happened and how each side fared', () => {
     const text = S.summary();
     expect(text).toContain('Match on map "ridge-four"');
-    expect(text).toContain('2000 ticks recorded (0 to 1999)');
+    expect(text).toContain('1700 ticks recorded (0 to 1699)');
     for (const f of ['red', 'blue', 'amber', 'green']) expect(text).toMatch(new RegExp(`  \\d ${f} \\(model scripted\\), base #\\d+ at \\(\\d+,\\d+\\)`));
-    expect(text).toMatch(/Result at tick 2000: 1st=? \w+, /);
+    expect(text).toMatch(/Result at tick 1700: 1st=? \w+, /);
     const built = scripted.ticks.reduce((n, t) => n + t.ev.filter((e) => e.type === 'built').length, 0), shots = scripted.ticks.reduce((n, t) => n + t.shots.length, 0);
     expect(shots).toBeGreaterThan(0);
     expect(text).toContain(`built ${built},`); expect(text).toContain(`shot ${shots},`); expect(text).toMatch(/died \d+/); expect(text).toMatch(/wake \d+, command \d+/);
     // The economy table: a few rows, the first and the last tick among them, one column per faction.
     const rows = text.split('\n').filter((l) => /^  \d+ +(\d+\/\d+\/\d+\/\d+|out)/.test(l));
     expect(rows.length).toBe(LIMITS.curve);
-    expect(rows[0]).toMatch(/^  0 +0\/\d+\/0\/1000 +0\//); expect(rows[rows.length - 1]).toMatch(/^  1999 /);
-    const base = scripted.ticks[1999].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[1999].units.filter((u) => u[1] === 0 && u[2] === 0).length;
+    expect(rows[0]).toMatch(/^  0 +0\/\d+\/0\/1000 +0\//); expect(rows[rows.length - 1]).toMatch(/^  1699 /);
+    const base = scripted.ticks[1699].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[1699].units.filter((u) => u[1] === 0 && u[2] === 0).length;
     expect(rows[rows.length - 1]).toContain(base ? `${bots}/${base[7]}/${base[6]}/${base[5]}` : 'out');
     expect(text).toMatch(/tick \d+: first contact between \w+ and \w+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) had #\d+ \(\w+ \w+\) at \(\d+,\d+\) within sight/);
     expect(text).toMatch(/  red: \d+ "base" \(base\)|  red: \d+ "\w+" \(bot, built \d+\)/);
@@ -97,7 +98,7 @@ describe('events', () => {
   it('lists what happened, filtered by ticks, type, faction and unit, a page at a time', () => {
     const all = allRows((from) => S.events({ from }));
     expect(all.pages).toBeGreaterThan(2);
-    expect(all.head).toBe(`Events in ticks 0 to 1999, of every type but log and shot: ${all.rows.length}.`);
+    expect(all.head).toBe(`Events in ticks 0 to 1699, of every type but log and shot: ${all.rows.length}.`);
     const ticks = all.rows.map((r) => Number(/^tick (\d+) \[/.exec(r)![1]));
     expect([...ticks].sort((a, b) => a - b)).toEqual(ticks);
     expect(all.rows.some((r) => r.includes('[shot]') || r.includes('[log]'))).toBe(false);
@@ -152,7 +153,7 @@ describe('events', () => {
     bad(S.events({ faction: 9 }), /there is no faction 9\. Factions: 0 red, 1 blue, 2 amber, 3 green/);
     bad(S.events({ faction: 'mauve' }), 'there is no faction "mauve"');
     bad(S.events({ unit: 5 }), 'there is no unit 5 in the record');
-    bad(S.events({ from_tick: 5000 }), 'there is no from_tick 5000: the match has ticks 0 to 1999');
+    bad(S.events({ from_tick: 5000 }), 'there is no from_tick 5000: the match has ticks 0 to 1699');
     bad(S.events({ from_tick: 10, to_tick: 5 }), 'from_tick (10) is after to_tick (5)');
     bad(S.events({ from_tick: 1.5 }), 'from_tick must be a whole number');
     bad(S.events({ from_tick: -1 }), 'from_tick must be 0 or more');
@@ -238,7 +239,7 @@ describe('the map around a cell', () => {
     const at = scripted.ticks[1500], lone = at.units.find((u) => u[1] === 0)!;
     const cut = new Analyst({ ...scripted, ticks: scripted.ticks.map((x) => (x !== at ? x : { ...x, units: x.units.map((u) => (u === lone ? u.map((v, i) => (i === 11 ? 0 : v)) : u)) })) });
     expect(cut.mapAt({ tick: at.t, x: lone[3], y: lone[4], radius: 1 })).toMatch(new RegExp(`#${lone[0]} \\(.*out of contact`));
-    const big = S.mapAt({ tick: 1999, x: 20, y: 15, radius: 12 });
+    const big = S.mapAt({ tick: 1699, x: 20, y: 15, radius: 12 });
     expect(big.length).toBeLessThanOrEqual(LIMITS.answer); expect(isError(big)).toBe(false);
     // An ore deposit mined out is gone from the map; a tow is said.
     const tug = at.units.find((u) => u[1] === 0)!;
@@ -324,7 +325,7 @@ describe('radio and touch', () => {
     const all = allRows((from) => S.radio({ from_tick: some.t, to_tick: some.t + 60, from }));
     expect(all.rows.length).toBe(scripted.ticks.slice(some.t, some.t + 61).reduce((n, t) => n + t.tx.length, 0));
     expect(all.rows[0]).toMatch(/^tick \d+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) sent 0x[0-9a-f]{8} \(-?\d+\) on channel \d; heard by (nobody|#\d+)/);
-    expect(S.radio({ from_tick: 0, to_tick: 1999 })).toContain(`: ${sent}. `);
+    expect(S.radio({ from_tick: 0, to_tick: 1699 })).toContain(`: ${sent}. `);
     // Nobody in range hears nothing; a word mixed with another is said to be; a sender destroyed that tick has no place.
     const [listener, caller] = idsOf(signals, 0), tx = signals.ticks.find((t) => t.tx.length)!;
     const made = new Analyst({ ...signals, ticks: signals.ticks.map((t) => (t !== tx ? t : { ...t, tx: [...t.tx, [listener, 5, 1, 1]], rx: t.rx.map((r) => (r[0] === listener ? [r[0], r[1], 7, r[3], r[4]] : r)) })) });

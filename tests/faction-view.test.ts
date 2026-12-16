@@ -217,7 +217,7 @@ describe('faction views of a recorded match', () => {
       remembered += sight.deposits.filter((d) => !d.inSight).length;
     }
     // The match has each of the cases in it, so the comparisons above were not empty.
-    expect(wakes).toBe(64);
+    expect(wakes).toBe(61);
     expect(inSightUnlinked).toBeGreaterThanOrEqual(0);
     expect(ghosts).toBeGreaterThan(0);
     expect(lastSeenFoes).toBeGreaterThan(0);

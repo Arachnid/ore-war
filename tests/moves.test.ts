@@ -4,7 +4,8 @@ import { PARTS, RULES } from '../src/config';
 import type { Match } from '../src/sim/sim';
 import type { Unit } from '../src/sim/types';
 
-const N = 0, E = 1, S = 2, W = 3;
+const N = 0, E = 1, S = 2, W = 3, NE = 4, SE = 5, SW = 6, NW = 7;
+const FOUR = { diagonal: false };
 // Steps the way it was told by touch, every tick it can. Drive 3: one step a tick.
 const STEP = `let d: i32 = -1; export function tick(): void { if (touchCount() > 0) d = touchByte(0, 0); if (d >= 0) move(d); }`;
 
@@ -123,9 +124,13 @@ describe('pathDir and the bots next to it', () => {
   };
 
   it('steps round a unit in the next cell when there is another way', async () => {
-    const m = world(open(20, 12));
+    const m = world(open(20, 12), { rules: FOUR });
     m.spawn(1, await addDesign(m, 1, IDLE), 6, 5);
     expect([N, S]).toContain(await dirOf(m, 5, 5, 12, 5));
+    // With diagonal moves the way round starts with a diagonal.
+    const m8 = world(open(20, 12));
+    m8.spawn(1, await addDesign(m8, 1, IDLE), 6, 5);
+    expect([NE, SE]).toContain(await dirOf(m8, 5, 5, 12, 5));
   });
 
   it('pays no heed to a unit two cells off', async () => {
@@ -147,14 +152,21 @@ describe('pathDir and the bots next to it', () => {
     rows[0] = '####################'; rows[3] = '####################';
     // A loop over the passage: round the bot at (6,2) by (5,1),(6,1),(7,1) is 2 steps longer.
     rows[1] = '#####...############';
-    const m = world(rows, { sites: [{ x: 0, y: 6 }, { x: 19, y: 7 }] });
+    const m = world(rows, { sites: [{ x: 0, y: 6 }, { x: 19, y: 7 }], rules: FOUR });
     m.spawn(1, await addDesign(m, 1, IDLE), 6, 2);
     expect(await dirOf(m, 5, 2, 12, 2, true)).toBe(N);
-    // A taller loop: round by (5,1),(5,0),(6,0),(7,0),(7,1) is 4 steps longer.
+    // With diagonal moves, round by (6,1) is two diagonals, 3 steps for the plain 2: taken, by its first diagonal.
+    const m8 = world(rows, { sites: [{ x: 0, y: 6 }, { x: 19, y: 7 }] });
+    m8.spawn(1, await addDesign(m8, 1, IDLE), 6, 2);
+    expect(await dirOf(m8, 5, 2, 12, 2, true)).toBe(NE);
+    // A taller loop: round by (5,1),(5,0),(6,0),(7,0),(7,1) is 4 steps longer, and no diagonal cuts it short (each
+    // would cut past the rock at (6,1)).
     rows[0] = '#####...############'; rows[1] = '#####.#.############';
-    const m2 = world(rows, { sites: [{ x: 0, y: 6 }, { x: 19, y: 7 }] });
-    m2.spawn(1, await addDesign(m2, 1, IDLE), 6, 2);
-    expect(await dirOf(m2, 5, 2, 12, 2, true)).toBe(E);
+    for (const rules of [FOUR, {}]) {
+      const m2 = world(rows, { sites: [{ x: 0, y: 6 }, { x: 19, y: 7 }], rules });
+      m2.spawn(1, await addDesign(m2, 1, IDLE), 6, 2);
+      expect(await dirOf(m2, 5, 2, 12, 2, true)).toBe(E);
+    }
   });
 
   const GOTO = `let gx: i32 = -1; let gy: i32 = -1; export function tick(): void { if (touchCount() > 0) { gx = touchByte(0, 0); gy = touchByte(0, 1); } const d = pathDir(gx, gy); if (d >= 0) move(d); }`;
@@ -174,5 +186,75 @@ describe('pathDir and the bots next to it', () => {
     const a = tell(m, m.spawn(0, d, 3, 5), [16, 5]), b = tell(m, m.spawn(0, d, 16, 5), [3, 5]);
     run(m, 30);
     expect(at([a, b])).toEqual(['16,5', '3,5']);
+  });
+});
+
+describe('diagonal moves', () => {
+  it('a diagonal step takes half as long again as a straight one: drive 3 steps 1, 2, 1, 2 ticks apart', async () => {
+    const m = world(open(30, 30));
+    const [u] = await walkers(m, [[0, 5, 20, NE]]);
+    const seen: string[] = [];
+    for (let t = 0; t < 7; t++) { m.tick(); seen.push(`${u.x},${u.y}`); }
+    // Steps on ticks 1, 2, 4, 5, 7: 1, 2, 1, 2 ticks apart.
+    expect(seen).toEqual(['6,19', '7,18', '7,18', '8,17', '9,16', '9,16', '10,15']);
+  });
+
+  it('costs half as much energy again as a straight step', async () => {
+    const drawn = async (dir: number) => {
+      const m = world(open(30, 30));
+      const [u] = await walkers(m, [[0, 10, 10, dir]]);
+      m.tick();                          // the order arrives
+      m.setCharge(u, 1000);
+      const before = m.chargeOf(u);
+      m.tick();                          // one step
+      expect(u.x !== 10 || u.y !== 10).toBe(true);
+      return before - m.chargeOf(u);
+    };
+    expect((await drawn(NE)) - (await drawn(N))).toBe(RULES.moveEnergy / 2);
+  });
+
+  it('never cuts past a corner of rock, forest or water', async () => {
+    for (const block of ['#', '^', '~']) {
+      const rows = open(12, 12);
+      rows[4] = rows[4].slice(0, 6) + block + rows[4].slice(7);  // (6,4): the cell east of the bot
+      const m = world(rows);
+      const [u, v] = await walkers(m, [[0, 5, 4, NE], [0, 5, 8, SE]]);
+      run(m, 3);
+      expect(`${u.x},${u.y}`, block).toBe('5,4');       // NE would cut past (6,4)
+      expect(`${v.x},${v.y}`).not.toBe('5,8');          // nothing in the way of the other
+    }
+  });
+
+  it('two enemy bots crossing diagonally in one square block each other; friends cross', async () => {
+    const m = world(open(12, 12));
+    const us = await walkers(m, [[0, 4, 4, SE], [1, 5, 4, SW]]);
+    run(m, 1);
+    expect(at(us)).toEqual(['4,4', '5,4']);
+    const m2 = world(open(12, 12));
+    const fr = await walkers(m2, [[0, 4, 4, SE], [0, 5, 4, SW]]);
+    run(m2, 1);
+    expect(at(fr)).toEqual(['5,5', '4,5']);
+  });
+
+  it('mines diagonally; with diagonal moves off, move() and mine() refuse 4-7', async () => {
+    const MINE = `export function tick(): void { log('m: ' + mine(4).toString() + ' v: ' + (now() > 5 ? move(5) : 0).toString()); }`;
+    for (const [rules, want] of [[{}, 'm: 1 v: 0'], [FOUR, 'm: 0 v: 0']] as const) {
+      const m = world(open(12, 12), { rules, deposits: [{ x: 6, y: 4, kind: 'ore', amount: 100 }] });
+      const b = m.spawn(0, await addDesign(m, 0, MINE, { cargo: 1, cpu: 2 }), 5, 5);
+      const r = m.tick();
+      expect(r.logs.find((l) => l[0] === b.id)![1]).toBe(want);
+      if (rules === FOUR) expect(b.ore).toBe(0); else expect(b.ore).toBe(RULES.mineRate);
+      // Later it asks to step SE: refused with four ways only.
+      const later = run(m, 6).at(-1)!;
+      expect(later.logs.find((l) => l[0] === b.id)![1]).toBe(rules === FOUR ? 'm: 0 v: 0' : 'm: 1 v: 1');
+    }
+  });
+
+  it('pathDir() leads to a cell straight beside a deposit, so code that looks N, E, S and W for it finds it', async () => {
+    const GO = `export function tick(): void { const d = pathDir(9, 9); log('d: ' + d.toString()); if (d >= 0) move(d); }`;
+    const m = world(open(14, 14), { deposits: [{ x: 9, y: 9, kind: 'ore', amount: 100 }] });
+    const b = m.spawn(0, await addDesign(m, 0, GO, { drive: 3 }), 3, 3);
+    run(m, 30);
+    expect(Math.abs(b.x - 9) + Math.abs(b.y - 9)).toBe(1);
   });
 });

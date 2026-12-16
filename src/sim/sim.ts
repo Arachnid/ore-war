@@ -1,7 +1,7 @@
 import { PARTS, RULES, designCost, designCrystal, designStats, siegePct, siegeStart, txCost, type PartTable, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
-import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
+import { DIRS, DIRS8, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, receiveOpen, type Tx, type Rx } from './radio';
 import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision';
 import type {
@@ -446,7 +446,7 @@ export class Match {
     for (const u of acting) {
       const d = act(u).mine;
       if (d === undefined || u.kind !== 'bot') continue;
-      const dep = s.deposits.find((p) => p.x === u.x + DIRS[d][0] && p.y === u.y + DIRS[d][1]);
+      const dep = s.deposits.find((p) => p.x === u.x + DIRS8[d][0] && p.y === u.y + DIRS8[d][1]);
       if (!dep) continue;
       const amt = Math.min(R.mineRate, dep.amount, this.cargoFree(u));
       if (amt <= 0) continue;
@@ -1013,10 +1013,13 @@ export class Match {
     const target = new Map<number, number>(); // bot id -> cell it aims at
     for (const u of movers) {
       // No drive, or in tow: it does not move itself. Towing a bot costs more a step.
-      if (u.kind !== 'bot' || u.cooldown > 0 || !this.statsOf(u).moveEvery || this.towedBy(u) || !this.canPay(u, this.stepEnergy(u))) continue;
       const d = this.acts.get(u.id)!.move!;
-      const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
+      if (u.kind !== 'bot' || u.cooldown > 0 || !this.statsOf(u).moveEvery || this.towedBy(u) || !this.canPay(u, this.stepEnergy(u, d))) continue;
+      const [dx, dy] = DIRS8[d];
+      const nx = u.x + dx, ny = u.y + dy;
       if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
+      // A diagonal step does not cut past a corner of mountain, forest or water.
+      if (d >= 4 && (!this.land(u.x + dx, u.y) || !this.land(u.x, u.y + dy))) continue;
       target.set(u.id, this.cell(nx, ny));
     }
     // Contests. Decided in order of the lowest id among the bots in each one, and that order is the same whichever
@@ -1033,6 +1036,23 @@ export class Match {
       if (!target.has(u.id)) continue;
       const v = into(u);
       if (v && target.get(v.id) === this.cell(u.x, u.y) && v.faction !== u.faction) { target.delete(u.id); target.delete(v.id); }
+    }
+    // Two bots of different factions stepping diagonally across each other (an X in one square of four cells) block
+    // each other, as they would head-on.
+    if (R.diagonal) {
+      for (const u of movers) {
+        const c = target.get(u.id);
+        if (c === undefined) continue;
+        const tx = c % this.map.width, ty = (c - tx) / this.map.width;
+        if (tx === u.x || ty === u.y) continue;
+        const a = this.occ.get(this.cell(tx, u.y)), b = this.occ.get(this.cell(u.x, ty));
+        for (const id of [a, b]) {
+          const v = id === undefined ? undefined : this.byId.get(id);
+          if (!v || v.faction === u.faction || !target.has(v.id)) continue;
+          const vc = target.get(v.id)!, vx = vc % this.map.width, vy = (vc - vx) / this.map.width;
+          if (vx + v.x === tx + u.x && vy + v.y === ty + u.y && vx !== v.x && vy !== v.y) { target.delete(u.id); target.delete(v.id); break; }
+        }
+      }
     }
     // A bot whose way is held by a bot that is not moving is not moving either, and so on back down the queue.
     for (let changed = true; changed;) {
@@ -1051,10 +1071,19 @@ export class Match {
       const c = target.get(u.id)!;
       u.x = c % this.map.width; u.y = (c - u.x) / this.map.width;
       this.occ.set(c, u.id);
-      u.facing = this.acts.get(u.id)!.move!;
+      const d = this.acts.get(u.id)!.move!;
+      u.facing = d;
       u.did |= 1;
-      this.draw(u, this.perWt(this.stepEnergy(u)));
-      u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
+      this.draw(u, this.perWt(this.stepEnergy(u, d)));
+      const wait = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
+      if (d < 4) u.cooldown = wait;
+      else {
+        // A diagonal takes diagonalPct% as long; the part of a tick left over is carried to the next diagonal (lag, in
+        // hundredths of a tick), so that one drive-3 bot steps 1, 2, 1, 2 ticks apart.
+        const t = wait * R.diagonalPct + (u.lag ?? 0);
+        u.cooldown = Math.floor(t / 100);
+        u.lag = t % 100;
+      }
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
     }
     // A bot in tow follows its tug into the cell the tug left; if another bot took that cell, the tow breaks.
@@ -1120,9 +1149,10 @@ export class Match {
     return undefined;
   }
   /** Watt-ticks a step costs this bot: more when it has a bot in tow. */
-  private stepEnergy(u: Unit): number {
+  private stepEnergy(u: Unit, d = 0): number {
     const v = u.towing ? this.byId.get(u.towing) : undefined;
-    return this.rules.moveEnergy + (v && v.kind === 'bot' ? this.rules.towBotEnergy : 0);
+    const e = this.rules.moveEnergy + (v && v.kind === 'bot' ? this.rules.towBotEnergy : 0);
+    return d >= 4 ? Math.ceil(e * this.rules.diagonalPct / 100) : e;
   }
   /** Still on the map: not taken in or destroyed earlier in this tick. */
   private here(u: Unit): boolean { return this.byId.get(u.id) === u; }
@@ -1201,6 +1231,20 @@ export class Match {
     return best;
   }
 
+  /** Cells pathDir() never plans through: deposits and bases. Worked out again only when the tick or the number of
+   *  deposits or units has changed (nothing moves a deposit or a base). */
+  private blockedCells(): Uint8Array {
+    const at = `${this.state.tick}/${this.state.deposits.length}/${this.state.units.length}`;
+    if (this.blocked && this.blockedAt === at) return this.blocked;
+    const b = (this.blocked ??= new Uint8Array(this.map.width * this.map.height));
+    b.fill(0);
+    for (const d of this.state.deposits) b[this.cell(d.x, d.y)] = 1;
+    for (const u of this.state.units) if (u.kind === 'base') b[this.cell(u.x, u.y)] = 1;
+    this.blockedAt = at;
+    return b;
+  }
+  private blocked?: Uint8Array;
+  private blockedAt = '';
   private free(x: number, y: number): boolean { return this.land(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
   private adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boolean { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1; }
   // ---------- energy ----------
@@ -1246,7 +1290,9 @@ export class Match {
     const queryMatch = (x: Seen, kinds: number, who: number, maxD2: number): boolean =>
       (!kinds || ((kinds >> x.kind) & 1) === 1) && (who === 0 || (who === 1 ? x.faction === u.faction : who === 2 && x.faction >= 0 && x.faction !== u.faction)) && (maxD2 <= 0 || x.d2 <= maxD2);
     const isBot = u.kind === 'bot';
-    const dir = (d: number) => Number.isInteger(d) && d >= 0 && d < 4;
+    // A direction: 0-3 N E S W, and with diagonal moves 4-7 NE SE SW NW.
+    const ways = R.diagonal ? 8 : 4;
+    const dir = (d: number) => Number.isInteger(d) && d >= 0 && d < ways;
     const slotOk = (slot: number): boolean => s.factions[u.faction].blueprints[slot] !== undefined;
     const fwOk = (slot: number): boolean => slot < 0 || slotOk(slot);
     const dockedBot = (id: number): boolean => { const v = this.byId.get(id); return !!v && v.kind === 'bot' && v.faction === u.faction && this.adjacent(u, v); };
@@ -1271,23 +1317,25 @@ export class Match {
       baseY: () => this.byId.get(s.factions[u.faction].baseId)?.y ?? -1,
       pathDir: (x, y) => {
         inst.charge(R.pathDirCost);
-        const blocked = new Set<number>();
-        for (const d of s.deposits) blocked.add(this.cell(d.x, d.y));
-        for (const b of s.units) if (b.kind === 'base') blocked.add(this.cell(b.x, b.y));
+        const blocked = this.blockedCells();
         // Ground it has not seen is taken to be open, so it finds out by going there. A tree is in the way as long as
         // it is remembered standing; a cell known as anything else is as the map has it (it cannot be a tree now).
-        const open = (px: number, py: number) => { const k = knows(this.cell(px, py)); return !k || (k === KNOWN && this.land(px, py) && !blocked.has(this.cell(px, py))); };
+        const open = (px: number, py: number) => { const k = knows(this.cell(px, py)); return !k || (k === KNOWN && this.land(px, py) && !blocked[this.cell(px, py)]); };
         const W = this.map.width, H = this.map.height, tx = x | 0, ty = y | 0;
-        const plain = pathStep(open, W, H, u.x, u.y, tx, ty);
-        // A unit in one of the four cells beside it is in the way, and the bot goes round it if that costs no more than
-        // R.pathDetour extra steps; otherwise it keeps to the plain way and waits for the cell to clear (or, if it is a
-        // friend coming the other way, passes it). Only the four cells: it plans around what touches it, not traffic.
+        // With diagonal moves: a corner it cuts past must be land as far as it knows (unknown ground counts as open).
+        const corner = (px: number, py: number) => { if (!this.inside(px, py)) return false; const k = knows(this.cell(px, py)); return !k || (k === KNOWN && this.land(px, py)); };
+        const diag = R.diagonal ? { corner } : undefined;
+        const plain = pathStep(open, W, H, u.x, u.y, tx, ty, diag);
+        // A unit in one of the cells beside it (four, or eight with diagonal moves) is in the way, and the bot goes round
+        // it if that costs no more than R.pathDetour extra steps; otherwise it keeps to the plain way and waits for the
+        // cell to clear (or, if it is a friend coming the other way, passes it). Only those cells: it plans around what
+        // touches it, not traffic.
         const near = new Set<number>();
-        for (const [dx, dy] of DIRS) { const nx = u.x + dx, ny = u.y + dy; if (this.inside(nx, ny) && this.occ.has(this.cell(nx, ny))) near.add(this.cell(nx, ny)); }
+        for (const [dx, dy] of R.diagonal ? DIRS8 : DIRS) { const nx = u.x + dx, ny = u.y + dy; if (this.inside(nx, ny) && this.occ.has(this.cell(nx, ny))) near.add(this.cell(nx, ny)); }
         if (plain.dir < 0) return u.x === tx && u.y === ty ? -1 : -2;
         if (!near.size) return plain.dir;
-        const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty);
-        return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour ? round.dir : plain.dir;
+        const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty, diag);
+        return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour * (diag ? 2 : 1) ? round.dir : plain.dir;
       },
       scan: () => { box.seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return box.seen.length; },
       seenKind: (i) => box.seen[i]?.kind ?? 0, seenId: (i) => box.seen[i]?.id ?? 0, seenFaction: (i) => box.seen[i]?.faction ?? -1,

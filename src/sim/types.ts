@@ -41,6 +41,8 @@ export interface Unit {
   ore: number;        // cargo ore for a bot, ore store for a base
   cargoCrystal: number;  // bots only
   facing: number; cooldown: number; tuned: number; towing: number;
+  /** Diagonal moves: hundredths of a tick carried from one diagonal step's wait to the next. Absent until a diagonal. */
+  lag?: number;
   /** A bot's battery charge, counted in program steps' worth (one watt-tick is `stepsPerWt` of them). Unused by a base. */
   energy: number;
   /** The design whose program this bot writes when it flashes another. Loaded by its base; its own unless told otherwise. */
