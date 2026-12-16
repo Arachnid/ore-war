@@ -282,11 +282,14 @@ describe('viewer, frame', () => {
     });
     const where = (card: string) => page.locator(card).first().evaluate((c) => [...c.querySelectorAll('[data-stat="bots"], [data-stat="kills"]')].filter((s) => s.getBoundingClientRect().width).map((s) => Math.round(s.getBoundingClientRect().left)));
     const height = async (sel: string) => (await page.locator(sel).first().boundingBox())!.height;
+    /** The right edges of the first card's two lines of stats: the second lines up under the first. */
+    const rights = (card: string) => page.locator(card).first().evaluate((c) => ['kills', 'destroyed'].map((k) => Math.round([...c.querySelectorAll(`[data-stat="${k}"]`)].find((s) => s.getBoundingClientRect().width)!.getBoundingClientRect().right)));
     expect(await lines('#cut-score .side')).toEqual({ first: ['bots', 'kills'] });
     const one = await height('#cut-score .side'), kept = await where('#cut-score .side');
     await page.locator('#cut-score .side').first().click();
     expect(await lines('#cut-score .side')).toEqual({ first: ['bots', 'kills'], second: ['ore', 'crystal', 'destroyed'] });
     expect(await where('#cut-score .side')).toEqual(kept); // bots and kills stay where they were
+    { const [a, b] = await rights('#cut-score .side'); expect(Math.abs(a - b)).toBeLessThan(3); }
     const two = await height('#cut-score .side');
     expect(two).toBeGreaterThan(one * 1.5);
     expect(two).toBeLessThan(one * 2.6); // two lines, not more
@@ -304,6 +307,7 @@ describe('viewer, frame', () => {
     await page.locator('#factions .faction').first().click();
     await expect.poll(() => lines('#factions .faction'), SLOW).toEqual({ first: ['bots', 'kills'], second: ['ore', 'crystal', 'destroyed'] });
     expect(await where('#factions .faction')).toEqual(keptCard);
+    { const [a, b] = await rights('#factions .faction'); expect(Math.abs(a - b)).toBeLessThan(3); }
     expect(await height('#factions .faction')).toBeGreaterThan(34);
     expect(await page.evaluate(() => JSON.stringify((window as any).__arena.controller.state.camera))).toBe(camera);
     await page.screenshot({ path: join(root, 'out/viewer-frame-phone-cards-open.png') });

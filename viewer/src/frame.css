@@ -164,6 +164,7 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   body.drawers .faction .brief { display: inline-flex; margin-left: auto; flex-shrink: 0; color: var(--dim); font-size: 11.5px; }
   body.drawers .faction .brief b { color: var(--text); font-weight: 600; }
   body.drawers .faction .place { margin-left: 0; }
+  body.drawers .faction .place:empty { display: none; }
   body.drawers .faction .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; margin: 0; border-radius: 0; }
   body.drawers #minimap { display: none; }
   body.drawers #top #banner { align-self: center; max-width: 100%; margin-top: 4px; padding: 3px 10px; font-size: 12px; white-space: normal; text-align: center; }
@@ -178,10 +179,10 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   /* Tapped open (frame.ts): two lines each with every number, and tapped shut again. */
   body.drawers #top .faction, body #cut-score .side { cursor: pointer; }
   body #cut-score { pointer-events: auto; }
-  body.stats-open.drawers .faction .more { display: flex; gap: 8px; color: var(--dim); font-size: 11.5px; }
+  body.stats-open.drawers .faction .more { display: flex; justify-content: flex-end; gap: 8px; color: var(--dim); font-size: 11.5px; }
   body.stats-open.drawers .faction .more b { color: var(--text); font-weight: 600; }
   /* The score's numbers are one list: bots and kills stay on the name's line, the rest wrap under it. */
-  body.stats-open #cut-score .side { flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 2px 6px; }
+  body.stats-open #cut-score .side { flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 2px 6px; }
   body.stats-open #cut-score .stats { display: contents; }
   body.stats-open #cut-score .stats > * { order: 3; }
   body.stats-open #cut-score .stats > .stat[data-stat="bots"], body.stats-open #cut-score .stats > .stat[data-stat="kills"] { order: 1; }
