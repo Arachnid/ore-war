@@ -18,6 +18,7 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 | `src/container.ts` | `RunnerContainer`: the runner image as a Durable Object |
 | `src/ai.ts` | The model endpoint the Container calls, answered with the Worker's AI binding |
 | `src/admin.ts` | The Cloudflare Access check for the admin interface (`/admin`, `/api/admin/*`) |
+| `src/challenge.ts`, `src/challenges.ts`, `src/challenge-store.ts` | Challenges between teams: the rules and the API (nothing from Workers in them, so `scripts/dev-hosted.ts` runs the same), and their rows in D1 |
 | `src/validate.ts`, `src/limits.ts`, `src/routes.ts` | Request checks, limits, page routes: nothing from Workers in them, so `scripts/dev-hosted.ts` uses the same |
 | `src/env.ts` | Bindings |
 | `../src/server/api.ts`, `protocol.ts` | The wire types: the API's and the runner's. The Worker, the pages and the viewer all import these |
@@ -40,7 +41,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 8a. **The admin, behind Cloudflare Access.** In Zero Trust, create a self-hosted Access application whose destinations are `<site>/admin` and `<site>/api/admin`, with a policy that allows the admin (and, for `arena publish`, a policy of action Service Auth that allows a service token). Put the team's address and the application's audience tag in `wrangler.jsonc` as `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Until both are set every admin call is refused.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`, `0005_fixtures.sql` the `fixtures` table and `0006_players.sql` the `players` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match about 3 h 40 min (13,200 s, its runner's whole life) to finish first.
+11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`, `0005_fixtures.sql` the `fixtures` table, `0006_players.sql` the `players` table and `0019_challenges.sql` the `challenges` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match about 3 h 40 min (13,200 s, its runner's whole life) to finish first.
 
 ### Automatic deploys
 
@@ -78,6 +79,8 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `WATCH_PAGE` / `HOME_PAGE` | `/` / `/home` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the standings, `home.html`). The matches are `matches.html` at `/matches`. |
 | `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
+| `CHALLENGES` | (unset) | `open`: teams can make challenges (`POST /api/challenges`). Anything else: they cannot. A challenge's match holds a runner for up to the wall-clock limit and one of the concurrent places. |
+| `CHALLENGE_INVITE` | (secret, unset) | When set, making a challenge needs it as `invite` (`orewar challenge --invite <code>`): an invite-only trial. Accepting needs only the link. |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | (in `wrangler.jsonc`) | The Zero Trust team's address and the Access application's audience tag (step 8a). Either missing: every admin call is refused. |
 | `CLOUDFLARE_ACCOUNT_ID`, `SECRETS_STORE_ID` | (in `wrangler.jsonc`) | The account, and the Secrets Store the gateway keeps custom endpoints' keys in (the gateway's own store). |
 | `GATEWAY_ADMIN_TOKEN` | (secret) | A Cloudflare API token with AI Gateway Edit and Run and Secrets Store Edit, for custom endpoints. Unset: the endpoints API answers `503` and `custom-…` models are refused. |
@@ -186,6 +189,20 @@ A rated series is a set of prepared setups played against each other over many f
 **`GET /api/series/:id/file`**: the whole file, every game included. **`GET /api/series/:id/ratings`**: `{ changes: RatingChange[] }`, what its rated pairs did to each model. **`DELETE /api/admin/series/:id`** (the admin only) removes it, and its results leave the ratings.
 
 **In the ratings.** A pair is rated when it has at least 20 games over at least two maps, each from both sites, and its setups are from different models. It counts as one result however many games it has: the setup that is ahead (its whole 95% interval above 50%) wins, and a pair the games do not separate is a draw. It takes its place among the matches by the time the series was added. A `RatingChange` from a series has `series` set to the series id, and its `match` is `<series id>.<pair number>`, which is not a match to link to.
+
+### Challenges (matches between teams)
+
+A challenge is a link that starts a match between two teams, each a person and the agent they bring, playing from their own machines with `orewar` (the main README's "Playing as a team"; `docs/decisions-centaur.md`). The rules are in `src/challenge.ts`, the addresses in `src/challenges.ts`, the rows in D1 (`challenges`, `0019_challenges.sql`; apply it before deploying the Worker that reads it). They are off unless the var `CHALLENGES` is `open`.
+
+**`POST /api/challenges`** with `{ name /* the team's */, invite? }`: `201 { code, url: "/c/<code>", token, expires }`. The token is the challenger's own, given once: only its hash is kept. `503` while challenges are not open, `403` without the invite code where `CHALLENGE_INVITE` is set, `429` at the address's rate limit (shared with `POST /api/matches`). The challenge lapses 24 hours after it was made if its match has not begun.
+
+**`GET /api/challenges/:code`**: `ChallengeInfo`: `{ code, status: 'open'|'accepted'|'playing'|'done'|'expired'|'failed', created, expires, teams: [{ name, waiting }], matchId, matchUrl, error }`. Anyone with the link may read it.
+
+**`POST /api/challenges/:code/accept`** with `{ name }`: `{ code, token, expires }`, once; `409` if it has been accepted, `410` if it has lapsed, `400` for the challenger's own name.
+
+**`/api/challenges/:code/door/...`** (`Authorization: Bearer <the team's token>`): where a team's `orewar` commands go. Before the match the Worker answers: `POST /wait` says what is being waited for and notes that the team is waiting, and when both teams have been heard within 20 seconds it starts the match (two `team` factions on a fresh `random-2p` map, `public: false`, in a room like any other; with every place taken the teams wait for one). From then on each request is sent on to the match's runner at `/door/...`, where the team is known by its token's hash: `POST /wait` (held up to 25 s), `POST /ping`, `POST /call`, `GET /tools`, `GET /rules`. Once the runner is gone, a wait is told the match is over and where it is.
+
+A match with a team in it is **hidden while it is played**: `GET /api/matches/:id` carries `hidden: true` and no `replayUrl`, `/live` and `/replay` answer `403`, and no overview picture is made. When its replay is saved it is an unlisted match (`public: false`): no poster, no interest score, never rated.
 
 ### Custom endpoints
 
