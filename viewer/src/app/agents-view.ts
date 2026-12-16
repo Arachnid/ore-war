@@ -1,4 +1,4 @@
-// "Inside the agents" on a match's page: for each side, the bots its agent designed (as voxel portraits, with their
+// "Inside the agents" on a match's page: for each side, its base and the bots its agent designed (as voxel portraits, with their
 // parts and how many it built), its wake-ups, model calls and spend, a line in its own words, the commits it pushed
 // during the match (each a link to that moment, and to the code at that commit), its code as it finished the match,
 // the commits it made in the debrief and its code after them.
@@ -65,11 +65,11 @@ export function effortLine(s: Side): string {
 }
 
 function design(s: Side, d: AgentDesign, small: boolean): HTMLElement {
-  const parts = partsLine(d.parts);
-  return h('li', { class: 'bot' },
-    portrait(d.look, d.parts, s.livery, s.colour, small ? 40 : 72, `${d.name}${parts ? `: ${parts}` : ''}`),
+  const parts = partsLine(d.parts), base = d.kind === 'base';
+  return h('li', { class: base ? 'base' : 'bot' },
+    portrait(d.look, d.parts, s.livery, s.colour, small ? 40 : 72, base ? `Its base, running ${d.name}` : `${d.name}${parts ? `: ${parts}` : ''}`),
     small ? null : h('b', {}, d.name),
-    small ? null : h('span', { class: 'built' }, d.built ? `${d.built} built` : 'not built'),
+    small ? null : h('span', { class: 'built' }, base ? 'its base' : d.built ? `${d.built} built` : 'not built'),
     small ? null : h('small', {}, parts));
 }
 
@@ -95,7 +95,8 @@ function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElem
   return h('article', { class: 'agent', style: `--c:${cssColour(s.colour)}` },
     h('h3', {}, s.model ? modelLabel(s.model) : 'House bot'),
     h('p', { class: 'effort' }, effortLine(s)),
-    fleet.length ? h('ul', { class: 'fleet' }, ...fleet.map((d) => design(s, d, false))) : h('p', { class: 'note' }, 'No bot designs.'),
+    h('ul', { class: 'fleet' }, design(s, s.work.base, false), ...fleet.map((d) => design(s, d, false))),
+    fleet.length ? null : h('p', { class: 'note' }, 'No bot designs.'),
     q && s.model && h('blockquote', {}, h('p', {}, `“${q.text}”`), h('cite', {}, `${q.source}, ${matchClock(q.tick)}`)),
     s.repo && h('h4', {}, inMatch.length ? `${plural(inMatch.length, 'commit')} in the match` : 'No commits in the match'),
     inMatch.length ? h('ol', { class: 'commits' }, ...inMatch.map((c) => commitRow(id, s, c, goTo))) : null,
@@ -111,7 +112,7 @@ function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElem
 export function crewOf(s: Side): HTMLElement {
   const commits = s.commits.filter((c) => !c.after).length;
   return h('div', { class: 'crew' },
-    h('ul', { class: 'fleet small' }, ...fleetOf(s, SHORT_FLEET).map((d) => design(s, d, true))),
+    h('ul', { class: 'fleet small' }, design(s, s.work.base, true), ...fleetOf(s, SHORT_FLEET).map((d) => design(s, d, true))),
     h('small', {}, s.model ? [effortLine(s), s.repo ? plural(commits, 'commit') : ''].filter(Boolean).join(' · ') : 'Example programs'));
 }
 

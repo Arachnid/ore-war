@@ -336,7 +336,11 @@ describe('a model', () => {
     await page.goto(`${api.url}/models/claude-opus-5-5`);
     await page.waitForSelector('#fleet .bot');
     expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(['miner', 'relay', 'raider', 'heavy']);
-    expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
+    expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count() + 1);
+    // Its base comes first, in the faction's base look, named by its base program.
+    expect(await page.locator('#fleet li').first().getAttribute('class')).toBe('base');
+    expect(await page.locator('#fleet .base b').innerText()).toBe('foreman');
+    expect(await page.locator('#fleet .base canvas').getAttribute('aria-label')).toBe('Its base, running foreman');
     expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
     expect(errors).toEqual([]);
     await page.locator('#profile').screenshot({ path: join(root, 'out/app-model-fleet-desktop.png') });
@@ -747,6 +751,10 @@ describe('a match report', () => {
     expect(await red.locator('h3').innerText()).toBe('Claude Opus 5 5'); // no faction name under it: it only repeats the model's
     expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min`);
     expect(await red.locator('.fleet .bot').count()).toBeGreaterThan(0);
+    // Its base leads its fleet, before the bots.
+    expect(await red.locator('.fleet li').first().getAttribute('class')).toBe('base');
+    expect(await red.locator('.fleet .base .built').innerText()).toBe('its base');
+    expect(await blue.locator('.fleet .base').count()).toBe(1);
     expect(await red.locator('.fleet .bot b').first().innerText()).toBe('miner');
     expect(await red.locator('.fleet .bot').first().innerText()).toMatch(/\d+ built/);
     expect(await red.locator('canvas.portrait').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(10);
@@ -776,6 +784,7 @@ describe('a match report', () => {
     expect((await page.locator('#sides .crew').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min · 2 commits`, 'Example programs']);
     expect(await page.locator('#sides > li').count()).toBe(2);
     expect(await page.locator('#sides canvas').count()).toBeGreaterThan(1);
+    expect(await page.locator('#sides .crew .base').count()).toBe(2); // each side's base beside its bots
     expect(await page.locator('#crew-more').isVisible()).toBe(true);
     expect(await page.locator('#agents').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

@@ -201,7 +201,10 @@ async function showFleet(name: string): Promise<void> {
   } catch { return; }
   const [{ portrait }, { partsLine }] = await Promise.all([import('./portrait'), import('../../../src/replay/agents'), import('./agents.css')]);
   const bots = fleet.designs.filter((d) => d.kind === 'bot');
-  $('fleet').replaceChildren(...bots.map((d) => {
+  // Its base first, in its base look, then the bots it fields.
+  const shown = [...fleet.designs.filter((d) => d.kind === 'base').slice(0, 1), ...bots];
+  $('fleet').replaceChildren(...shown.map((d) => {
+    if (d.kind === 'base') return h('li', { class: 'base' }, portrait(d.look, null, fleet.livery, 0xd4651d, 72, `Its base, running ${d.name}`), h('b', {}, d.name), h('small', {}, 'its base'));
     const parts = partsLine(d.parts);
     return h('li', { class: 'bot' }, portrait(d.look, d.parts, fleet.livery, 0xd4651d, 72, `${d.name}${parts ? `: ${parts}` : ''}`), h('b', {}, d.name), h('small', {}, parts));
   }));
