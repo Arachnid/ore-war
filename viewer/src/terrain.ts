@@ -189,3 +189,26 @@ export function sceneryMesh(map: MapLike, p: BiomePalette, skip: (x: number, y: 
   }
   return { ...mesh, cellOf };
 }
+
+/**
+ * The tops of the water apart from the rest of the ground: [the rest, the water's tops]. A top is water when it lies
+ * below the open ground (GROUND_TOP); the sides of its bed stay with the ground. Each face keeps its corners, colours
+ * and cells, so the two together are the ground as it was.
+ */
+export function splitWater(m: CellMesh): [CellMesh, CellMesh] {
+  const parts = [0, 1].map(() => ({ position: [] as number[], normal: [] as number[], colour: [] as number[], column: [] as number[], cell: [] as number[], index: [] as number[] }));
+  // Every face is four corners and two triangles, made one after another (layered()).
+  for (let f = 0; f < m.index.length / 6; f++) {
+    // Its first corner: the lowest index among its two triangles (which may be cut either way: voxels.ts split()).
+    const lo = Math.min(m.index[f * 6], m.index[f * 6 + 1], m.index[f * 6 + 2], m.index[f * 6 + 3], m.index[f * 6 + 4], m.index[f * 6 + 5]), wet = m.normal[lo * 3 + 1] === 1 && m.position[lo * 3 + 1] < GROUND_TOP ? 1 : 0, out = parts[wet];
+    const base = out.position.length / 3;
+    for (let v = lo; v < lo + 4; v++) {
+      out.position.push(m.position[v * 3], m.position[v * 3 + 1], m.position[v * 3 + 2]);
+      out.normal.push(m.normal[v * 3], m.normal[v * 3 + 1], m.normal[v * 3 + 2]);
+      out.colour.push(m.colour[v * 3], m.colour[v * 3 + 1], m.colour[v * 3 + 2]);
+      out.column.push(m.column[v]); out.cell.push(m.cellOf[v]);
+    }
+    for (let k = 0; k < 6; k++) out.index.push(base + m.index[f * 6 + k] - lo);
+  }
+  return parts.map((p) => ({ position: new Float32Array(p.position), normal: new Float32Array(p.normal), colour: new Float32Array(p.colour), column: new Uint32Array(p.column), index: new Uint32Array(p.index), cellOf: new Uint32Array(p.cell) })) as [CellMesh, CellMesh];
+}

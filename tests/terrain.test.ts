@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadMap } from '../src/sim/map';
 import type { MapFile } from '../src/sim/types';
 import { biomeOf, PALETTES } from '../viewer/src/biomes';
-import { CLIFF_MAX, CLIFF_SHADE, FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh } from '../viewer/src/terrain';
+import { CLIFF_MAX, CLIFF_SHADE, FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, splitWater } from '../viewer/src/terrain';
 import { AO, RIDGE, voxelMesh } from '../viewer/src/voxels';
 
 const rows8 = (edit: (r: string[]) => void = () => {}) => { const r = Array.from({ length: 8 }, () => '........'); edit(r); return r; };
@@ -185,5 +185,35 @@ describe('shade and light on the ground (worked out once, when its mesh is made)
     expect(tops.some((f) => f.share.every((s) => s === 1))).toBe(true);
     // It is the same mesh every time, with as many corners as before the shading.
     expect(groundMesh(rocky, PALETTES.meadow).colour).toEqual(groundMesh(rocky, PALETTES.meadow).colour);
+  });
+});
+
+describe('the water\'s tops apart from the ground', () => {
+  const wet = file({ rows: rows8((r) => { for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) set(r, x, y, '~'); }) });
+  it('takes out exactly the tops below the open ground, and the two together are the ground as it was', () => {
+    const ground = groundMesh(wet, PALETTES.meadow), [dry, water] = splitWater(ground);
+    const faces = (m: { index: Uint32Array }) => m.index.length / 6;
+    expect(faces(dry) + faces(water)).toBe(faces(ground));
+    expect(faces(water)).toBe(16 * TSUB * TSUB);
+    for (let v = 0; v < water.position.length / 3; v++) {
+      expect(water.normal[v * 3 + 1]).toBe(1);
+      expect(water.position[v * 3 + 1]).toBeLessThan(GROUND_TOP);
+    }
+    // Every triangle of each part is one of the ground's, corner for corner: none is stretched across the map.
+    const triangles = (m: { position: Float32Array; index: Uint32Array }) => {
+      const out: string[] = [];
+      for (let t = 0; t < m.index.length; t += 3) out.push([0, 1, 2].map((k) => [...m.position.slice(m.index[t + k] * 3, m.index[t + k] * 3 + 3)].join(',')).join('|'));
+      return out;
+    };
+    expect([...triangles(dry), ...triangles(water)].sort()).toEqual(triangles(ground).sort());
+    // Each corner keeps its colour and its cell, for the fog.
+    const key = (m: { position: Float32Array; colour: Float32Array; cellOf: Uint32Array }, v: number) => `${[...m.position.slice(v * 3, v * 3 + 3)]}:${[...m.colour.slice(v * 3, v * 3 + 3)]}:${m.cellOf[v]}`;
+    const all = new Set(Array.from({ length: ground.position.length / 3 }, (_, v) => key(ground, v)));
+    for (const part of [dry, water]) for (let v = 0; v < part.position.length / 3; v++) expect(all.has(key(part, v))).toBe(true);
+  });
+  it('leaves a map with no water with nothing to take out', () => {
+    const [dry, water] = splitWater(groundMesh(file(), PALETTES.meadow));
+    expect(water.index.length).toBe(0);
+    expect(dry.index.length).toBe(groundMesh(file(), PALETTES.meadow).index.length);
   });
 });
