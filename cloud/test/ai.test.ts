@@ -1,7 +1,7 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spendsCredits } from '../src/admin';
-import { AI_CALL_MS, AI_HOST, AI_URL, aiFetch, asStream, thoughtsApart, usageOf, type AiEnv } from '../src/ai';
+import { AI_CALL_MS, AI_HOST, AI_URL, OUTPUT_CAPS, aiFetch, asStream, thoughtsApart, usageOf, withOutputCap, type AiEnv } from '../src/ai';
 import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
@@ -116,6 +116,19 @@ describe('the runner\'s model endpoint', () => {
     // A refusal is passed on as it came.
     const refused = await aiFetch(new Request(`${AI_URL}/chat/completions`, { method: 'POST', body: JSON.stringify(body) }), env, (async () => new Response('{"error":"no"}', { status: 400 })) as typeof fetch);
     expect(refused.status).toBe(400);
+  });
+
+  it('holds a model with an output cap to it, and leaves other models as asked', async () => {
+    const { env, calls } = fakeAi();
+    const cap = OUTPUT_CAPS['google/gemini-4-neon'];
+    expect(cap).toBeGreaterThan(0);
+    await ask(env, { model: 'google/gemini-4-neon', messages: [], max_tokens: 32000, stream: true });
+    await ask(env, { model: 'google/gemini-4-neon', messages: [], max_completion_tokens: 900 });
+    await ask(env, { model: 'google/gemini-4-neon', messages: [] });
+    await ask(env, { model: 'z-ai/glm-5.3', messages: [], max_tokens: 32000 });
+    expect(calls.map((c) => [c.input.max_tokens, c.input.max_completion_tokens])).toEqual([[cap, undefined], [undefined, 900], [cap, undefined], [32000, undefined]]);
+    expect(withOutputCap({ model: 'google/gemini-4-neon', max_tokens: 'lots' }).max_tokens).toBe(cap);
+    expect(withOutputCap({ model: 7 })).toEqual({ model: 7 });
   });
 
   it('refuses what it does not serve', async () => {
