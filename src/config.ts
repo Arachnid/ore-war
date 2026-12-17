@@ -353,7 +353,8 @@ export const HARNESS = {
   image: { cell: 10 },    // pixels per map cell in the agent's map image
   // A finished match's interest score, tagline and story (src/commentary/interest.ts): one call to a cheap model, about 2-5K
   // tokens in (~$0.005 with Haiku). Room for its reasoning: with 300 output tokens it thought and never answered.
-  interest: { model: 'anthropic/claude-haiku-5.5', maxTokens: 2000, perSide: 30, chars: 260 },
+  // maxTokens covers Haiku's thinking too: at 2000 it sometimes ran out before answering (2026-12-17).
+  interest: { model: 'anthropic/claude-haiku-5.5', maxTokens: 8000, perSide: 30, chars: 260 },
   // The commentator: one session over one replay. A commentator config may override the first five.
   commentary: {
     toolCalls: 200,          // tool calls in the whole session

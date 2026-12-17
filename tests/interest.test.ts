@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { combine, interestSignals, interestInput, INTEREST_SYSTEM, readInterest, signalScore, type InterestSignals } from '../src/commentary/interest';
+import { combine, interestArenaText, interestPrompt, interestSignals, interestInput, INTEREST_ARENA, INTEREST_SYSTEM, readInterest, signalScore, type InterestSignals } from '../src/commentary/interest';
 import type { Replay, WakeLine } from '../src/replay/format';
 
 // Units: [id, kind (0 bot, 1 base), faction, x, y, hp, ...]
@@ -129,5 +129,48 @@ describe('the model call', () => {
     expect(combine(s, null)).toEqual({ score: own, signals: s, signalScore: own });
     expect(combine(s, { score: 80, tagline: 'Go', story: STORY }, 'm/x', 0.004)).toMatchObject({ score: Math.round((own + 80) / 2), tagline: 'Go', story: STORY, modelScore: 80, model: 'm/x', usd: 0.004 });
     expect(combine(s, { score: 80 })).not.toHaveProperty('tagline');
+  });
+});
+
+describe('the arena coming in, as the interest model reads it', () => {
+  const r = replay([]);
+  r.designs = [
+    { k: 'design', id: 1, faction: 0, name: 'soldier', kind: 'bot', parts: null, source: 'new code', wasm: '' },
+    { k: 'design', id: 2, faction: 0, name: 'miner', kind: 'bot', parts: null, source: 'same', wasm: '' },
+    { k: 'design', id: 3, faction: 0, name: 'jammer', kind: 'bot', parts: null, source: 'x', wasm: '' },
+  ];
+  const ctx = {
+    digest: [{ id: 'm1', when: 1, sides: ['Red', 'Green'], winner: 'Red', tagline: 'Drained guards boarded' }, { id: 'm2', when: 0, sides: ['Blue', 'Green'], winner: null }],
+    scouts: [
+      { faction: 'Red', model: 'a/red', films: [{ id: 'm1', when: 1, map: 'm', result: 'won' as const, opponents: ['Green'], tagline: 'Drained guards boarded', summary: 'LONG SUMMARY', notes: [{ title: 'T', text: 'NOTE TEXT' }] }],
+        last: { id: 'm1', when: 1, designs: [{ name: 'soldier', kind: 'bot' as const, source: 'old code' }, { name: 'miner', kind: 'bot' as const, source: 'same' }] } },
+      { faction: 'Blue', model: 'b/blue', films: [] },
+    ],
+  };
+
+  it('is the latest winners and taglines, each side\'s results, and which designs changed, without summaries or notes', () => {
+    const text = interestArenaText(ctx as never, r);
+    expect(text.split('\n')).toEqual([
+      '## What recent matches were decided by, newest first',
+      '- Red v Green: Red won. "Drained guards boarded"',
+      '- Blue v Green: a draw',
+      '',
+      '## Red',
+      '- won against Green: "Drained guards boarded"',
+      '- its designs against its last match: new jammer; changed soldier; unchanged miner',
+      '',
+      '## Blue',
+      '- no earlier match with a commentary',
+    ]);
+    expect(text).not.toMatch(/LONG SUMMARY|NOTE TEXT/);
+    expect(interestArenaText({ digest: [], scouts: [] }, r)).toBe('');
+  });
+
+  it('goes before the match in the message, with the prompt told to judge surprise against it', () => {
+    expect(interestPrompt('MATCH')).toEqual({ system: INTEREST_SYSTEM, user: 'MATCH' });
+    const p = interestPrompt('MATCH', 'ARENA');
+    expect(p.system).toBe(INTEREST_SYSTEM + INTEREST_ARENA);
+    expect(p.system).toMatch(/usual trick scores lower/);
+    expect(p.user).toBe('# The arena coming in\n\nARENA\n\n# This match\n\nMATCH');
   });
 });

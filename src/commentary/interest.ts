@@ -7,12 +7,18 @@
 //   tokens; it answers a score, and a tagline and short story of the match for its page when it has no commentary
 //   (Nick, 2026-12-15: one call for all three; the older spoiler-free "pitch" line is gone).
 //
+// The model also gets a short form of the arena coming in (Nick, 2026-12-17): what recent matches were decided by,
+// each side's latest results and which of its designs changed, so a side's usual trick is not scored or headlined as
+// a surprise. Tried on 12 matches against no context and the commentator's whole arena section: the short form
+// lowered repeat tricks most and spared first meetings (/mnt/project-files/ore-war/interest-context/).
+//
 // None of it is ever shown to a commentator (its prompt, its form guide and its tools read none of it), so it cannot
 // bias what the commentator finds. A commentary's own tagline and story replace these on the pages.
 import type { Replay, WakeLine } from '../replay/format';
 import { placesOf } from '../replay/format';
 import { matchClock } from '../replay/bot-names';
 import { engineWords } from './spectator';
+import { designChanges, type ArenaContext } from './scouting';
 
 export interface InterestSide {
   name: string; model: string;
@@ -200,6 +206,39 @@ Then write for people browsing the site, who read it on the match's page when it
 Use only the facts and words given here; never invent an event, a number or a reason that they do not show. Call the sides by their names. Say when things happened in match time ("at 3:12") or in plain words, never in ticks, and never use unit ids. Leave out the bookkeeping: no margins, lead-change counts, or counts of wake-ups.
 
 Answer with JSON only, no other text: {"score": <0-100>, "tagline": "<the headline>", "story": "<the paragraph>"}`;
+
+/** What the prompt adds when the model gets the arena coming in. */
+export const INTEREST_ARENA = `
+
+You also get the arena coming in: what recent matches were decided by and what each side has done before. Judge surprise against it. A trick a side has already won with in its recent matches is familiar: it still counts if it was well played, but it is not a surprise, so a match decided only by a side's usual trick scores lower than one with something new. In the tagline and story, lead with what was new in this match; when what decided it is a side's habit, say so in a few words rather than presenting it as a revelation. Never say anything about earlier matches that the arena section does not show.`;
+
+/** The arena coming in, briefly: the latest films' winners and taglines, and each side's last results and which of
+ *  its designs are new or changed since its last match. About 1-2K tokens. Empty when there is nothing to say. */
+export function interestArenaText(c: ArenaContext, r: Replay): string {
+  const out: string[] = [];
+  if (c.digest.length) {
+    out.push('## What recent matches were decided by, newest first');
+    for (const d of c.digest) out.push(`- ${d.sides.join(' v ')}: ${d.winner ? `${d.winner} won` : 'a draw'}${d.tagline ? `. "${d.tagline}"` : ''}`);
+  }
+  for (const s of c.scouts) {
+    const lines = [`## ${s.faction}`];
+    for (const f of s.films) lines.push(`- ${f.result} against ${f.opponents.join(', ') || 'nobody'}${f.tagline ? `: "${f.tagline}"` : ''}`);
+    if (!s.films.length) lines.push('- no earlier match with a commentary');
+    const f = r.header.factions.findIndex((x) => x.model === s.model);
+    if (s.last && f >= 0 && s.last.designs.length) {
+      const ch = designChanges(r, f, s.last);
+      const by = (k: string) => ch.filter((x) => x.status === k).map((x) => x.name).join(', ') || 'none';
+      lines.push(`- its designs against its last match: new ${by('new')}; changed ${by('changed')}; unchanged ${by('unchanged')}`);
+    }
+    if (lines.length > 1 || out.length) out.push('', ...lines);
+  }
+  return out.join('\n').trim();
+}
+
+/** The system prompt and user message for the model, with the arena when there is one. */
+export function interestPrompt(input: string, arena?: string): { system: string; user: string } {
+  return arena ? { system: INTEREST_SYSTEM + INTEREST_ARENA, user: `# The arena coming in\n\n${arena}\n\n# This match\n\n${input}` } : { system: INTEREST_SYSTEM, user: input };
+}
 
 /** The model's answer: what the match was worth, and a tagline and story on what happened. */
 export interface InterestAnswer { score: number; tagline?: string; story?: string }
