@@ -371,8 +371,8 @@ describe('the debrief', () => {
     expect(lost).toContain('NOTES.md');
     expect(debriefPrompt({ result, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/You won\..*\n[\s\S]*branch you have checked out/);
     // The match record, when it is offered; and "lost" said once.
-    expect(lost).not.toContain('match_record');
-    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 5, record: true })).toContain('`orewar match_record`');
+    expect(lost).not.toContain('--match');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 5, record: true })).toContain('`orewar sim unit <id> --match`');
     expect(lost).not.toMatch(/minutes.*Anything not pushed/);
     expect(debriefPrompt({ result: { ...result, places: [0, 0] }, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/It was a draw\./);
     expect(debriefPrompt({ result: { ...result, places: [0, 0, 2], ranking: [0, 1, 2] }, me: 1, names: ['a', 'b', 'c'], minutes: 5 })).toMatch(/You shared first place\./);

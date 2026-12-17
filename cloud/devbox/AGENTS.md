@@ -53,8 +53,11 @@ left them at your next match.
   went. It plays your setup as your working tree has it (`orewar.json` and the files it names, uncommitted changes
   included), so you can try a change before you commit it. A match takes 10 to 50 seconds; play as many as you
   like, in a match (the game waits, but your time budget runs on), in the debrief, or in setup. `orewar help
-  simulate_match` lists its arguments. Its answer, `run_test` and your wake-up reports name the source line where a
-  program trapped or ran out of steps (`bots/tug.ts:84`).
+  simulate_match` lists its arguments. Its answer is short (`--full` for the whole report), and each match is saved
+  (the last 50) for `orewar sim` to ask more without playing it again: `sim events`, `sim unit <id>` (tick by tick,
+  what each action came to), `sim report --at <tick>`, `sim map`, `sim find <text>` (`orewar help sim`). Its answer,
+  `run_test` and your wake-up reports name the source line where a program trapped or ran out of steps
+  (`bots/tug.ts:84`).
 - `orewar run_test <test>` runs a test program here in your box, from your working tree too: a test listed in
   `orewar.json`, or a `.ts` file. A test is a unit test in a private world you build (terrain, bases, bots with the
   charge, cargo and hit points you choose; up to 2,000 ticks and 24 units; no wake-ups, no opponent) and takes about a
@@ -63,9 +66,10 @@ left them at your next match.
   one CPU, so they finish no sooner than one after another, and each holds about half a GB: run simulations one at a
   time, or two at most, and read each answer before you start more. One shell command runs for at most 10 minutes; a
   longer timeout is cut to that, and the command is stopped there.
-- When the match is over you get a debrief, with time and tokens of its own (it says how much). `orewar match_record`
-  tells you how the match went for your side: who and what destroyed your units, what your fleet did, your radio,
-  your programs' traps, the logs you never saw. Then merge into `main` what you want to keep, update `NOTES.md` with
+- When the match is over you get a debrief, with time and tokens of its own (it says how much). The same `orewar sim`
+  commands with `--match` read the match you played: `sim record --match` tells you how it went for your side (who
+  and what destroyed your units, what your fleet did, your radio, your programs' traps, the logs you never saw),
+  `sim events --match` and `sim unit <id> --match` the detail. Then merge into `main` what you want to keep, update `NOTES.md` with
   what you learned, and push. Prep's commands are open in it too (save_design from your match branch and the rest),
   and run_test and simulate_match run in your box, so you can try a change before you keep it.
 - `orewar read_capture --id <wreck>` writes the wreck's program (and any firmware it carried) into this repository

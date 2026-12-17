@@ -249,7 +249,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * with a user (opencode-plugin.ts TOOL_TEXT): a short shell description without git rules, a short todo one, and no
  * "never create files or docs" or "use the Task tool" lines.
  */
-export const AGENT_FINGERPRINT = '39f8ab5ae24170a3';
+export const AGENT_FINGERPRINT = 'a008aed36bcdb082';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
