@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, adminStopPath, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type QueuedMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, adminStopPath, overviewPath, posterPath, replayPath, videoStampOf, watchPath, type ApiError, type CreateMatchResponse, type QueuedMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { HARNESS } from '../../src/config';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
@@ -18,7 +18,7 @@ import { clashMessage, findClash, queuedAhead } from './busy';
 import { buildForm } from './form';
 import { buildArena } from './scouting';
 import { oembed, withMeta } from './meta';
-import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, overviewStamp, posterStamp } from './studio';
+import { CLIP, RENDER_LIFE_S, voicePrefixOf, cardKeyOf, makePoster, overviewKeyOf, overviewStamp, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
 import { validateShots } from '../../src/commentary/shots';
@@ -269,17 +269,26 @@ export function rangeOf(header: string | null, size: number): { start: number; e
 }
 
 async function voiceClip(request: Request, env: Env, id: string, clip: string): Promise<Response> {
-  if (!CLIP.test(clip)) return fail(404, 'no such clip');
-  const row = await rowOf(env, id);
-  if (!row?.voice_prefix) return fail(404, row ? 'this match has no voiced commentary' : 'no such match');
-  const object = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`);
+  const named = CLIP.exec(clip);
+  if (!named) return fail(404, 'no such clip');
+  const [, stamp, plain] = named;
+  // A stamped name is one voicing's clip, which never changes: kept a year. A plain one (older voiced files) is the
+  // current voicing's, which a later commentary replaces: asked again each time, answered 304 while it stands.
+  let key: string;
+  if (stamp) key = `${voicePrefixOf(id, Number(stamp))}/${plain}`;
+  else {
+    const row = await rowOf(env, id);
+    if (!row?.voice_prefix) return fail(404, row ? 'this match has no voiced commentary' : 'no such match');
+    key = `${row.voice_prefix}/${plain}`;
+  }
+  const object = await env.REPLAYS.get(key);
   if (!object) return fail(404, 'no such clip');
   // Ranges, so that a browser can seek in a clip it has not yet loaded whole.
-  const headers = { 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' };
+  const headers = { 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': stamp ? 'public, max-age=31536000, immutable' : 'no-cache' };
   const asked = rangeOf(request.headers.get('range'), object.size);
   if (asked === 'bad') return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${object.size}` } });
   if (!asked) return new Response(object.body, { headers: { ...headers, 'content-length': String(object.size) } });
-  const part = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`, { range: { offset: asked.start, length: asked.end - asked.start + 1 } });
+  const part = await env.REPLAYS.get(key, { range: { offset: asked.start, length: asked.end - asked.start + 1 } });
   if (!part) return fail(404, 'no such clip');
   return new Response(part.body, { status: 206, headers: { ...headers, 'content-length': String(asked.end - asked.start + 1), 'content-range': `bytes ${asked.start}-${asked.end}/${object.size}` } });
 }
@@ -292,7 +301,10 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   const m = range ? /^bytes=(\d*)-(\d*)$/.exec(range) : null;
   const object = await env.REPLAYS.get(row.video_key, m ? { range: request.headers } : {});
   if (!object) return fail(404, 'the video is gone');
-  const headers: Record<string, string> = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=3600' };
+  // The page asks for `?v=<the video's stamp>` (videoUrlOf): that address never changes, so it is kept a year. Any
+  // other address of it is asked again each time, since a later video of the match replaces the file.
+  const current = new URL(request.url).searchParams.get('v') === videoStampOf(row.video_key);
+  const headers: Record<string, string> = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': current ? 'public, max-age=31536000, immutable' : 'no-cache' };
   if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-wars-${id}.mp4"`;
   const r = (object as R2ObjectBody & { range?: { offset?: number; length?: number } }).range;
   if (m && r && r.offset !== undefined && r.length !== undefined) {

@@ -70,8 +70,8 @@ describe('the studio', () => {
   it('lists the lines in cut order, and gives each its clip and length', () => {
     expect(linesOf(FILE).map(([s, l, t, v]) => `${s}.${l} ${v} ${t}`)).toEqual(['0.0 voice-a One.', '0.1 voice-b Two.', '0.2 voice-a Three.', '2.0 voice-b Four.', '2.1 voice-a Five.']);
     expect(() => linesOf({ ...FILE, cast: [{ name: 'Jax' }] })).toThrow(/Jax has no voice/);
-    const v = voicedFile(FILE, [[0, 0, 900], [0, 1, 1000], [0, 2, 1100], [2, 0, 500], [2, 1, 600]]);
-    expect(v.shots[0].lines).toEqual([{ speaker: 0, text: 'One.', ms: 900, audio: 's01-l01.mp3' }, { speaker: 1, text: 'Two.', ms: 1000, audio: 's01-l02.mp3' }, { speaker: 0, text: 'Three.', ms: 1100, audio: 's01-l03.mp3' }]);
+    const v = voicedFile(FILE, [[0, 0, 900], [0, 1, 1000], [0, 2, 1100], [2, 0, 500], [2, 1, 600]], 77);
+    expect(v.shots[0].lines).toEqual([{ speaker: 0, text: 'One.', ms: 900, audio: 'v77-s01-l01.mp3' }, { speaker: 1, text: 'Two.', ms: 1000, audio: 'v77-s01-l02.mp3' }, { speaker: 0, text: 'Three.', ms: 1100, audio: 'v77-s01-l03.mp3' }]);
     expect(v.shots[0].speed).toBe(FILE.shots[0].speed); // kept: the director slows a shot whose lines run long as it plays
     expect(v.shots[1]).toEqual(FILE.shots[1]);
   });
@@ -93,10 +93,16 @@ describe('the studio', () => {
     // The voiced cut is the match's cut now; its clips are served, and nothing else is.
     expect(await info(id)).toMatchObject({ commentary: { production: 'done', voiceUrl: `/api/matches/${id}/voice/`, shotsUrl: `/api/matches/${id}/shots` } });
     const shots = await (await get(`/api/matches/${id}/shots`)).json<ShotsFile>();
-    expect(shots.shots[2].lines![1]).toEqual({ speaker: 0, text: 'Five.', ms: 1045, audio: 's03-l02.mp3' });
-    const clip = await get(`/api/matches/${id}/voice/s03-l02.mp3`);
+    expect(shots.shots[2].lines![1]).toEqual({ speaker: 0, text: 'Five.', ms: 1045, audio: 'v77-s03-l02.mp3' });
+    const clip = await get(`/api/matches/${id}/voice/v77-s03-l02.mp3`);
     expect([clip.status, clip.headers.get('content-type'), (await clip.arrayBuffer()).byteLength]).toEqual([200, 'audio/mpeg', 417 * 40]);
     expect(clip.headers.get('accept-ranges')).toBe('bytes');
+    // A stamped clip is one voicing's and never changes; a plain name (older voiced files) is the current voicing's,
+    // which a later commentary replaces, so a browser must ask again rather than keep it.
+    expect(clip.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    const plain = await get(`/api/matches/${id}/voice/s03-l02.mp3`);
+    expect([plain.status, plain.headers.get('cache-control'), (await plain.arrayBuffer()).byteLength]).toEqual([200, 'no-cache', 417 * 40]);
+    expect((await get(`/api/matches/${id}/voice/v78-s03-l02.mp3`)).status).toBe(404); // another voicing's, which there never was
     // A part of it, for a browser seeking in a clip it has not loaded whole.
     const ranged = (range: string) => app.fetch(new Request(`${BASE}/api/matches/${id}/voice/s03-l02.mp3`, { headers: { range } }));
     const part = await ranged('bytes=100-199');
@@ -166,8 +172,14 @@ describe('the studio', () => {
     expect(await renderer(id).look()).toMatchObject({ halted: 1 });
     expect(await studio(id).status()).toMatchObject({ state: 'done', video: 'done' });
     expect(await slots()).toEqual([{ slot: 0, match: null }, { slot: 1, match: null }]);
-    expect(await info(id)).toMatchObject({ commentary: { video: 'done', videoError: null, videoUrl: `/api/matches/${id}/video` } });
+    const { videoUrl } = (await info(id)).commentary!;
+    expect(await info(id)).toMatchObject({ commentary: { video: 'done', videoError: null, videoUrl: expect.stringMatching(new RegExp(`^/api/matches/${id}/video\\?v=\\d+$`)) } });
+    // The stamped address the page is given is kept a year; the plain one is asked again, as a remade video replaces it.
+    const stamped = await get(videoUrl!);
+    expect([stamped.status, stamped.headers.get('cache-control')]).toEqual([200, 'public, max-age=31536000, immutable']);
+    await stamped.arrayBuffer();
     const whole = await get(`/api/matches/${id}/video`);
+    expect(whole.headers.get('cache-control')).toBe('no-cache');
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), [...new Uint8Array(await whole.arrayBuffer())]]).toEqual([200, 'video/mp4', 'bytes', bytes]);
     const part = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video?download=1`, { headers: { range: 'bytes=10-19' } }));
     expect([part.status, part.headers.get('content-range'), part.headers.get('content-disposition'), [...new Uint8Array(await part.arrayBuffer())]])

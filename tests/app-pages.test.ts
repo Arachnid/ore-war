@@ -635,7 +635,7 @@ describe('a match report', () => {
     const id = fakeId(107);
     api.matches[0].rated = true;
     api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots`,
-      production: 'done', voiceUrl: `/api/matches/${id}/voice/`, video: 'done', videoUrl: `/api/matches/${id}/video` };
+      production: 'done', voiceUrl: `/api/matches/${id}/voice/`, video: 'done', videoUrl: `/api/matches/${id}/video?v=5` };
     api.pageSize = 24;
     await page.goto(`${api.url}/`);
     await page.locator('#results a').first().click();
@@ -650,7 +650,7 @@ describe('a match report', () => {
     // The viewer is on the page, small, in a frame: the match and its cut are one page now.
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
     expect(await page.locator('#watchbox').isVisible()).toBe(true);
-    expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
+    expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video?v=5`);
     expect(await page.locator('#subtitles').getAttribute('href')).toBe(`/api/matches/${id}/subtitles?download=1`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
@@ -670,7 +670,7 @@ describe('a match report', () => {
     await page.locator('#share').click();
     expect(await page.locator('#share-panel input').inputValue()).toBe(`${api.url}/m/${id}`);
     expect(await page.locator('#share-panel .to a').allInnerTexts()).toEqual(['X', 'Bluesky', 'Reddit']);
-    expect(await page.locator('#share-panel a[download]').getAttribute('href')).toBe(`${api.url}/api/matches/${id}/video?download=1`);
+    expect(await page.locator('#share-panel a[download]').getAttribute('href')).toBe(`${api.url}/api/matches/${id}/video?v=5&download=1`);
     await page.screenshot({ path: join(root, 'out/app-match-share.png') });
     await page.keyboard.press('Escape');
     expect(await page.locator('#share-panel').isVisible()).toBe(false);

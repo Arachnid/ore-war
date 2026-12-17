@@ -154,6 +154,10 @@ export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
 export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
 /** A cut's video, once made. */
 export const videoPath = (id: string): string => `/api/matches/${id}/video`;
+/** The stamp of a video's R2 key (`video/<id>/<stamp>.mp4`), which changes with each new video of the match. */
+export const videoStampOf = (key: string | null | undefined): string | null => (key ? /\/(\d+)\.mp4$/.exec(key)?.[1] ?? null : null);
+/** The address pages are given for a cut's video: stamped, so a remade video is never the old one from a cache. */
+export const videoUrlOf = (id: string, key: string | null | undefined): string => { const v = videoStampOf(key); return v ? `${videoPath(id)}?v=${v}` : videoPath(id); };
 /** The words of a cut's video, as SRT. */
 export const subtitlesPath = (id: string): string => `/api/matches/${id}/subtitles`;
 export const posterPath = (id: string): string => `/api/matches/${id}/poster`;
