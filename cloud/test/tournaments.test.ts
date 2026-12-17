@@ -97,6 +97,22 @@ describe('making a tournament', () => {
 });
 
 describe('playing one', () => {
+  it('queues the next game ahead as a fixture due at its time, when it is due within the lead', async () => {
+    const t = await make({ schedule: { ...anytime, concurrent: 1, gapMinutes: 60 } });
+    const now = Date.now();
+    await runTournaments(ENV, now);
+    const [first] = await queued();
+    const g1 = (await view(t)).games.find((g) => g.status === 'scheduled')!;
+    await played(first, await finished(g1.a, g1.b!, g1.a));
+    // The next is due an hour after the first started: not queued 40 minutes before, queued 20 minutes before.
+    expect((await runTournaments(ENV, now + 20 * MIN, 30 * MIN)).queued).toEqual([]);
+    expect((await runTournaments(ENV, now + 40 * MIN, 30 * MIN)).queued).toHaveLength(1);
+    const [second] = await queued();
+    expect(second.runAt).toBe(now + 60 * MIN);
+    expect((await view(t)).games.filter((g) => g.status === 'scheduled')).toHaveLength(1);
+    // Queued once: the next run leaves it.
+    expect((await runTournaments(ENV, now + 41 * MIN, 30 * MIN)).queued).toEqual([]);
+  });
   it('queues each game as a fixture when its turn comes, follows its match, and plays the final', async () => {
     const t = await make({ schedule: { ...anytime, concurrent: 1 } });
     const now = Date.now();

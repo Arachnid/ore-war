@@ -9,7 +9,7 @@ import {
 import type { MatchRequest } from '../../src/server/protocol';
 import type { TournamentContext } from '../../src/commentary/form';
 import {
-  HHMM, MONTH_KEY, PLAYOFF_SIZES, SERIES_SLUG, advance, commentaryFor, matchContext, monthOf, slugOf, stageLabel, startable, tournamentName,
+  HHMM, MONTH_KEY, PLAYOFF_SIZES, SERIES_SLUG, advance, commentaryFor, matchContext, monthOf, nextStart, slugOf, stageLabel, startable, tournamentName,
   type CommentaryPlan, type Game, type GameStatus, type PlayoffSize, type ScheduleSettings, type Stage, type Tournament, type TournamentConfig, type TournamentStatus, type Withdrawal,
 } from '../../src/server/tournament';
 import { fittingCap } from '../../src/harness/estimate';
@@ -378,7 +378,9 @@ export async function tournamentContextOf(env: Env, factions: readonly { name: s
 /** Brings each live tournament up to date: games whose fixture started or whose match ended, then new games (replays,
  *  the next round, the playoffs) or the end, then a fixture for the next game the schedule lets start. Before the
  *  fixtures run, so a game queued now starts in the same run. */
-export async function runTournaments(env: Env, now: number): Promise<{ queued: string[]; finished: string[] }> {
+/** `lead`: how far ahead a game may be queued, as a fixture due at its start, so its players' setup or update turns
+ *  can start early (runDueFixtures). 0 queues each game only when its time has come. */
+export async function runTournaments(env: Env, now: number, lead = 0): Promise<{ queued: string[]; finished: string[] }> {
   const out = { queued: [] as string[], finished: [] as string[] };
   const ts = await load(env, "status IN ('scheduled', 'running', 'paused')");
   if (!ts.length) return out;
@@ -422,7 +424,10 @@ export async function runTournaments(env: Env, now: number): Promise<{ queued: s
       out.finished.push(t.id);
       continue;
     }
-    for (const g of startable(t, now)) {
+    // A game that may start now; else the next one, queued ahead for its time when that is within `lead`.
+    const due = startable(t, now).map((game) => ({ at: now, game }));
+    const ahead = due.length || !lead ? null : nextStart(t, now, lead);
+    for (const { at, game: g } of ahead ? [ahead] : due) {
       const fixture = newId();
       let request: ReturnType<typeof requestFor>;
       try { request = requestFor(t, g, labels, env); } catch (e) {
@@ -432,8 +437,8 @@ export async function runTournaments(env: Env, now: number): Promise<{ queued: s
         break;
       }
       await env.DB.batch([
-        env.DB.prepare("INSERT INTO fixtures (id, created, run_at, status, request, public, tournament_game) VALUES (?, ?, ?, 'scheduled', ?, 1, ?)").bind(fixture, now, now, JSON.stringify(request), g.id),
-        env.DB.prepare("UPDATE tournament_games SET status = 'scheduled', fixture_id = ?, started = ? WHERE id = ?").bind(fixture, now, g.id),
+        env.DB.prepare("INSERT INTO fixtures (id, created, run_at, status, request, public, tournament_game) VALUES (?, ?, ?, 'scheduled', ?, 1, ?)").bind(fixture, now, at, JSON.stringify(request), g.id),
+        env.DB.prepare("UPDATE tournament_games SET status = 'scheduled', fixture_id = ?, started = ? WHERE id = ?").bind(fixture, at, g.id),
       ]);
       out.queued.push(g.id);
     }

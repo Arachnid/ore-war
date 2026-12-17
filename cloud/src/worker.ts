@@ -827,7 +827,7 @@ export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     // Tournaments first: a game queued now is a fixture the run below starts.
     try {
-      const ran = await runTournaments(env, Date.now());
+      const ran = await runTournaments(env, Date.now(), beforeMatchMs()); // games queued ahead, for turns started early
       if (ran.queued.length || ran.finished.length) console.log(`tournaments: queued ${ran.queued.length}, finished ${ran.finished.length}`);
     } catch (e) {
       console.error(`tournaments: ${e instanceof Error ? e.message : String(e)}`);
