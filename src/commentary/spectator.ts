@@ -140,3 +140,55 @@ export function engineFault(what: string, text: string | undefined, ids: Readonl
   const parts = [...(found.length ? [`${what} is for spectators: ${found.join(', ')}. Use bot names from the table and match time`] : []), ...(wrong.length ? [`${what} miscounts: ${wrong.join('; ')}`] : [])];
   return parts.length ? parts.join('. ') : null;
 }
+
+const ROLES = new Set(['miner', 'fighter', 'tug', 'scout']);
+/** How long after a shot's end a bot may come on the map and still count as there: it is being built as the shot ends. */
+const BUILT_SLACK = 30;
+
+/** When the first bot of each bot design came on the map, by the design's name (lower case): its tick and side. */
+export type FirstBuilt = Map<string, { tick: number; faction: number }>;
+
+/** When each bot design's first bot came on the map (by its parts' design), for `ahead`. */
+export function firstBuilt(replay: Replay): FirstBuilt {
+  // A design named for a role ("fighter", "miner") shares its word with every bot's spectator name ("Fighter Charlie"): left out.
+  const names = new Map(replay.designs.filter((d) => d.kind === 'bot' && !ROLES.has(d.name.trim().toLowerCase())).map((d) => [d.id, d.name.trim().toLowerCase()]));
+  const out: FirstBuilt = new Map();
+  for (const t of replay.ticks) for (const u of t.units) {
+    const name = u[1] === 0 ? names.get(u[13]) : undefined;
+    if (name && !out.has(name)) out.set(name, { tick: t.t, faction: u[2] });
+  }
+  // A design that never had a bot built is named too: none of it is ever on screen.
+  for (const name of names.values()) if (!out.has(name)) out.set(name, { tick: Infinity, faction: -1 });
+  return out;
+}
+
+/** The words that name a design's bots in prose: "jam" is said "jammers", "jam bots"; "heavy" is "heavies". A bare
+ *  name in the singular is too often a plain word ("heavy fire", "a scout's eye") to count unless "bot" follows. */
+function designWords(name: string): RegExp | null {
+  if (name.length < 3 || !/^[a-z][a-z-]*$/.test(name)) return null;
+  const forms = [`${name}s`, `${name}es`, `${name}ers?`, `${name}${name.at(-1)}ers?`, `${name} bots?`, `${name}-bots?`];
+  if (name.endsWith('y')) forms.push(`${name.slice(0, -1)}ies`);
+  if (name.endsWith('er')) forms.push(name);
+  return new RegExp(String.raw`\b(?:${forms.join('|')})\b`, 'i');
+}
+/** A sentence about a side's designs, code or plans, not about bots on the map: it may name a design not built yet. */
+const ABOUT_CODE = /\b(?:designs?|code|program(?:me)?s?|blueprints?|lines?|repo(?:sitory)?|plans?|planned|prepared|will|going to|queued?|builds?|building|built|to come|soon|later|yet|pays? for|buys?|afford|rewr\w+|changed|dropped|added)\b/i;
+
+/**
+ * Bots named in `text` that are not on the map yet by tick `reach` (the last tick of the shot the text goes with):
+ * "watch those jammers by GLM's base" over a shot from before the first jammer was built points at bots nobody can
+ * see. A sentence about a side's designs, code or plans may name them ("two lines changed in its jammers").
+ */
+export function notBuiltYet(text: string, built: FirstBuilt, reach: number, names: readonly string[] = []): string[] {
+  const out = new Set<string>();
+  for (const sentence of text.split(/(?<=[.!?;])\s+|\n+/)) {
+    if (ABOUT_CODE.test(sentence)) continue;
+    for (const [name, first] of built) {
+      if (first.tick <= reach + BUILT_SLACK) continue;
+      const m = designWords(name)?.exec(sentence);
+      if (!m) continue;
+      out.add(`"${m[0]}": ${Number.isFinite(first.tick) ? `${names[first.faction] ?? 'a side'}'s first ${name} bot comes on the map at ${matchClock(first.tick)}, after this shot (which ends at ${matchClock(reach)})` : `no ${name} bot is ever built`}, so there are none on screen. Talk about what is on screen, or say it is a design or a plan`);
+    }
+  }
+  return [...out];
+}

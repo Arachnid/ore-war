@@ -86,7 +86,7 @@ export class Ui {
   fit(): void { this.ctl.setCamera(this.model.map.width / 2, this.model.map.height / 2, this.scene.fitZoom()); }
 
   private key(e: KeyboardEvent): void {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return; // handled already (Space in Highlights: frame.ts)
     const on = (e.target as HTMLElement | null)?.tagName;
     if (on === 'INPUT' || on === 'TEXTAREA' || on === 'SELECT') return;
     const big = e.shiftKey ? 50 : 1;

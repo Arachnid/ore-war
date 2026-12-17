@@ -8,7 +8,8 @@
 // the game's sound and the commentators' voices together; the listener's choice is kept between visits.
 //
 // A page that holds the viewer in a frame talks to it with messages of this one shape (same origin only):
-//   to the viewer:   { oreWar: 'layout', layout: 'small' | 'full' }, { oreWar: 'mode', mode }, { oreWar: 'goto', tick }
+//   to the viewer:   { oreWar: 'layout', layout: 'small' | 'full' }, { oreWar: 'mode', mode }, { oreWar: 'goto', tick },
+//                    { oreWar: 'toggle' } (play or pause: Space pressed on the page around it)
 //   from the viewer: { oreWar: 'ready', mode, cut }, { oreWar: 'expand' }, { oreWar: 'shrink' }, { oreWar: 'mode', mode, cut },
 //                    and while a match is live { oreWar: 'live', score } now and then (how it stands: LiveScore)
 // The view and size are on <body> as classes (layout-small / layout-full, mode-commentary / mode-timeline), and
@@ -28,6 +29,7 @@ export type FrameMessage =
   | { oreWar: 'layout'; layout: Layout }
   | { oreWar: 'mode'; mode: Mode; cut?: boolean }
   | { oreWar: 'goto'; tick: number }
+  | { oreWar: 'toggle' }
   | { oreWar: 'ready'; mode: Mode; cut: boolean }
   | { oreWar: 'expand' }
   | { oreWar: 'shrink' }
@@ -72,6 +74,7 @@ export function frameMessage(data: unknown): FrameMessage | null {
   if (m.oreWar === 'layout' && (m.layout === 'small' || m.layout === 'full')) return { oreWar: 'layout', layout: m.layout };
   if (m.oreWar === 'mode' && (m.mode === 'commentary' || m.mode === 'timeline')) return { oreWar: 'mode', mode: m.mode };
   if (m.oreWar === 'goto' && typeof m.tick === 'number' && Number.isFinite(m.tick)) return { oreWar: 'goto', tick: m.tick };
+  if (m.oreWar === 'toggle') return { oreWar: 'toggle' };
   return null;
 }
 
@@ -222,9 +225,24 @@ export class Frame {
       if (m.oreWar === 'layout') this.setLayout(m.layout);
       else if (m.oreWar === 'mode') this.setMode(m.mode, true);
       else if (m.oreWar === 'goto') { this.setMode('timeline', true); this.ctl.pause(); this.ctl.goTo(m.tick); }
+      else if (m.oreWar === 'toggle') this.togglePlay();
     });
+    // Space plays and pauses what is on screen: the cut in Highlights (ahead of the explorer's own Space, which would
+    // only play the match under the cut), the match in Full match. Not while typing, or on a list.
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.embedded && this.layout === 'full' && this.ctl.state.selected === null && this.ctl.state.deposit === null) this.post({ oreWar: 'shrink' });
+      if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey || this.mode !== 'commentary' || !this.director) return;
+      const on = (e.target as HTMLElement | null)?.tagName;
+      if (on === 'TEXTAREA' || on === 'SELECT' || (on === 'INPUT' && (e.target as HTMLInputElement).type !== 'range')) return;
+      // Taken: the explorer leaves a press already handled alone (ui.ts), and the button with the focus is not pressed too.
+      // Not stopped, so that the voices still hear the press that lets them sound (cut-voice.ts).
+      e.preventDefault();
+      this.togglePlay();
+    }, true);
+    // Esc takes full screen back to the match page. In Timeline it first lets go of a chosen bot or deposit; in
+    // Highlights the cut chooses bots itself (to follow them), so Esc goes straight back.
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !this.embedded || this.layout !== 'full') return;
+      if (this.mode === 'commentary' || (this.ctl.state.selected === null && this.ctl.state.deposit === null)) this.post({ oreWar: 'shrink' });
     });
     this.stacked?.addEventListener?.('change', () => this.place());
     // Whether the sound was held back as the press began: the voices take any press to unlock themselves (cut-voice.ts),
@@ -312,7 +330,7 @@ export class Frame {
   /** Playing: the cut in Commentary, the match in Timeline. */
   get playing(): boolean { return this.mode === 'commentary' && this.director ? this.director.director.playing : this.ctl.state.playing; }
 
-  /** Play or pause what the small viewer shows. */
+  /** Play or pause what is on screen (the small viewer's button, Space). */
   togglePlay(): void {
     const d = this.director;
     if (this.mode === 'commentary' && d) {

@@ -25,7 +25,7 @@ import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, NOVELTIES, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
 import type { ArenaContext } from './scouting';
-import { engineFault, impossibleSpans, tally, wrongCounts, type Tally } from './spectator';
+import { engineFault, firstBuilt, impossibleSpans, notBuiltYet, tally, wrongCounts, type FirstBuilt, type Tally } from './spectator';
 import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, WHOLE_MAP_SHOTS, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
@@ -111,6 +111,9 @@ export class Draft {
   private counted?: Tally;
   /** Bots per faction per tick, to check counts said in text people read (worked out when first asked). */
   private get counts(): Tally { return (this.counted ??= tally(this.replay)); }
+  private builtAt?: FirstBuilt;
+  /** When each bot design first came on the map, to check text over a shot names only bots there are by then. */
+  private get built(): FirstBuilt { return (this.builtAt ??= firstBuilt(this.replay)); }
 
   /** `digest`: the replay's (see replayDigest). `author`: who is writing, for the files. */
   constructor(readonly replay: Replay, readonly digest: string, readonly author: string) {
@@ -237,6 +240,8 @@ export class Draft {
     for (const [what, text] of [['narration', s.narration], ['quote.source', s.quote?.source], ...(s.callouts ?? []).map((c, j) => [`callouts[${j}].text`, c.text])] as const) {
       const words = engineFault(what, text, this.units, this.last, this.counts);
       if (words) out.push(words);
+      const ahead = text ? notBuiltYet(text, this.built, Math.max(s.from, s.to), this.replay.header.factions.map((f) => f.name)) : [];
+      if (ahead.length) out.push(`${what}: ${ahead.join('; ')}`);
     }
     const missing = (s.notes ?? []).filter((id) => !this.notes.some((n) => n.id === id));
     if (missing.length) out.push(`notes: there is no note ${missing.join(', ')}. ${this.notes.length ? `Note ids: ${this.notes.map((n) => n.id).sort((x, y) => x - y).join(', ')}` : 'There are no notes yet: add the note first'}`);

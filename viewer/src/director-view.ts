@@ -138,9 +138,16 @@ export class DirectorView {
     restart.title = 'Play the cut from its start'; restart.setAttribute('aria-label', 'Restart');
     restart.addEventListener('click', () => director.restart());
     this.scrub.id = 'cut-scrub'; this.scrub.type = 'range';
-    this.scrub.min = '0'; this.scrub.max = String(director.file.shots.length - 1); this.scrub.step = '1';
-    this.scrub.setAttribute('aria-label', 'Shot');
-    this.scrub.addEventListener('input', () => director.seek(Number(this.scrub.value)));
+    // The bar runs over the whole cut, in milliseconds: a drag goes to any moment, inside a shot too. The shots'
+    // starts are marked along it.
+    this.scrub.min = '0'; this.scrub.max = String(director.total); this.scrub.step = 'any';
+    this.scrub.setAttribute('aria-label', 'Position in the cut');
+    const marks = document.createElement('datalist');
+    marks.id = 'cut-shot-starts';
+    for (const ms of director.starts) { const o = document.createElement('option'); o.value = String(ms); marks.append(o); }
+    this.scrub.setAttribute('list', marks.id);
+    this.bar.append(marks);
+    this.scrub.addEventListener('input', () => director.seekMs(Number(this.scrub.value)));
     this.label.id = 'cut-where'; this.label.className = 'mono';
     this.captionsButton.id = 'cut-captions'; this.captionsButton.className = 'icon';
     this.captionsButton.addEventListener('click', () => this.setCaptions(!this.captionsOn));
@@ -353,7 +360,8 @@ export class DirectorView {
       this.playButton.setAttribute('aria-label', s.playing ? 'Pause' : 'Play');
       this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';
     }
-    this.scrub.value = String(s.shot);
+    this.scrub.value = String(s.ms);
+    this.scrub.setAttribute('aria-valuetext', `${clock(s.ms)} of ${clock(s.total)}`);
     this.label.textContent = `${s.phase === 'title' ? 'title' : `shot ${s.shot + 1} / ${this.director.file.shots.length}`} · ${clock(s.ms)} / ${clock(s.total)}`;
     this.bar.dataset.phase = s.phase;
     this.bar.dataset.shot = String(s.shot);

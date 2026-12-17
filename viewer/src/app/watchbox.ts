@@ -83,7 +83,11 @@ export function openWatchBox(id: string, t: number | null, live: boolean, onLive
   });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && full) shrink(); });
   window.addEventListener('popstate', () => { if (full) shrink(true); });
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && full) shrink(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && full) shrink();
+    // Full screen with the focus on this page rather than in the viewer: Space plays and pauses it all the same.
+    else if (e.key === ' ' && full && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); tell({ oreWar: 'toggle' }); }
+  });
 
   frame.src = frameSrc(id, t);
   box.hidden = false;

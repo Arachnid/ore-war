@@ -46,11 +46,17 @@ body.stacked #cut-bar span { min-width: 0; }
 /* The map keeps its shape (a little wider than tall) and the room left over goes to the words under it. */
 body.stacked #stage { flex: none; aspect-ratio: 4 / 3; max-height: 62vh; }
 body.stacked #below { flex: 1 1 auto; overflow-y: auto; }
+/* The words and controls always fit on the screen: the map gives up height for them (a short window, a long line), and
+   only words taller than 60% of it scroll. (The ids make these outrank `#app > :not(#stage)` at the top.) */
+body.layout-full.stacked #app > #stage { flex: 0 1 auto; min-height: 0; }
+body.layout-full.stacked #app > #below { flex: 1 0 auto; max-height: 60%; overflow-y: auto; }
 /* Held upright, the map takes the height the phone gives it (the cut turns a wide map to run up the screen, shots.ts
    uprightTurn), and the words and controls under it take only the room they need. */
 @media (orientation: portrait) {
   body.stacked #stage { flex: 1 1 auto; aspect-ratio: auto; max-height: none; min-height: 45vh; }
   body.stacked #below { flex: 0 1 auto; max-height: 45vh; }
+  body.layout-full.stacked #app > #stage { flex: 1 1 auto; min-height: 0; }
+  body.layout-full.stacked #app > #below { flex: 0 0 auto; max-height: 60%; }
 }
 body.stacked #cut-lower { left: 8px; bottom: 8px; max-width: 80%; }
 body.stacked #cut-lower .name { font-size: 22px; }
