@@ -4,7 +4,7 @@ gun_rail|0.7|0|Single railgun shot, sharp metallic crack with electric whine, sh
 gun_cannon|0.7|0|Single small autocannon shot from a toy-sized tank, punchy pop with mechanical clack, dry
 impact|0.6|0|Small projectile hitting a metal robot hull, metallic ping and spark crackle, short, dry
 explode_bot|2.5|0|Small robot exploding, punchy blast with metal debris clattering on the ground, crackling fire tail
-explode_base|4|0|Large armored base structure hit by a big explosion, deep boom, heavy metal groan, debris raining down
+explode_base|7|0|Massive fortress explosion starting instantly: a sharp cracking detonation and a huge deep boom with sub-bass, rolling rumble, secondary explosions popping, heavy metal debris raining down and clattering, crackling fire fading out, nothing before the blast
 base_hit|1.5|0|Heavy armored metal bunker hit by gunfire, deep metallic clang with ringing resonance
 chop|0.6|0|Laser bolt hitting a tree trunk, wood crack and splinters, short, dry
 tree_fall|3|0|Tree creaking then crashing down onto grass, branches snapping, leaves rustling

@@ -8,7 +8,7 @@
 // The elements and their styles are made here, so the page itself does not change.
 import { commentaryByline } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
-import { CameraSpring, Director, playSpeed, resolveCamera, uprightTurn, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+import { CameraSpring, Director, finaleOf, playSpeed, resolveCamera, uprightTurn, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
@@ -303,6 +303,8 @@ export class DirectorView {
   /** Make the viewer show a moment of the cut. */
   private apply(s: DirectorState): void {
     const ctl = this.ctl, playing = s.playing && s.moving;
+    // On the last tick the cut keeps the time, so a base that fell then blows up as the cut stands on it.
+    ctl.setAftermath(s.after);
     if (ctl.state.view !== s.view) ctl.setView(s.view);
     if (ctl.state.selected !== s.select) ctl.select(s.select);
     const inspect = s.select !== null && !this.record;
@@ -415,17 +417,17 @@ export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: 
       input = JSON.parse(text);
     } catch (e) { return refuse(message, 'The shots file could not be read.', [(e as Error).message], record); }
     // In this order, so that a file for another replay is called that, and not faulted for ticks this replay lacks.
-    const loose = validateShots(input);
+    const loose = validateShots(input), finale = finaleOf(host.model.replay.ticks);
     if (!loose.ok) return refuse(message, 'This shots file cannot be played:', loose.errors, record);
     const names = await replayNames(bytes);
     if (!names.includes(loose.file.replay)) return refuse(message, 'This shots file was made for another replay.', [`It names replay ${loose.file.replay.slice(0, 16)}…; this one is ${names[0]!.slice(0, 16)}….`], record);
-    const strict = validateShots(input, { length: host.model.length, factions: host.model.factions.length });
+    const strict = validateShots(input, { length: host.model.length, factions: host.model.factions.length, finale });
     if (!strict.ok) return refuse(message, 'This shots file cannot be played:', strict.errors, record);
     file = strict.file;
   } catch (e) { return refuse(message, 'The shots file could not be checked.', [(e as Error).message], record); }
   // `&voice=<folder>`: where a voiced cut's clips are, on this server (a path from its root).
   const voice = params.get('voice');
-  const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record, voice && /^\/(?!\/)/.test(voice) ? voice : null);
+  const view = new DirectorView(host.model, host.controller, host.scene, new Director(file, { end: host.model.length - 1 }), record, voice && /^\/(?!\/)/.test(voice) ? voice : null);
   // `&captions=0` on a recording: the words are not drawn on the picture; the video carries them as subtitles (render.ts).
   if (record && params.get('captions') === '0') view.recordCaptions = false;
   if (mode === 'wait') { view.hold(); (window as unknown as { __cutStart: () => void }).__cutStart = () => view.start(); }
