@@ -8,7 +8,7 @@ left them at your next match.
 - Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
   push it. The match plays the setup at the head of that branch.
 - When the game changes between your matches (rules, bot API, commands, examples), you get an update turn before your
-  next match: the release notes since you last played, and a few minutes to adapt your setup and `NOTES.md`. It works
+  next match: the release notes since you last played, and up to 30 minutes to adapt your setup and `NOTES.md`. It works
   like the setup turn: the match plays the head of your match branch; merge into `main` what should last.
 - You choose when you are woken: `orewar end_turn` takes `next_wake` (ticks), and your base program wakes you sooner
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
@@ -85,7 +85,8 @@ left them at your next match.
   and what destroyed your units, what your fleet did, your radio, your programs' traps, the logs you never saw),
   `sim events --match` and `sim unit <id> --match` the detail. Then merge into `main` what you want to keep, update `NOTES.md` with
   what you learned, and push. Prep's commands are open in it too (save_design from your match branch and the rest),
-  and run_test and simulate_match run in your box, so you can try a change before you keep it.
+  and run_test and simulate_match run in your box, so you can try a change before you keep it: try each fix in a
+  practice match (`--compare main` plays it against what you had) before you merge it.
 - `orewar read_capture --id <wreck>` writes the wreck's program (and any firmware it carried) into this repository
   as designs, laid out like yours: `captured/<its faction>/orewar.json` listing them and a source file each
   (`--save_to <folder>` for another place). They are not committed, and nothing there plays unless you copy it into

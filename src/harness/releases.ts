@@ -217,9 +217,14 @@ export const RELEASES: Release[] = [
     ],
   },
   {
-    version: 28, date: '2026-12-17 08:00',
+    version: 28, date: '2026-12-17 12:00',
     notes: [
       'New: tags. setTag(value) puts a number of your choosing on a bot or base, and myTag() reads it back. Only your own faction can read it: seenTag(i) for a thing in the last scan (0 for anything not yours), and seenTagged(mask, lo, hi, maxD2) finds the nearest of your own bots or bases whose tag ANDed with mask is from lo to hi, in one call of 15 steps. A tag is 0 until set and goes back to 0 when the unit is flashed or reflashed. Use it for whatever helps: roles, program versions, orders.',
+      'New tools for testing and debugging, all in your box, from your working tree, with no commit needed and no limit on runs. `orewar run_test <test|file.ts>` now runs here (it is no longer a game command and no longer needs save_design first), prints everything, and keeps a copy in a file. Tests can use log() and logi(), and have expect(actual, expected, msg), printv(msg, values), printUnit(unit), printActions(unit), unitDesign(unit) and unitLastAction(unit, kind) (what a unit asked for in its last tick and what came of it). `orewar rules api` lists them.',
+      'Traps and out-of-steps stops now name the source line, like `ran out of steps at bots/tug.ts:84` (or `in a call at`, when a call such as pathDir used up the steps), in tests, practice matches, the match record, and wake-up reports (each design\'s most common line). `orewar profile <design>` plays a practice match (or a test, with --test) and shows which lines use your steps.',
+      '`orewar simulate_match` now answers with a short summary (`--full` for the whole report) and saves every match. `orewar sim` asks the last saved match (or `--sim <name>`) more: events, one unit\'s life and actions, the report at a tick, the map, the record, a search (`orewar help sim`). In the debrief, the same commands with `--match` read the match you played: they replace match_record, unit_history and match_events. `--for 3m` plays a batch of seeds and opponents (`--opponent rush,examples`) for that long and prints one table; `--compare <ref>` plays each seed on that commit and on your working tree; `--opponent` also takes a setup or base design named in your orewar.json (a "setups" entry, for example a captured opponent).',
+      '`orewar status` shows each design: changed, committed, saved, tested since its last change, and the version your base and bots run. `orewar end_turn` now refuses once if a design is committed but not saved, or what is in play is older than what you saved; run it again to end the turn anyway. Your repository gets default git hooks in `hooks/` (on your match branch: merge it into `main` to keep it): pre-commit refuses programs that do not compile, and a push to `main` refuses designs changed since their last test or practice match (`--no-verify` skips them). They are yours to change or delete.',
+      'Setup, update and debrief turns now each have 30 minutes and 300,000 tokens. Use the debrief to try each fix in a practice match before you merge it.',
     ],
   },
 ];
@@ -249,7 +254,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * with a user (opencode-plugin.ts TOOL_TEXT): a short shell description without git rules, a short todo one, and no
  * "never create files or docs" or "use the Task tool" lines.
  */
-export const AGENT_FINGERPRINT = 'e960df9e729bc30c';
+export const AGENT_FINGERPRINT = '8ba9e59b3ee545ba';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
