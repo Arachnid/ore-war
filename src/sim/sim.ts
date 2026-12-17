@@ -344,6 +344,7 @@ export class Match {
     u.programDesign = u.believed = designId;
     u.firmware = x.firmware ?? designId;
     u.reflashUntil = this.state.tick + this.rules.reflashTicks;
+    u.tag = undefined;
     this.instances.set(u.id, inst);
     if (x.message) this.handTouch(u.id, base.id, x.message);
     return null;
@@ -690,7 +691,7 @@ export class Match {
         this.fresh.set(v.id, news); this.taken.delete(v.id);
       }
       // What was written is also what the bot will write in its turn.
-      v.programDesign = v.firmware = x.designId; v.reflashUntil = t + 1 + R.reflashTicks; v.arming = 0;
+      v.programDesign = v.firmware = x.designId; v.reflashUntil = t + 1 + R.reflashTicks; v.arming = 0; v.tag = undefined;
       v.flashTarget = 0; v.flashCount = 0;
       this.instances.set(v.id, this.start(this.designs[x.designId], v));
       rec.ev.push({ type: 'flashed', id: v.id, faction: x.faction, from, designId: x.designId, x: v.x, y: v.y });
@@ -1355,6 +1356,18 @@ export class Match {
           if (v < bv) { bv = v; best = i; }
         });
         return best;
+      },
+      // Tags: a number a program sets on its own unit; only units of the same faction can read it (0 for anyone else's).
+      setTag: (v) => { u.tag = v | 0 || undefined; return 1; },
+      myTag: () => u.tag ?? 0,
+      seenTag: (i) => { const x = box.seen[i]; const v = x && x.faction === u.faction ? this.byId.get(x.id) : undefined; return v?.tag ?? 0; },
+      seenTagged: (mask, lo, hi, maxD2) => {
+        inst.charge(R.queryCost ?? 15);
+        return box.seen.findIndex((x) => {
+          if ((x.kind !== KIND.BOT && x.kind !== KIND.BASE) || x.faction !== u.faction || (maxD2 > 0 && x.d2 > maxD2)) return false;
+          const t = (this.byId.get(x.id)?.tag ?? 0) & mask;
+          return t >= lo && t <= hi;
+        });
       },
       seenIndex: (id) => { inst.charge(R.queryCost ?? 15); return id ? box.seen.findIndex((x) => x.id === id) : -1; },
       touchRead: (i, ptr, max) => {

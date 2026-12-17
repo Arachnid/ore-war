@@ -216,6 +216,12 @@ export const RELEASES: Release[] = [
       'Flashing your own bots no longer needs their battery low: a bot can flash a bot of its own faction at any charge (to give it a new program in the field). The charge limit still applies to another faction\'s bots, and flash() returns -2 only for those. If your code drained a friendly bot or waited for its charge to fall before flashing it, it no longer needs to.',
     ],
   },
+  {
+    version: 28, date: '2026-12-17 08:00',
+    notes: [
+      'New: tags. setTag(value) puts a number of your choosing on a bot or base, and myTag() reads it back. Only your own faction can read it: seenTag(i) for a thing in the last scan (0 for anything not yours), and seenTagged(mask, lo, hi, maxD2) finds the nearest of your own bots or bases whose tag ANDed with mask is from lo to hi, in one call of 15 steps. A tag is 0 until set and goes back to 0 when the unit is flashed or reflashed. Use it for whatever helps: roles, program versions, orders.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -243,7 +249,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * with a user (opencode-plugin.ts TOOL_TEXT): a short shell description without git rules, a short todo one, and no
  * "never create files or docs" or "use the Task tool" lines.
  */
-export const AGENT_FINGERPRINT = '854dc11538446d13';
+export const AGENT_FINGERPRINT = '8b69415621ff0585';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

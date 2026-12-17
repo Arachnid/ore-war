@@ -71,7 +71,7 @@ export const RULES = {
   diagonal: true,
   diagonalPct: 150,
   pathDirCost: 60,
-  // Steps each of the query calls (seenNearest, seenBest, seenIndex, touchRead, terrainRect, baseId) charges, on top of
+  // Steps each of the query calls (seenNearest, seenBest, seenIndex, seenTagged, touchRead, terrainRect, baseId) charges, on top of
   // the call itself (Nick, 2026-12-16): they replace loops of hundreds of steps, and a small charge keeps a premium on
   // not asking at all.
   queryCost: 15,
