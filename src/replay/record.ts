@@ -11,8 +11,8 @@ export class MatchRecorder {
   private hashed = -1;
   constructor(private w: ReplayWriter, private m: Match) {}
 
-  header(map: MapFile, seed: number, factions: HeaderLine['factions'], oneShot = false): void {
-    this.w.push({ k: 'header', version: REPLAY_VERSION, map, seed, rules: this.m.rules, parts: this.m.parts, factions, ...(oneShot ? { oneShot: true } : {}) });
+  header(map: MapFile, seed: number, factions: HeaderLine['factions'], oneShot = false, budget?: HeaderLine['budget']): void {
+    this.w.push({ k: 'header', version: REPLAY_VERSION, map, seed, rules: this.m.rules, parts: this.m.parts, factions, ...(oneShot ? { oneShot: true } : {}), ...(budget ? { budget } : {}) });
   }
   /** `look`: how the design is drawn, when its agent gave it one. The simulator does not know of looks, so it comes from the caller. */
   design(id: number, look?: Look | null, origin?: DesignOrigin): void {

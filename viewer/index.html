@@ -37,6 +37,17 @@
   .faction .brief, .faction .more { display: none; }
   .faction .stats { color: var(--dim); font-size: 11.5px; gap: 10px; }
   .faction .stats b { color: var(--text); font-weight: 600; }
+  /* The agent's budget left (ui.ts budget()): an hourglass, a meter and one figure; red when low, a dot while awake. */
+  .faction .budget { align-items: center; gap: 6px; margin-top: 3px; color: var(--dim); font-size: 11.5px; }
+  .faction .budget .icon { display: inline-flex; flex: none; }
+  .faction .budget .meter { flex: 1; height: 5px; background: #2a2f38; border-radius: 2px; overflow: hidden; }
+  .faction .budget .meter i { display: block; height: 100%; background: #ffc107; }
+  .faction .budget b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; min-width: 3.2ch; text-align: right; }
+  .faction .budget.low .meter i { background: #ff6b6b; }
+  .faction .budget.low b { color: #ff8a8a; }
+  .faction .budget.awake b::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #7dd3fc; box-shadow: 0 0 6px #7dd3fc; vertical-align: 1px; animation: budget-awake 1.4s ease-in-out infinite; }
+  @keyframes budget-awake { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .faction .budget.awake b::before { animation: none; } }
   .stat { display: inline-flex; align-items: center; gap: 3px; } .stat svg { flex: none; }
   .faction .kills .stat + .stat { margin-left: 8px; } .faction .brief .stat + .stat { margin-left: 6px; }
   .bar { height: 5px; background: #000; border-radius: 2px; margin: 3px 0; overflow: hidden; }

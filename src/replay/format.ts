@@ -23,6 +23,9 @@ export interface HeaderLine {
   factions: { name: string; site: number; model: string; instructions?: string; repo?: FactionRepo }[];
   /** True for a one-shot match: agents were woken at tick 0 only. */
   oneShot?: boolean;
+  /** Each agent's budget for the match: tokens (counted as budgetTokens counts them) and real time in wake-ups (ms).
+   *  0 for one with no limit. For spectators; absent in one-shot matches and replays from before (2026-12-17). */
+  budget?: { tokens: number; ms: number };
 }
 /** `look`: how bots built from this design are drawn; left out, the default look for its parts. Not needed to re-run. */
 /** `origin`: the repository commit, file and blob hash the source was read from, for a design from a player's repository. */
@@ -57,6 +60,9 @@ export interface WakeLine {
   /** The game was held at this tick for an outage of the side's model provider: how long (ms), and how many times
    *  the side was woken again (MatchSetup.pause). Absent when it was not. */
   paused?: { ms: number; tries: number };
+  /** The real time this wake-up took from its time budget (ms): the try that played, less any time the harness
+   *  itself was down. Absent in replays from before (2026-12-17). */
+  ms?: number;
 }
 /** A dev-box agent's debrief, after the end of the match: what it said and did (its repository work), its tokens,
  *  and how it ended. Written after the end line; nothing in it changes the match. */
