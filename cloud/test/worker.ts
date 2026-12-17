@@ -85,6 +85,7 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       const team = this.state.request?.factions.find((f) => f.team?.token === who);
       if (!team) return Response.json({ text: 'unknown faction token', isError: true }, { status: 401 });
       if (url.pathname === '/door/wait') return Response.json({ turn: 1, report: `report for ${team.name}`, keepalive: 5 });
+      if (url.pathname === '/door/view') return Response.json({ faction: this.state.request!.factions.indexOf(team), events: [], from: Number(url.searchParams.get('from')), hold: Number(url.searchParams.get('hold')) });
       return Response.json({ text: `${request.method} ${url.pathname} from ${team.name}: ${sent}` });
     }
     if (request.method === 'GET' && url.pathname === '/events') {

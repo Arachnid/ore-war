@@ -5,6 +5,8 @@
 //   POST /api/challenges                 make one: { name, invite? } -> 201 { code, url, token, expires }
 //   GET  /api/challenges/:code           how it stands (ChallengeInfo): open to whoever has the link
 //   POST /api/challenges/:code/accept    the other team takes it up: { name } -> { code, token, expires }
+//   GET  /api/challenges/:code/view      a team's own viewer: what its side knows, with its view key as a Bearer
+//                                        (challenge.ts challengeView; the key is the kit's `orewar view`)
 //   *    /api/challenges/:code/door/...  a team's `orewar` commands, with its token as a Bearer: answered by the
 //                                        challenge before the match, and by the match's door once it has begun
 //
@@ -13,7 +15,7 @@
 // only the link.
 import { CHALLENGES_PATH, type ApiError } from '../../src/server/api';
 import type { FactionRequest } from '../../src/server/protocol';
-import { acceptChallenge, challengeDoor, challengeInfo, createChallenge, type ChallengeDeps, type ChallengeStore, type StartedMatch } from './challenge';
+import { acceptChallenge, challengeDoor, challengeInfo, challengeView, createChallenge, type ChallengeDeps, type ChallengeStore, type StartedMatch } from './challenge';
 import { readLimitedJson } from './validate';
 
 export interface ChallengeVars {
@@ -61,7 +63,7 @@ export async function challengesApi(request: Request, vars: ChallengeVars, path:
     if (limited) return limited;
     return json(await createChallenge(deps, body), 201);
   }
-  const m = /^\/api\/challenges\/([^/]+)(\/accept|\/door\/[a-z]+)?$/.exec(path);
+  const m = /^\/api\/challenges\/([^/]+)(\/accept|\/view|\/door\/[a-z]+)?$/.exec(path);
   if (!m) return fail(404, 'not found');
   const [, code, rest] = m;
   if (rest === undefined) {
@@ -73,6 +75,10 @@ export async function challengesApi(request: Request, vars: ChallengeVars, path:
     if (method !== 'POST') return fail(405, 'accept a challenge with POST', { allow: 'POST' });
     const answer = await acceptChallenge(deps, code, await readLimitedJson(request, host.maxBodyBytes));
     return answer instanceof Response ? answer : json(answer);
+  }
+  if (rest === '/view') {
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+    return challengeView(deps, code, (request.headers.get('authorization') ?? '').replace(/^Bearer /, ''), new URL(request.url).searchParams, request.signal);
   }
   if (method !== 'GET' && method !== 'POST') return fail(405, 'method not allowed', { allow: 'GET, POST' });
   const token = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');

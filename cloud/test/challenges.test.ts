@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChallengeInfo, CreateChallengeResponse, GalleryPage, MatchInfo } from '../../src/server/api';
 import type { WaitReply } from '../../src/harness/team';
-import { CHALLENGE, sha256Hex } from '../src/challenge';
+import { CHALLENGE, sha256Hex, viewKeyOf } from '../src/challenge';
+const createHashHex = (t: string): Promise<string> => sha256Hex(t);
 import { d1Challenges } from '../src/challenge-store';
 import { challengesApi, type ChallengeHost } from '../src/challenges';
 import { BASE, CLOSING, E, app, cleanUp, created, fake, get, info, post, push, until } from './helpers';
@@ -177,6 +178,31 @@ describe('challenges', () => {
     const id = (await challenge(c.code)).matchId!;
     created.push(id);
     expect(id).not.toBe(second.id);
+  });
+
+  it('gives each team a view of its own side by a key that opens nothing else', async () => {
+    const c = await accepted();
+    const key = async (token: string) => viewKeyOf(await createHashHex(token));
+    const view = (k: string, q = '') => app.fetch(new Request(`${BASE}/api/challenges/${c.code}/view${q}`, { headers: { authorization: `Bearer ${k}` } }));
+    const aces = await key(c.aces), bees = await key(c.bees);
+    expect(await (await view(aces)).json()).toEqual({ faction: 0, events: [], waiting: 'Waiting for both teams to run `orewar wait`.', retry: CHALLENGE.pollS });
+    expect((await (await view(bees)).json() as { faction: number }).faction).toBe(1);
+    // Not a token, not a token's hash, not another challenge's key: 401.
+    expect((await view(c.aces)).status).toBe(401);
+    expect((await view(await sha256Hex(c.aces))).status).toBe(401);
+    expect((await view('')).status).toBe(401);
+    // A view key gives no order.
+    expect((await door(c.code, aces, '/ping', {})).status).toBe(401);
+    expect((await app.fetch(new Request(`${BASE}/api/challenges/${c.code}/view`, { method: 'POST' }))).status).toBe(405);
+    // Once the match is on, it is the runner's door that answers, for the team the key is for, with the read's place.
+    await wait(c.code, c.aces);
+    await wait(c.code, c.bees);
+    created.push((await challenge(c.code)).matchId!);
+    expect(await (await view(bees, '?from=12&hold=60')).json()).toEqual({ faction: 1, events: [], from: 12, hold: 25 });
+    // The page is the viewer, its files beside it.
+    expect(await (await get(`/c/${c.code}/team`)).text()).toBe('asset /');
+    expect(await (await get(`/c/${c.code}/assets/app.js`)).text()).toBe('asset /assets/app.js');
+    expect(await (await get(`/c/${c.code}/team/x`)).text()).toBe('asset /team/x');
   });
 
   it('lapses a day after it was made, if no match has begun', async () => {

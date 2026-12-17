@@ -344,7 +344,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     res.on('close', () => { if (!res.writableEnded) gone.abort(); });
     const headers = new Headers();
     for (const k of ['authorization', 'content-type']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
-    const asked = new Request(`http://local${path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
+    const asked = new Request(`http://local${req.url ?? path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
     let answer: Response;
     try {
       answer = await challengesApi(asked, { CHALLENGES: 'open' }, path, {
