@@ -136,10 +136,10 @@ describe('playing one', () => {
     const [second] = await queued();
     const g2 = (await view(t)).games.find((g) => g.status === 'scheduled')!;
     // A void match is played again with the same pairing.
-    await played(second, await finished(g2.a, g2.b!, null, { void_reason: 'provider outage' }));
+    await played(second, await finished(g2.a, g2.b!, null, { void_reason: 'Void: provider outage.' }));
     await runTournaments(ENV, now + 3 * MIN);
     after = await view(t);
-    expect(after.games.filter((g) => g.a === g2.a && g.b === g2.b).map((g) => [g.status, g.note])).toEqual([['void', 'Void: provider outage'], ['scheduled', 'Replay of a void match']]);
+    expect(after.games.filter((g) => g.a === g2.a && g.b === g2.b).map((g) => [g.status, g.note])).toEqual([['void', 'Void: provider outage.'], ['scheduled', 'Replay of a void match']]);
     const [replay] = await queued();
     await played(replay, await finished(g2.a, g2.b!, g2.b));
     await runTournaments(ENV, now + 4 * MIN);
