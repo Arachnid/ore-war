@@ -82,6 +82,32 @@ describe('the interest score', () => {
     expect([asked.length, plain.tagline, plain.score]).toEqual([0, undefined, plain.signalScore]);
   });
 
+  it('gives the model the arena coming in: what earlier matches were decided by, from their commentaries', async () => {
+    const id = 'earlierfilm00001', before = Date.now() - 60_000;
+    await E.REPLAYS.put(`scout/${id}.notes.json`, JSON.stringify({ tagline: 'Drained guards boarded again', notes: [] }));
+    await E.DB.prepare(`INSERT INTO matches (id, created, finished, status, map, seed, factions, public, stop_token_hash, notes_key, auto_tagline)
+      VALUES (?, ?, ?, 'done', 'faultline', 1, ?, 1, 'x', ?, 'NOT THIS ONE')`).bind(id, before - 100, before,
+      JSON.stringify([{ name: 'Red', adapter: 'devbox', model: 'a/red', place: 0 }, { name: 'Blue', adapter: 'devbox', model: 'b/blue', place: 1 }]), `scout/${id}.notes.json`).run();
+    try {
+      const made = await create({ factions: SCRIPTED });
+      await playReal(made.id, ['a/red', 'b/blue']);
+      let body: { messages: { role: string; content: string }[] } | null = null;
+      const fetcher = (async (_: string, init: RequestInit) => {
+        body = JSON.parse(init.body as string);
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 50, tagline: 'Miners race for the middle', story: STORY }) } }] });
+      }) as unknown as typeof fetch;
+      await scoreMatch({ ...E, GATEWAY_ADMIN_TOKEN: 'token', CLOUDFLARE_ACCOUNT_ID: 'acct' }, made.id, fetcher);
+      const [system, user] = body!.messages.map((m) => m.content);
+      expect(system).toContain('the arena coming in');
+      expect(user).toMatch(/^# The arena coming in\n\n## What recent matches were decided by/);
+      expect(user).toContain('Red v Blue: Red won. "Drained guards boarded again"');
+      expect(user).toContain('# This match');
+      expect(user).not.toContain('NOT THIS ONE'); // the commentary's tagline, never another match's interest words
+    } finally {
+      await E.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run();
+    }
+  });
+
   it('never reaches a commentator: not in its form guide, not in what its runner is sent', async () => {
     const made = await create({ factions: SCRIPTED });
     await playReal(made.id);
