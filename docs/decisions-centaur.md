@@ -71,7 +71,41 @@ own machine. Choices marked **[call]** are this change's own and open to change.
   `examples`, `check` and `simulate_match` already run locally. Packaging it (npm, Docker) with a version check is
   its own change.
 
+## The team viewer (2026-12-17)
+
+Each team can watch its own match live, as its side knows it: `orewar view` prints a private link,
+`/c/<code>/team#<key>`. The sketch's decision ("a fogged live viewer filtered on the server") is followed; these are
+this change's calls.
+
+- **[call] The cut is made on the runner, from the match itself, not in the page.** `TeamFilter`
+  (src/replay/team-view.ts) reads the replay line by line, as it is written, and passes on a whitelist: the
+  header with names and sites only, the side's own designs, commands, wake-ups and tool log, the end. A tick
+  goes out only after the side's memory has been brought up to date for it, cut to the units, wrecks, shots,
+  trees and events its base and linked bots can see, followed by a `sight` line: what the side knows of the map
+  (as changes), what it sees now, the units and ghosts it remembers, and the deposits as it last saw them. The
+  page draws those; it never re-runs the match, so nothing it is not sent can be worked out from it. Any line
+  kind not on the list is dropped, so a new kind is private until someone decides otherwise.
+- **[call] What the other side is shown as.** Units in sight carry kind, faction, place, hit points, facing,
+  what they tow and their parts (so they look right), and nothing of their memory, cargo, steps or programs.
+  Their designs arrive when first seen, as a body with no name, code or binary. Hashes, memory snapshots,
+  the other side's wake-ups, notes and spend never leave the runner.
+- **[call] The map's shape and its deposits' places are public**, as they are to the agents (the first report
+  names them); amounts are what the side last saw, and a deposit seen mined out reads 0.
+- **[call] A key of its own, after the `#`.** The view key is `sha256('view:' + sha256(token))`, worked out by
+  the kit and by the server from the hash it already keeps; nothing new is stored. It goes after the `#` so it
+  is not in server or proxy logs, and is sent as a bearer header. It opens the view and nothing else: it gives
+  no orders, and the token does not open the view. Sharing the link shows your side to whoever has it, as a
+  coach would see it, which is the point; the kit says so.
+- **[call] Watching is not being there.** A read of the view does not count as activity for the keepalive, so a
+  page left open does not hold a turn open.
+- **[call] The clock is shown**: whose turn it is, whether your agent is awake, how long until the keepalive
+  ends the turn, how much of the match clock is left.
+- **[call] Nothing to inspect.** In team mode the view is locked to the side, and the other side's chip shows
+  only its name: no ore, no unit count, no clock. A bot's memory and steps cannot be inspected, since that
+  needs a re-run of the match.
+  Once the match ends the page links to its own page and replay, where everything is.
+
 ## Not here
 
-Sign-in and team accounts, the fogged team viewer, the packaged kit, the lobby and ladder, moderation and
+Sign-in and team accounts, the packaged kit, the lobby and ladder, moderation and
 untrusted-text labelling, spectator notes, the debrief turn, correspondence mode.
