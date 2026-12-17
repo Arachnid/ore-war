@@ -13,7 +13,7 @@ import {
   PerspectiveCamera, Scene as World, Vector3, WebGLRenderer, type Material,
 } from 'three';
 import { COLOURS } from '../../src/palette';
-import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
+import { TICKS_PER_SECOND, ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
 import { Tracks, wear } from './tracks';
 import { AIM_HOLD, AIM_RETURN, BUILD_TICKS, DEBRIS_PIECES, DEBRIS_TICKS, bearing, buildIn, debris, glow, recoil, turretBearing } from './motion';
@@ -23,9 +23,10 @@ import { SightFeed, type SightNow } from './sight';
 import type { Grid } from '../../src/look/types';
 import { columns, gridMesh, linear, turretSeat, voxelMesh, type MeshData } from './voxels';
 import { biomeOf, type BiomePalette } from './biomes';
-import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
+import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, splitWater, type CellMesh } from './terrain';
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
-import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName } from './bloom';
+import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName, software } from './bloom';
+import { TONE, WaterClock, aoAtStart, aoMode, toneOf, waterMaterial } from './effects';
 import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, armingLight, blast, chips, detonation, scorch, shake as blastShake, shot } from './fx';
 /** A facing (the game's direction numbers) as eighths of a turn clockwise from north. */
 const EIGHTHS = [0, 2, 4, 6, 1, 3, 5, 7];
@@ -87,6 +88,8 @@ export class Scene {
   private world = new World();
   private eye = new PerspectiveCamera(FOV, 1, 0.1, 1000);
   private lit = new MeshLambertMaterial({ vertexColors: true });
+  private waterTop = waterMaterial(TSUB);
+  private water = new WaterClock();
   private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f, ...SEEN });
   /** Live units: as `lit`, and marking where they are seen, so that their see-through shapes are not drawn over them. */
   private unitLit = new MeshLambertMaterial({ vertexColors: true, ...SEEN });
@@ -175,9 +178,14 @@ export class Scene {
     this.renderer.setClearColor(this.biome.clear);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false; // shadows are drawn again only when something has moved (see draw)
-    const mode = bloomMode(new URLSearchParams(location.search).get('bloom'));
-    if (bloomAtStart(mode, rendererName(this.renderer))) this.bloom = new Bloom(this.renderer, this.world, this.eye);
-    if (mode === 'auto' && this.bloom) this.bloomWatch = new FrameWatch();
+    const page = new URLSearchParams(location.search), mode = bloomMode(page.get('bloom')), aoAsked = aoMode(page.get('ao')), gpu = rendererName(this.renderer);
+    // Light past what the screen can show rolls off rather than clipping (effects.ts).
+    this.renderer.toneMapping = toneOf(page.get('tone'));
+    this.renderer.toneMappingExposure = TONE.exposure;
+    const glow = bloomAtStart(mode, gpu), ao = aoAtStart(aoAsked, glow, software(gpu));
+    if (glow || ao) this.bloom = new Bloom(this.renderer, this.world, this.eye, { glow, ao });
+    if ((mode === 'auto' && glow) || (aoAsked === 'auto' && ao)) this.bloomWatch = new FrameWatch();
+    this.water = new WaterClock(page.get('water') === '0' || matchMedia?.('(prefers-reduced-motion: reduce)').matches);
     const over = document.createElement('canvas');
     over.id = 'map-hud';
     over.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
@@ -237,11 +245,16 @@ export class Scene {
       // frame cost about three draws.
       const moving = !this.ctl.handClock && (s.playing || this.renderer.shadowMap.needsUpdate);
       if (inked || key !== this.lastKey || moving) {
+        // The water moves on only in frames drawn anyway: it never makes a frame of its own.
+        this.waterTop.time.value = this.water.frame(this.deltaMS, this.ctl.handClock ? this.ctl.time / TICKS_PER_SECOND : undefined);
         if (this.bloom) this.bloom.render(); else this.renderer.render(this.world, this.eye);
         this.pictures++;
       }
-      // Frames too slow while the match plays: the glow goes, for good.
-      if (s.playing && this.bloomWatch?.note(this.deltaMS)) { this.bloom?.dispose(); this.bloom = this.bloomWatch = null; }
+      // Frames too slow while the match plays: the shade in screen space goes first, then the glow, for good.
+      if (s.playing && this.bloomWatch?.note(this.deltaMS)) {
+        if (this.bloom?.shading) this.bloom.dropAo();
+        else { this.bloom?.dispose(); this.bloom = this.bloomWatch = null; }
+      }
       this.lastKey = key;
       requestAnimationFrame(frame);
     };
@@ -364,8 +377,12 @@ export class Scene {
       this.lands.push({ mesh, colour: data.colour.slice(), cellOf: data.cellOf });
       return mesh;
     };
-    const ground = groundMesh(m, this.biome);
-    this.land = add(ground, 1 / TSUB, -GROUND_TOP / TSUB, true);
+    const ground = groundMesh(m, this.biome), [dry, wet] = splitWater(ground);
+    this.land = add(dry, 1 / TSUB, -GROUND_TOP / TSUB, true);
+    // The tops of the water: their own mesh, for their own material (effects.ts), fogged with the rest of the land.
+    const water = add(wet, 1 / TSUB, -GROUND_TOP / TSUB, false);
+    water.material = this.waterTop;
+    this.land.add(water);
     this.land.add(add(sceneryMesh(m, this.biome), 1 / FINE, 0, false)); // the land is not moved as a whole, so its children are placed in the map's own units
     // Open ground: one flat square with a picture of its blocks' tops on it. It takes shadows but casts none.
     const [tw, th] = ground.textureSize, texture = new DataTexture(ground.texture.slice(), tw, th, RGBAFormat);
@@ -408,7 +425,8 @@ export class Scene {
     g.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
     g.setAttribute('color', new BufferAttribute(new Float32Array(colour), 3));
     g.setIndex(index);
-    const mesh = new Mesh(g, new MeshBasicMaterial({ vertexColors: true }));
+    // Not tone mapped: its far edge is the backdrop's own colour, which the screen shows as it is.
+    const mesh = new Mesh(g, new MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
     mesh.frustumCulled = false;
     return mesh;
   }
