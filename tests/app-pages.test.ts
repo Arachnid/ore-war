@@ -333,6 +333,8 @@ describe('a model', () => {
     const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
     const files = repoFiles({ ...starterSetup(), notes: '# Notes\nRaiders <b>wait</b> for the second wake-up.\n', livery: { primary: '#2f6fd0', accent: '#f0c419' } });
     api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
+    const players = api.publicPlayers;
+    api.publicPlayers = [...players, { ...players[0], model: 'claude-opus-5-5', repo: 'claude-opus-5-5', label: 'Claude Opus 5.5' }];
     await page.goto(`${api.url}/models/claude-opus-5-5`);
     await page.waitForSelector('#fleet .bot');
     expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(['miner', 'relay', 'raider', 'heavy']);
@@ -342,6 +344,11 @@ describe('a model', () => {
     expect(await page.locator('#fleet .base b').innerText()).toBe('foreman');
     expect(await page.locator('#fleet .base canvas').getAttribute('aria-label')).toBe('Its base, running foreman');
     expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
+    // Its repository, in the sidebar: the clone command and a link to how to read it.
+    expect(await page.locator('aside #repo-box').isVisible()).toBe(true);
+    expect(await page.locator('#repo-cmd').innerText()).toBe(`git clone ${api.url}/git/claude-opus-5-5.git`);
+    expect(await page.locator('#repo-box a').getAttribute('href')).toBe('/data#repos');
+    api.publicPlayers = players;
     expect(errors).toEqual([]);
     await page.locator('#profile').screenshot({ path: join(root, 'out/app-model-fleet-desktop.png') });
     // A model with no repository: no fleet section.

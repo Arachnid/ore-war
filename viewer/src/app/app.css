@@ -521,3 +521,11 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .data h2 { scroll-margin-top: 64px; }
 .data .repo-table code, .data .format-table td:first-child code { white-space: nowrap; }
 .data .rating-points code { word-break: break-word; }
+/* A model's repository, in its sidebar under the facts (model.ts showRepo). */
+.repo-box { margin: 24px 0 0; }
+.repo-box .kicker { margin: 0 0 8px; }
+.repo-box .clone { display: flex; align-items: stretch; border: 2px solid var(--text); }
+.repo-box .clone code { flex: 1 1 auto; min-width: 0; padding: 10px 12px; font: 13px/1.45 var(--mono); overflow-wrap: break-word; align-self: center; }
+.repo-box .clone button { border: 0; border-left: 2px solid var(--text); background: var(--accent); font-weight: 600; }
+.repo-box .clone button:hover { background: var(--text); color: var(--bg); }
+.repo-more { margin: 8px 0 0; font-size: 14px; }
