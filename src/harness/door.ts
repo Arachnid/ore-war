@@ -7,7 +7,7 @@ import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
 import type { Rules } from '../config';
-import { argProblem, unknownTool, type ToolResult } from './tools';
+import { argProblem, unknownTool, type GameStatus, type ToolResult } from './tools';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, type RepoSnapshot } from './repo';
 import { STOP_NOW, STOP_NOW_BOX } from './wakes';
@@ -26,6 +26,12 @@ const IN_THE_BOX: Record<string, string> = {
   simulate_match: 'simulate_match is not a game command here: `orewar simulate_match` plays it in your dev box, from your working tree',
   run_test: 'run_test is not a game command here: `orewar run_test <test>` runs it in your dev box, from your working tree',
 };
+
+/** The debrief's questions about the match just played: `orewar sim <query> --match` asks them, so that one set of
+ *  commands reads practice matches and the real one alike (agents rarely found unit_history and match_events: 2 and
+ *  13 uses in 32 debriefs). Not listed to a faction that plays from its repository, and not counted: they change
+ *  nothing. */
+export const RECORD_QUERIES = new Set(['match_record', 'unit_history', 'match_events', 'match_report']);
 
 /** save_design for a faction whose designs come from its repository. */
 const SAVE_FROM_REPO: ToolDef = {
@@ -69,17 +75,25 @@ export class DoorSlot {
   /** The rules the faction's practice matches are played by, as its last turn's tools had them: `orewar
    *  simulate_match` plays in the box by them (GET /practice). */
   practiceRules: Partial<Rules> | undefined;
+  /** Turns opened so far: one turn's number, so the box can tell a second end_turn in the same turn (GET /status). */
+  turns = 0;
   open(tools: Toolbox, limit: number, onOver?: () => void): void {
+    this.turns++;
     if (tools.practiceRules) this.practiceRules = tools.practiceRules;
     this.tools = tools; this.limit = limit; this.calls = 0; this.onOver = onOver ?? null;
     this.lastDefs = tools.defs();
   }
   close(): void { this.tools = null; this.onOver = null; }
+  /** GET /status: what is saved and in play, while a turn is open (src/devbox/status.ts). Counts as no command. */
+  status(): { code: number; body: { turn: number; game?: GameStatus } | { text: string; isError: true } } {
+    if (!this.tools) return { code: 409, body: { text: 'not your turn: the game answers status only while you are woken', isError: true } };
+    return { code: 200, body: { turn: this.turns, ...(this.tools.status ? { game: this.tools.status() } : {}) } };
+  }
   get isOpen(): boolean { return this.tools !== null; }
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name) && !RECORD_QUERIES.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -89,6 +103,8 @@ export class DoorSlot {
     if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over: stop now, with no more commands of any kind. Your next wake-up comes to you as a new message.' };
     if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
+    // Questions about the match just played (`orewar sim ... --match`): answered whatever the turn has left, uncounted.
+    if (this.repo && RECORD_QUERIES.has(name)) { const r = await tools.call(name, input ?? {}); return { status: 200, text: r.text + footerText(this.footer), ...(r.isError ? { isError: true } : {}) }; }
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
     // Arguments that do not fit the command are refused before it is counted, saying what it takes: a wrong guess at
     // an argument's name must not cost a command (Muse spent all 12 of its first wake-up's on them, 2026-12-15).
@@ -153,8 +169,8 @@ export class TurnDoor {
 
   /**
    * POST /call {name, input} -> the tool's text. GET /tools -> the definitions of the latest turn. GET /rules -> the
-   * rulebook. For a team's slot also POST /wait (a WaitRequest -> a WaitReply, held until there is something to say)
-   * and POST /ping. All need
+   * rulebook. GET /status -> { turn, game } (DoorSlot.status) while a turn is open. For a team's slot also POST /wait (a
+   * WaitRequest -> a WaitReply, held until there is something to say) and POST /ping. All need
    * `Authorization: Bearer <slot token>`. Answers JSON: { text, isError? } or { tools }.
    */
   handler(): (req: http.IncomingMessage, res: http.ServerResponse) => void {
@@ -177,6 +193,7 @@ export class TurnDoor {
       }
       if (req.method === 'GET' && path === '/tools') { req.resume(); send(200, { tools: slot.defs() }); return; }
       if (req.method === 'GET' && path === '/practice') { req.resume(); send(200, { rules: slot.practiceRules ?? {} }); return; }
+      if (req.method === 'GET' && path === '/status') { req.resume(); const r = slot.status(); send(r.code, r.body); return; }
       if (req.method === 'GET' && path === '/rules') { req.resume(); send(200, { text: slot.rulebook || 'The rules arrive with your first wake-up.' }); return; }
       if (req.method !== 'POST' || path !== '/call') { req.resume(); send(404, { text: 'POST /call or GET /tools', isError: true }); return; }
       const chunks: Buffer[] = [];

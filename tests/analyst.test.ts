@@ -98,7 +98,7 @@ describe('events', () => {
   it('lists what happened, filtered by ticks, type, faction and unit, a page at a time', () => {
     const all = allRows((from) => S.events({ from }));
     expect(all.pages).toBeGreaterThan(2);
-    expect(all.head).toBe(`Events in ticks 0 to 1699, of every type but log and shot: ${all.rows.length}.`);
+    expect(all.head).toBe(`Events in ticks 0 to 1699, of every type but log, shot and radio: ${all.rows.length}.`);
     const ticks = all.rows.map((r) => Number(/^tick (\d+) \[/.exec(r)![1]));
     expect([...ticks].sort((a, b) => a - b)).toEqual(ticks);
     expect(all.rows.some((r) => r.includes('[shot]') || r.includes('[log]'))).toBe(false);
@@ -317,6 +317,11 @@ describe('radio and touch', () => {
     expect(G.radio({ channel: CHANNEL, sender: caller, word: WORD })).toContain(`on channel ${CHANNEL}, sent by #${caller} (red caller), of the word 0x0000beef (${WORD}): 1.`);
     for (const a of [{ channel: 3 }, { sender: listener }, { word: 1 }, { to_tick: tx - 1 }]) expect(G.radio(a)).toMatch(/: 0\. .*\nNone\.$/);
     bad(G.radio({ sender: 3 }), 'there is no unit 3'); bad(G.radio({ channel: -1 }), 'channel must be 0 or more'); bad(G.radio({ word: 'beef' }), 'word must be a whole number');
+ 
+    // As an event, too, and found by its text; not listed unless asked for.
+    expect(G.events({ type: 'radio' })).toContain(`tick ${tx} [radio] #${caller} (red caller) sent 0x0000beef (${WORD}) on channel ${CHANNEL}`);
+    expect(G.events({ text: 'BEEF' })).toMatch(/saying "BEEF": 1\.\ntick \d+ \[radio\]/);
+    expect(G.events()).not.toContain('[radio]');
   });
   it('pages a busy match, and counts what the record counts', () => {
     const sent = scripted.ticks.reduce((n, t) => n + t.tx.length, 0);

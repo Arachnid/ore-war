@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
 import { AGENT_VERSION } from '../../src/harness/releases';
-import { BASELINE_VERSION, artifactsSnapshot, bootBox, boxEnv, playerState, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { BASELINE_VERSION, CAP_REFUSED, artifactsSnapshot, capReached, bootBox, boxEnv, playerState, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -32,6 +32,29 @@ describe('dev boxes', () => {
     expect(calls).toEqual([{ model: 'google/gemini-3.5-flash', options: { gateway: { id: 'default', metadata: { app: 'ore-war', match: 'm1', player: 'google-gemini-3-5-flash', via: 'devbox' } } } }]);
     expect((await ask('anthropic/claude-opus-5.5')).status).toBe(403);
     expect(calls).toHaveLength(1);
+  });
+
+  it('refuse a model call once the turn\'s token cap is reached, before it is made, in words OpenCode does not retry', async () => {
+    let calls = 0;
+    const env = { AI: { run: async () => { calls++; return { choices: [] }; } } } as unknown as Env;
+    const cfg = { matchId: 'm1', repo: 'google-gemini-4-carbon', model: 'google/gemini-4-carbon' };
+    const ask = (capped: boolean) => modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: cfg.model, messages: [] }) }), env, cfg, undefined, async () => capped);
+    expect((await ask(false)).status).toBe(200);
+    const refused = await ask(true);
+    expect(refused.status).toBe(402);
+    expect(await refused.json()).toEqual({ error: { message: CAP_REFUSED } });
+    expect(calls).toBe(1);
+  });
+
+  it('reach a turn\'s cap as the match budget counts tokens (uncached prompt plus output), in the match it was set for', () => {
+    const used = { matchId: 'm1', calls: 3, input: 1000, cacheRead: 700, cacheWrite: 0, output: 200 }; // 500
+    expect(capReached('m1', undefined, used)).toBe(false);
+    expect(capReached('m1', { matchId: 'm1', cap: 501 }, used)).toBe(false);
+    expect(capReached('m1', { matchId: 'm1', cap: 500 }, used)).toBe(true);
+    expect(capReached('m2', { matchId: 'm1', cap: 0 }, used)).toBe(false);
+    // Usage kept from an earlier match counts nothing in this one.
+    expect(capReached('m2', { matchId: 'm2', cap: 1 }, used)).toBe(false);
+    expect(capReached('m2', { matchId: 'm2', cap: 0 }, used)).toBe(true);
   });
 
   it('leave out the harness\'s sampling settings, and count each call\'s tokens where it is made', async () => {
@@ -107,9 +130,10 @@ describe('dev boxes', () => {
   });
 
   it('are reached by the runner by player, and only for the match they are playing', async () => {
-    const names: string[] = [], paths: string[] = [];
+    const names: string[] = [], paths: string[] = [], caps: [string, number | null][] = [];
     const DEVBOX = { idFromName: (n: string) => (names.push(n), n), get: () => ({
       config: async () => ({ matchId: 'm 1' }),
+      setCap: async (m: string, cap: number | null) => { caps.push([m, cap]); },
       usage: async (m: string) => (m === 'm 1' ? { calls: 2, input: 9, output: 1, cacheRead: 0, cacheWrite: 0 } : null),
       restart: async (m: string) => { if (m !== 'm 1') throw new Error('that box is not playing this match'); return { ms: 5 }; },
       fetch: async (r: Request) => (paths.push(new URL(r.url).pathname + new URL(r.url).search), new Response('hi')),
@@ -120,6 +144,13 @@ describe('dev boxes', () => {
     expect((await boxFetch(new Request('http://box.internal/p1/m2/session'), { DEVBOX })).status).toBe(409);
     // The meter is answered by the box's Durable Object, not by the box.
     expect(await (await boxFetch(new Request('http://box.internal/p1/m%201/_orewar/usage'), { DEVBOX })).json()).toEqual({ calls: 2, input: 9, output: 1, cacheRead: 0, cacheWrite: 0 });
+    expect(paths).toHaveLength(1);
+    // A turn's token cap is set there too, or lifted.
+    const cap = (body: string) => boxFetch(new Request('http://box.internal/p1/m%201/_orewar/usage', { method: 'POST', body }), { DEVBOX });
+    expect((await cap('{"cap":300000}')).status).toBe(200);
+    expect((await cap('{"cap":null}')).status).toBe(200);
+    for (const bad of ['{"cap":-1}', '{"cap":"x"}', '{}', 'nope']) expect((await cap(bad)).status).toBe(400);
+    expect(caps).toEqual([['m 1', 300000], ['m 1', null]]);
     expect(paths).toHaveLength(1);
     // So is a restart, asked for when the box's OpenCode stops answering; only by POST.
     expect(await (await boxFetch(new Request('http://box.internal/p1/m%201/_orewar/restart', { method: 'POST' }), { DEVBOX })).json()).toEqual({ ms: 5 });

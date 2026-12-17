@@ -28,14 +28,19 @@ export class MatchRecord {
   private analyst: Analyst;
   private units = new Map<number, { faction: number; parts: number; kind: number }>();
 
-  constructor(readonly replay: Replay, readonly faction: number) {
+  /** `truth`: a practice match (src/devbox/sims.ts), told whole: every design named, every unit followed, every
+   *  event listed. Practice opponents are the examples or the agent's own setups, with nothing worth hiding. */
+  constructor(readonly replay: Replay, readonly faction: number, readonly o: { truth?: boolean } = {}) {
     for (const t of replay.ticks) for (const r of t.units) if (!this.units.has(r[ID])) this.units.set(r[ID], { faction: r[FACTION], parts: r[PARTS], kind: r[KIND] });
-    for (const w of replay.wakes) if (w.faction === faction) for (const s of w.studied ?? []) {
+    if (o.truth) for (const d of replay.designs) this.known.add(d.id);
+    else for (const w of replay.wakes) if (w.faction === faction) for (const s of w.studied ?? []) {
       const r = this.lastRow(s.id);
       if (r) for (const d of [r[PARTS], r[PROGRAM], r[FIRMWARE]]) if (d >= 0) this.known.add(d);
     }
-    this.analyst = new Analyst(replay, undefined, { faction, known: this.known });
+    this.analyst = new Analyst(replay, undefined, o.truth ? undefined : { faction, known: this.known });
   }
+  /** The analyst behind the answers, for questions asked of a practice match as data. */
+  get analysis(): Analyst { return this.analyst; }
 
   private lastRow(id: number): number[] | undefined {
     for (let t = this.replay.ticks.length - 1; t >= 0; t--) { const r = this.replay.ticks[t].units.find((u) => u[ID] === id); if (r) return r; }
@@ -192,15 +197,28 @@ export class MatchRecord {
     for (const [why, x] of tr.slice(0, 5)) out.push(`  ${x.n}x from tick ${x.first} in ${plural(x.units.size, 'unit')}, ${why}`);
 
     const wakes = this.replay.wakes.filter((w) => w.faction === me), skipped = wakes.filter((w) => w.skipped);
-    out.push('', `Your agent woke ${plural(wakes.length, 'time')}; ${skipped.length} of those failed (no answer, nothing done)${skipped.length ? `: ticks ${skipped.slice(0, 8).map((w) => w.tick).join(', ')}${skipped.length > 8 ? ', …' : ''}` : ''}.`);
+    if (!this.o.truth) out.push('', `Your agent woke ${plural(wakes.length, 'time')}; ${skipped.length} of those failed (no answer, nothing done)${skipped.length ? `: ticks ${skipped.slice(0, 8).map((w) => w.tick).join(', ')}${skipped.length > 8 ? ', …' : ''}` : ''}.`);
     const studied = wakes.flatMap((w) => w.studied ?? []);
-    if (studied.length) {
+    if (this.o.truth) out.push('', 'This is practice: every side\'s bots are named.');
+    else if (studied.length) {
       const built = [...new Set(studied.map((s) => this.units.get(s.id)?.parts ?? -1))].filter((d) => d >= 0);
       out.push(`Wrecks you studied: ${studied.map((s) => `#${s.id} (${this.name(s.from)}'s)`).join(', ')}. Bots built as they were are named in these answers: ${built.map((d) => this.designName(d, true)).join('; ')}. Other sides' other designs are not.`);
     }
     else out.push('You studied no enemy wreck in this match, so other sides\' bots are not named here, and their parts are not known.');
-    out.push('', '`orewar unit_history --unit <id>` follows one of your units; `orewar match_events` lists what happened to your side, tick by tick.');
+    const m = this.o.truth ? '' : ' --match';
+    out.push('', `\`orewar sim unit <id>${m}\` follows one of your units; \`orewar sim events${m}\` lists what happened to your side, tick by tick; \`orewar sim report --at <tick>${m}\` shows a wake-up report.`);
     return out.join('\n');
+  }
+
+  /** This side's wake-up report at a tick, as its agent read it: the last one at or before `at` (left out: the last). */
+  report(a: Record<string, unknown>): string {
+    const wakes = this.replay.wakes.filter((w) => w.faction === this.faction).sort((x, y) => x.tick - y.tick);
+    if (!wakes.length) return 'error: your agent was never woken in this match, so there is no report to show';
+    const at = a.at === undefined ? Infinity : Number(a.at);
+    if (!Number.isFinite(at) && a.at !== undefined) return 'error: at must be a tick, a whole number';
+    const w = [...wakes].reverse().find((x) => x.tick <= at) ?? wakes[0];
+    const i = wakes.indexOf(w);
+    return `Your wake-up report at tick ${w.tick} (wake-up ${i + 1} of ${wakes.length}; the others were at ticks ${clip(wakes.filter((x) => x !== w).map((x) => x.tick).join(', '), 300) || 'none'}):\n${w.observation.text}`;
   }
 
   unitLife(a: Record<string, unknown>): string { return this.analyst.unitLife(a); }

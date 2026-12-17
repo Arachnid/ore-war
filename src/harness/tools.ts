@@ -4,7 +4,7 @@ import { baseChecks, botChecks } from './lint';
 import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, powerBudget, RULES, type Rules, type Stats } from '../config';
 import { practiceMapFor } from './practice';
-import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
+import { describeSimulation, exampleSide, simulateMatch, type SimReport, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
 import type { Command, MapFile, Unit } from '../sim/types';
@@ -59,7 +59,7 @@ interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Offe
  * `orewar simulate_match` in a dev box, on the box's own CPU (src/devbox/orewar.ts). Answers what it was played
  * against and the report, or what is wrong with the request.
  */
-export async function playPractice(a: Args, lib: Library, practice: Practice, examples: () => Promise<Library>): Promise<{ against: string; text: string } | { error: string }> {
+export async function playPractice(a: Args, lib: Library, practice: Practice, examples: () => Promise<Library>, keep = false): Promise<{ against: string; text: string; report: SimReport } | { error: string }> {
   const fail = (error: string) => ({ error });
   for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return fail(`${k} must be a whole number, 0 or more`);
   const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
@@ -102,9 +102,9 @@ export async function playPractice(a: Args, lib: Library, practice: Practice, ex
     if (!rival) return fail(`opponent must be ${['examples', 'rush', ...(practice.rivals ?? []).map((r) => r.name)].map((n) => `"${n}"`).join(', ')} or "mirror"`);
     them = { name: rival.name, ...rival.side(map, 1 - site) };
   }
-  const r = simulateMatch([me, them], { map, rules: practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
+  const r = simulateMatch([me, them], { map, rules: practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site, keep });
   if ('error' in r) return fail(`not played. ${r.error}`);
-  return { against: `against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}`, text: describeSimulation(r, { every: a.updates_every as number | undefined }) };
+  return { against: `against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}`, text: describeSimulation(r, { every: a.updates_every as number | undefined }), report: r };
 }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
@@ -222,6 +222,16 @@ export function applyEdits(source: string, edits: unknown[], name: string): { so
   return { source, count };
 }
 
+/** A design as GameStatus gives it in play: its name, which version (programLabel's "@commit" or "v2"; "" while it has
+ *  had only one), and whether a newer version has been saved since. */
+export interface HeldDesign { design: string; version: string; older: boolean }
+/** What ToolExecutor.status() answers. `match` false: a turn outside a match (setup, update, debrief), with no play. */
+export interface GameStatus {
+  match: boolean; tick?: number;
+  saved: { name: string; kind: 'bot' | 'base'; origin?: DesignOrigin }[];
+  base?: HeldDesign | null; blueprints: HeldDesign[]; field: (HeldDesign & { count: number })[];
+}
+
 /** A delivered wreck an agent read with read_capture: its memory, variables and program (where keys hide). */
 export interface WreckStudy { id: number; from: number; design: string }
 
@@ -322,14 +332,49 @@ export class ToolExecutor {
    *  it is when there has been more than one (its commit, for a design from a repository), and whether a newer
    *  version of it has been saved since. */
   programLabel(id: number): string {
+    const v = this.versionOf(id);
+    return v ? `${v.design}${v.which}${v.older ? ' (older than saved)' : ''}` : '?';
+  }
+
+  /** A design id's name, which version it is (as programLabel says it), and whether a newer one has been saved since.
+   *  Another side's design (a flashed bot) is its name alone. Undefined outside a match or for no design. */
+  private versionOf(id: number): { design: string; which: string; older: boolean } | undefined {
     const d = this.link?.match.designs[id];
-    if (!d) return '?';
+    if (!d) return undefined;
     const all = this.versions.get(d.name);
-    if (!all || d.faction !== this.link!.faction) return d.name;
+    if (!all || d.faction !== this.link!.faction) return { design: d.name, which: '', older: false };
     const commit = this.commitOf.get(id), latest = this.registered.get(d.name), saved = this.lib.designs.get(d.name);
     const older = latest?.id !== id || (saved !== undefined && saved !== latest.design);
-    const which = commit ? `@${commit}` : all.length > 1 || older ? ` v${all.indexOf(id) + 1}` : '';
-    return `${d.name}${which}${older ? ' (older than saved)' : ''}`;
+    return { design: d.name, which: commit ? `@${commit}` : all.length > 1 || older ? ` v${all.indexOf(id) + 1}` : '', older };
+  }
+
+  /**
+   * What is saved and what is in play, for `orewar status` and its end_turn check (GET /status on the door): the
+   * saved designs with the commit each was read from, and in a match the base program and blueprints the base holds
+   * and the bots on the field, by the version each runs. Read only.
+   */
+  status(): GameStatus {
+    const saved = [...this.lib.designs.values()].map((d) => ({ name: d.name, kind: d.kind, ...(d.origin ? { origin: { ...d.origin } } : {}) }));
+    if (!this.link) return { match: false, saved, blueprints: [], field: [] };
+    const { match, faction } = this.link;
+    const held = (id: number) => { const v = this.versionOf(id); return v ? { design: v.design, version: v.which.trim(), older: v.older } : undefined; };
+    const fs = match.state.factions[faction];
+    const base = match.state.units.find((u) => u.id === fs.baseId && u.hp > 0);
+    const field = new Map<string, { design: string; version: string; older: boolean; count: number }>();
+    for (const u of match.state.units) {
+      if (u.faction !== faction || u.kind !== 'bot' || u.hp <= 0) continue;
+      const v = held(u.programDesign);
+      if (!v) continue;
+      const key = `${v.design}\0${v.version}`;
+      const have = field.get(key);
+      if (have) have.count++; else field.set(key, { ...v, count: 1 });
+    }
+    return {
+      match: true, tick: match.state.tick, saved,
+      base: base && base.programDesign >= 0 ? held(base.programDesign) ?? null : null,
+      blueprints: fs.blueprints.map((id) => held(id)).filter((v) => v !== undefined),
+      field: [...field.values()],
+    };
   }
 
   private send(c: Command): ToolResult | null {
@@ -724,9 +769,15 @@ export class ToolExecutor {
       },
       {
         record: true,
-        def: { name: 'match_events', description: 'What happened to your side in a range of ticks, oldest first, from the match record: built, died, eliminated, flashed, delivered, studied, scrapped, shot, trap, log, command (yours), wake (yours), contact. Without a type, all but log and shot. unit: only what involved it. A long list comes a page at a time: pass from for the next.',
-          schema: obj({ from_tick: INT, to_tick: INT, type: { type: ['string', 'array'], items: { type: 'string' } }, unit: INT, from: INT }) },
+        def: { name: 'match_events', description: 'What happened to your side in a range of ticks, oldest first, from the match record: built, died, eliminated, flashed, delivered, studied, scrapped, shot, trap, log, command (yours), wake (yours), contact, radio. Without a type, all but log, shot and radio. unit: only what involved it. text: only events that say it (of every type, unless type is given). A long list comes a page at a time: pass from for the next.',
+          schema: obj({ from_tick: INT, to_tick: INT, type: { type: ['string', 'array'], items: { type: 'string' } }, unit: INT, text: STR, from: INT }) },
         run: (a) => answer(this.practice.record!.events(a)),
+      },
+      {
+        // A whole report, as long as the agent read it then.
+        record: true, maxChars: 40_000,
+        def: { name: 'match_report', description: 'One of your wake-up reports in the match just played, as you read it then: the last at or before tick at (left out: your last).', schema: obj({ at: INT }) },
+        run: (a) => answer(this.practice.record!.report(a)),
       },
       {
         matchOnly: true,

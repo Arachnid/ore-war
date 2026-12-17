@@ -146,6 +146,7 @@ async function compileNow(source: string, target: CompileTarget, timeoutMs: numb
   const stored = readStored(text);
   const { wasm, map, stderr, error, gaveUp } = stored ? { ...stored, stderr: '', error: null, gaveUp: undefined } : await runCompiler(text, timeoutMs);
   if (!stored && wasm && !error && !gaveUp) writeStored(text, wasm, map);
+  if (keepOutput && wasm && !error && !gaveUp) kept.set(text, { wasm, map });
   if (gaveUp) return { ok: false, errors: `${gaveUp}, so it was rejected. This usually means generics or @inline functions that expand without end. Simplify the program.` };
   if (error || !wasm) return { ok: false, errors: fixLines(stderr || error || 'compile failed') };
 
@@ -168,6 +169,25 @@ async function compileNow(source: string, target: CompileTarget, timeoutMs: numb
   const probe = new BotInstance(metered, () => new Proxy({}, { get: () => () => 0 }) as any, target.entry);
   if (probe.dead) return { ok: false, errors: `program fails during start-up (top-level code${probe.deadAt ? `, ${stopText(probe.deadAt)}` : ''}): ${probe.dead}` };
   return { ok: true, wasm: metered, lines };
+}
+
+// The compiler's own output, kept by its text once keepCompilerOutput is called: a profiled build (profile.ts) is made
+// from it. Only a process that profiles keeps it.
+let keepOutput = false;
+const kept = new Map<string, { wasm: Uint8Array; map?: string }>();
+/** Keep the compiler's output of programs compiled from now on, for compilerOutput. */
+export function keepCompilerOutput(): void { keepOutput = true; }
+
+/** The compiler's own output for a source and its source map, as compileProgram had them, for a profiled build; it is
+ *  compiled again if it was compiled before keepCompilerOutput. Null if it does not compile. */
+export async function compilerOutput(source: string, target: CompileTarget = BOT_TARGET): Promise<{ wasm: Uint8Array; map?: string } | null> {
+  const text = target.prelude + '\n' + source;
+  const hit = kept.get(text) ?? readStored(text);
+  if (hit) return hit;
+  const job = queue.then(() => runCompiler(text, HARNESS.compileTimeoutMs));
+  queue = job.catch(() => undefined);
+  const r = await job;
+  return r.wasm && !r.error && !r.gaveUp ? { wasm: r.wasm, map: r.map } : null;
 }
 
 /** The prelude occupies line 1, so shift reported line numbers back by one. */

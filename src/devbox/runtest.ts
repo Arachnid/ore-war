@@ -12,6 +12,7 @@ import type { ToolDef } from '../harness/adapters/types';
 import { Library } from '../harness/library';
 import { MANIFEST, prepFromRepo } from '../harness/repo';
 import { topOf, tree, workingTree } from './simulate';
+import { recordTested, treeHashes } from './status';
 
 type Out = (text: string) => void;
 
@@ -65,6 +66,8 @@ const quoted = (source: string): Set<string> => new Set([...source.matchAll(/["'
 export async function runTestHere(input: Record<string, unknown>, cwd: string, out: Out, rules: Partial<Rules> | undefined, dir = join(tmpdir(), 'orewar')): Promise<number> {
   const began = Date.now();
   const top = topOf(cwd);
+  // The designs as they are when the test begins, for `orewar status`: an edit made while it runs was not tried.
+  const hashes = treeHashes(top);
   let m: Manifest | null = null;
   try { m = JSON.parse(readFileSync(join(top, MANIFEST), 'utf8')) as Manifest; } catch { /* a test from a file still runs, with no designs */ }
   const t = testSource(input, top, cwd, m);
@@ -90,6 +93,8 @@ export async function runTestHere(input: Record<string, unknown>, cwd: string, o
     }
   }
   const r = await runTest(t.source, [...lib.designs.values()], { rules, maxOutput: Infinity, maxFailures: Infinity, names: order });
+  // Passed or not, the designs it ran have been tried as they are.
+  if (lib.designs.size) recordTested(top, [...lib.designs.keys()], hashes);
   const secs = ((Date.now() - began) / 1000).toFixed(1);
   if (r.error && !r.output.length && !r.failures.length && !lines.length) lines.push(`test did not run.\n${r.error.replace(/\bbot\.ts\(/g, `${t.path}(`)}`);
   else {
