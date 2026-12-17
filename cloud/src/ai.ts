@@ -52,6 +52,22 @@ export function withOutputCap(body: Record<string, unknown>): Record<string, unk
   return out;
 }
 
+/**
+ * A capped model's empty answer that used its whole output allowance, marked as cut off ("length"), which it was.
+ * Gemini 4 Neon, out of room while still thinking, answers "stop" with no text and no tool calls (10 of its 121 calls in
+ * gmiqzrdtvcu80xju, 2026-12-17, at 8,000 to 13,610 completion tokens): OpenCode then ends the turn with nothing done,
+ * where a "length" is taken up again by the harness (CUT_OFF in src/devbox/opencode.ts).
+ */
+export function spentAsLength(completion: unknown, cap: number): unknown {
+  if (!isObject(completion) || !Array.isArray(completion.choices) || completion.choices.length !== 1) return completion;
+  const choice = completion.choices[0], used = isObject(completion.usage) ? completion.usage.completion_tokens : undefined;
+  if (!isObject(choice) || choice.finish_reason !== 'stop' || typeof used !== 'number' || used < cap) return completion;
+  const message = isObject(choice.message) ? thoughtsApart(choice.message) : {};
+  const said = typeof message.content === 'string' ? message.content.trim() : '';
+  if (said || (Array.isArray(message.tool_calls) && message.tool_calls.length)) return completion;
+  return { ...completion, choices: [{ ...choice, finish_reason: 'length' }] };
+}
+
 /** The gateway reads Anthropic's cache marks on a message's content parts, not on the message (where OpenCode puts
  *  them): a marked message's last part carries its mark instead. */
 export function withCacheMarksInParts(body: Record<string, unknown>): Record<string, unknown> {
@@ -188,7 +204,8 @@ async function aiCall(request: Request, env: AiEnv, fetcher: typeof fetch, count
   if (!env.AI) return answer(503, 'this Worker has no AI binding');
   const { model, ...input } = whole;
   try {
-    const out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
+    let out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
+    if (OUTPUT_CAPS[model as string] !== undefined) out = spentAsLength(out instanceof Response ? await out.json() : out, OUTPUT_CAPS[model as string]);
     if (!counted) {
       if (stream) return asStream(out instanceof Response ? await out.json() : out);
       return out instanceof Response ? out : Response.json(out);

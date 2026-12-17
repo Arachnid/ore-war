@@ -1,7 +1,7 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spendsCredits } from '../src/admin';
-import { AI_CALL_MS, AI_HOST, AI_URL, OUTPUT_CAPS, aiFetch, asStream, thoughtsApart, usageOf, withOutputCap, type AiEnv } from '../src/ai';
+import { AI_CALL_MS, AI_HOST, AI_URL, OUTPUT_CAPS, aiFetch, asStream, thoughtsApart, spentAsLength, usageOf, withOutputCap, type AiEnv } from '../src/ai';
 import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
@@ -129,6 +129,25 @@ describe('the runner\'s model endpoint', () => {
     expect(calls.map((c) => [c.input.max_tokens, c.input.max_completion_tokens])).toEqual([[cap, undefined], [undefined, 900], [cap, undefined], [32000, undefined]]);
     expect(withOutputCap({ model: 'google/gemini-4-neon', max_tokens: 'lots' }).max_tokens).toBe(cap);
     expect(withOutputCap({ model: 7 })).toEqual({ model: 7 });
+  });
+
+  it('marks a capped model\'s empty answer that used its whole allowance as cut off', async () => {
+    const cap = OUTPUT_CAPS['google/gemini-4-neon'];
+    const empty = { id: 'c2', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '' } }], usage: { prompt_tokens: 9, completion_tokens: cap + 5000 } };
+    const { env } = fakeAi(empty);
+    const res = await ask(env, { model: 'google/gemini-4-neon', messages: [] });
+    expect(((await res.json()) as typeof empty).choices[0].finish_reason).toBe('length');
+    // Other models, answers with words or tool calls, and answers under the cap are left alone.
+    expect(await (await ask(fakeAi(empty).env, { model: 'z-ai/glm-5.3', messages: [] })).json()).toEqual(empty);
+    const said = { ...empty, choices: [{ ...empty.choices[0], message: { role: 'assistant', content: 'done' } }] };
+    expect(spentAsLength(said, cap)).toBe(said);
+    const thoughtOnly = { ...empty, choices: [{ ...empty.choices[0], message: { role: 'assistant', content: '<think>hmm</think>' } }] };
+    expect((spentAsLength(thoughtOnly, cap) as typeof empty).choices[0].finish_reason).toBe('length');
+    const acted = { ...empty, choices: [{ ...empty.choices[0], message: { role: 'assistant', content: '', tool_calls: [{ id: 't', type: 'function', function: { name: 'x', arguments: '{}' } }] } }] };
+    expect(spentAsLength(acted, cap)).toBe(acted);
+    const short = { ...empty, usage: { completion_tokens: cap - 1 } };
+    expect(spentAsLength(short, cap)).toBe(short);
+    expect(spentAsLength('nope', cap)).toBe('nope');
   });
 
   it('refuses what it does not serve', async () => {
