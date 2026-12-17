@@ -24,6 +24,8 @@ export interface ValidMatch {
   budgets: Budgets;
   factions: FactionRequest[];
   spendCapUsd?: number;
+  /** When the match itself may begin, ms since the epoch (MatchRequest.startAt). */
+  startAt?: number;
   /** The commentator and its budgets, each set and within the limits. */
   commentary?: CommentaryRequest & { budgets: CommentaryCaps };
 }
@@ -107,7 +109,7 @@ export function validateCommentary(c: unknown, o: Omit<ValidateOptions, 'mapsDir
 
 export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMatch {
   if (!isObject(body)) return bad('the request body must be a JSON object');
-  onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'commentary'], 'request');
+  onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'commentary', 'startAt'], 'request');
 
   // The map is a name, never a path: only letters, digits, "-" and "_" get as far as the file system.
   const named = typeof body.map === 'string' ? /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})(\.json)?$/.exec(body.map) : null;
@@ -187,6 +189,8 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
 
   const cap = body.spendCapUsd;
   if (cap !== undefined && (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0)) return bad('spendCapUsd: must be a number of dollars above 0');
+  const startAt = body.startAt;
+  if (startAt !== undefined && (typeof startAt !== 'number' || !Number.isSafeInteger(startAt) || startAt < 0)) return bad('startAt: must be a time in milliseconds since 1970');
   const commentary = body.commentary === undefined ? undefined : checkCommentary(body.commentary, o);
-  return { mapName: named[1], map, seed, rules, tickCap: rules.tickCap ?? RULES.tickCap, budgets, factions, ...(cap !== undefined ? { spendCapUsd: cap as number } : {}), ...(commentary ? { commentary } : {}) };
+  return { mapName: named[1], map, seed, rules, tickCap: rules.tickCap ?? RULES.tickCap, budgets, factions, ...(cap !== undefined ? { spendCapUsd: cap as number } : {}), ...(startAt !== undefined ? { startAt: startAt as number } : {}), ...(commentary ? { commentary } : {}) };
 }

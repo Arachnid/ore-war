@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
 import { AGENT_VERSION } from '../../src/harness/releases';
-import { BASELINE_VERSION, CAP_REFUSED, artifactsSnapshot, capReached, bootBox, boxEnv, playerState, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { BASELINE_VERSION, CAP_REFUSED, artifactsSnapshot, capReached, bootBox, boxEnv, playerState, turnBeforeMatch, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -271,5 +271,20 @@ describe('what a box remembers of its player', () => {
     expect(playerState({ played: true, seen: AGENT_VERSION })).toEqual({ first: false, seen: AGENT_VERSION });
     // Its last match was void: the branch it left unmerged goes to the runner, which tells it before the next match.
     expect(playerState({ played: true, seen: AGENT_VERSION, stranded: 'match/m0' })).toEqual({ first: false, seen: AGENT_VERSION, stranded: 'match/m0' });
+  });
+});
+
+describe('the turn a player would begin a match with', () => {
+  const boxes = (state: { first: boolean; seen?: number }, missing = false) => ({
+    ARTIFACTS: { get: async () => { if (missing) throw new Error('no such repository'); return {} as ArtifactsRepo; }, create: async () => ({}) } as ArtifactsNamespace,
+    DEVBOX: { idFromName: (n: string) => n, get: () => ({ player: async () => state }) } as unknown as DurableObjectNamespace,
+  });
+  it('is a setup turn for a new player or a deleted repository, an update turn for one behind, and none for one up to date', async () => {
+    expect(await turnBeforeMatch(boxes({ first: true }), 'anthropic/claude-test')).toBe('setup');
+    expect(await turnBeforeMatch(boxes({ first: false, seen: AGENT_VERSION }, true), 'anthropic/claude-test')).toBe('setup');
+    expect(await turnBeforeMatch(boxes({ first: false, seen: AGENT_VERSION - 1 }), 'anthropic/claude-test')).toBe('update');
+    expect(await turnBeforeMatch(boxes({ first: false }), 'anthropic/claude-test')).toBe(AGENT_VERSION > BASELINE_VERSION ? 'update' : null);
+    expect(await turnBeforeMatch(boxes({ first: false, seen: AGENT_VERSION }), 'anthropic/claude-test')).toBeNull();
+    expect(await turnBeforeMatch({}, 'anthropic/claude-test')).toBeNull(); // no boxes on this server
   });
 });

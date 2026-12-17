@@ -4,6 +4,7 @@ import type { Env } from '../src/env';
 import { accessGate } from '../src/admin';
 import { HARNESS } from '../../src/config';
 import { matchSpanMs } from '../src/busy';
+import { beforeMatchMs } from '../src/room';
 import { limitsOf } from '../src/env';
 import { MAX_AHEAD_MS } from '../src/fixtures';
 import { runFixtures } from '../src/worker';
@@ -22,8 +23,8 @@ async function schedule(runAt: number, match: Record<string, unknown> = scripted
 }
 const list = async (path = '/api/admin/fixtures'): Promise<Fixture[]> => ((await (await call('GET', path)).json()) as FixturesPage).fixtures;
 /** Runs the cron once and remembers the matches it started, so the clean-up ends them. */
-async function cron(now = Date.now()): ReturnType<typeof runFixtures> {
-  const ran = await runFixtures(ENV, now);
+async function cron(now = Date.now(), turns?: Parameters<typeof runFixtures>[2]): ReturnType<typeof runFixtures> {
+  const ran = await runFixtures(ENV, now, turns);
   for (const f of await list()) if (f.matchId && !created.includes(f.matchId)) created.push(f.matchId);
   return ran;
 }
@@ -293,5 +294,55 @@ describe('one match at a time per model', () => {
     expect((await list()).find((f) => f.id === blocked.id)).toMatchObject({ status: 'scheduled', matchId: null });
     await play(late.id);
     expect(await cron(now)).toEqual({ started: [blocked.id], failed: [], waiting: 0 });
+  });
+});
+
+describe('starting early for setup and update turns', () => {
+  const lead = beforeMatchMs();
+  /** Stands in for the boxes: these models' players would begin with a setup or update turn. */
+  const behind = (...models: string[]) => async (m: { factions: { model?: string }[] }) => m.factions.some((f) => models.includes(f.model ?? ''));
+  const matchOf = async (id: string) => (await list()).find((f) => f.id === id)!;
+
+  it('starts a fixture coming up whose player needs a turn now, and the match waits for its time', async () => {
+    const now = Date.now();
+    const soon = await schedule(now + lead - 60_000, matchBody());
+    const ready = await schedule(now + 120_000, matchBody(playedBy('anthropic/claude-ready')));
+    const plain = await schedule(now + 120_000, scripted());
+    const later = await schedule(now + lead + 60_000, matchBody(playedBy('anthropic/claude-later')));
+    expect(await cron(now, behind('anthropic/claude-test', 'anthropic/claude-later'))).toEqual({ started: [soon.id], failed: [], waiting: 0, early: [soon.id] });
+    const started = await matchOf(soon.id);
+    expect(started).toMatchObject({ status: 'started', error: null });
+    expect((await fake(started.matchId!).look()).request).toMatchObject({ startAt: soon.runAt });
+    // One whose players are ready, a scripted one, and one further off than the longest turn wait for their times.
+    for (const f of [ready, plain, later]) expect(await matchOf(f.id)).toMatchObject({ status: 'scheduled', matchId: null, error: null });
+    // Without the boxes' answer (or with none needed), nothing starts early.
+    expect(await cron(now)).toEqual({ started: [], failed: [], waiting: 0 });
+    // A fixture that is due starts as before, with no start time to wait for.
+    await play(started.matchId!); // the test server runs two at once
+    expect(await cron(now + 121_000)).toEqual({ started: [ready.id, plain.id], failed: [], waiting: 0 });
+    expect((await fake((await matchOf(ready.id)).matchId!).look()).request).not.toHaveProperty('startAt');
+  });
+
+  it('never lets a fixture jump ahead of an earlier one for the same model', async () => {
+    const now = Date.now();
+    const first = await schedule(now + 120_000, matchBody({ factions: [{ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test' }, { name: 'Blue', adapter: 'scripted' }] }));
+    const second = await schedule(now + 240_000, matchBody({ factions: [{ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test' }, { name: 'Blue', adapter: 'devbox', model: 'anthropic/claude-new' }] }));
+    const other = await schedule(now + 240_000, matchBody(playedBy('anthropic/claude-other')));
+    // Only claude-new and claude-other need a turn: the second waits behind the first, which needs none; the other goes.
+    expect(await cron(now, behind('anthropic/claude-new', 'anthropic/claude-other'))).toEqual({ started: [other.id], failed: [], waiting: 0, early: [other.id] });
+    expect(await matchOf(first.id)).toMatchObject({ status: 'scheduled', error: null });
+    expect(await matchOf(second.id)).toMatchObject({ status: 'scheduled', error: null });
+  });
+
+  it('leaves a fixture for its time while its model is still playing or every slot is taken', async () => {
+    const now = Date.now();
+    const live = await create();
+    const busy = await schedule(now + 120_000, matchBody());
+    expect(await cron(now, behind('anthropic/claude-test'))).toEqual({ started: [], failed: [], waiting: 0 });
+    expect(await matchOf(busy.id)).toMatchObject({ status: 'scheduled', matchId: null, error: null });
+    await play(live.id);
+    await create(playedBy('anthropic/claude-one')); await create(playedBy('anthropic/claude-two')); // the test server runs two at once
+    expect(await cron(now, behind('anthropic/claude-test'))).toEqual({ started: [], failed: [], waiting: 0 });
+    expect(await matchOf(busy.id)).toMatchObject({ status: 'scheduled', matchId: null, error: null });
   });
 });

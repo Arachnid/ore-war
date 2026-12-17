@@ -1,6 +1,6 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, adminStopPath, overviewPath, posterPath, replayPath, videoStampOf, watchPath, type ApiError, type CreateMatchResponse, type QueuedMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
-import type { FactionSpend } from '../../src/server/protocol';
+import type { FactionSpend, MatchRequest } from '../../src/server/protocol';
 import { HARNESS } from '../../src/config';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
@@ -10,9 +10,10 @@ import { accessGate, spendsCredits } from './admin';
 import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSides } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
-import { MAX_SCHEDULED, enqueue, fixturesApi, runDueFixtures } from './fixtures';
+import { MAX_SCHEDULED, enqueue, fixturesApi, runDueFixtures, type EarlyStart } from './fixtures';
 import { runTournaments, tournamentContextOf, tournamentsApi } from './tournaments';
-import { commentaryInfo } from './room';
+import { beforeMatchMs, commentaryInfo } from './room';
+import { turnBeforeMatch } from './devbox';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash, queuedAhead } from './busy';
 import { buildForm } from './form';
@@ -156,7 +157,7 @@ type Started = { ok: true; id: string } | { ok: false; status: number; error: st
 
 /** Takes a slot and starts the match in its room: what `POST /api/matches` does once the request and its sender
  *  are accepted, and what a due fixture does. 503 when every slot is taken. */
-async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof validateCreate>['request'], isPublic: boolean, now: number, tournamentGame: string | null = null): Promise<Started> {
+async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof validateCreate>['request'], isPublic: boolean, now: number, tournamentGame: string | null = null, startAt?: number): Promise<Started> {
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
   const canRate = rateable(match.factions, isPublic);
@@ -165,6 +166,8 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   const later = match.commentary?.minInterest ? match.commentary : undefined;
   if (later) delete match.commentary;
   await nameSides(env, match.factions);
+  // A fixture started early for its players' turns: the match itself begins at its time.
+  if (startAt !== undefined && startAt > now) match.startAt = startAt;
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
   const taken = await env.DB.prepare(
     `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash, commentary, commentary_spend, rated)
@@ -780,15 +783,21 @@ async function page(request: Request, env: Env, path: string): Promise<Response>
   return withMeta(env, asked, await env.ASSETS.fetch(new Request(url, request)));
 }
 
-/** One cron run: start the fixtures that are due. */
-export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof runDueFixtures> {
+/** Whether a match would begin with a setup or update turn for at least one of its dev-box players. */
+const needsTurn = (env: Env) => async (match: Pick<MatchRequest, 'factions'>): Promise<boolean> =>
+  (await Promise.all(match.factions.filter((f) => f.adapter === 'devbox' && f.model).map((f) => turnBeforeMatch(env, f.model!)))).some((t) => t !== null);
+
+/** One cron run: start the fixtures that are due, and, while slots are free, those coming up within the longest
+ *  setup or update turn whose players need one (Nick, 2026-12-17): their turns are done by their time, and the match
+ *  itself waits until then. `turns` stands in for the boxes' answer in tests. */
+export async function runFixtures(env: Env, now = Date.now(), turns: EarlyStart['needsTurn'] = needsTurn(env)): ReturnType<typeof runDueFixtures> {
   const limits = limitsOf(env);
-  return runDueFixtures(env, now, async (match, isPublic, tournamentGame) => {
+  return runDueFixtures(env, now, async (match, isPublic, tournamentGame, startAt) => {
     // Running matches, the ones started earlier in this run among them; the fixtures queued ahead are runDueFixtures' to keep in order.
     const clash = await findClash(env, limits, match, Date.now());
     if (clash) return { ok: false, status: 409, error: clashMessage(clash), busy: true };
-    return startMatch(env, limits, match, isPublic, Date.now(), tournamentGame ?? null);
-  });
+    return startMatch(env, limits, match, isPublic, Date.now(), tournamentGame ?? null, startAt);
+  }, { lead: beforeMatchMs(), needsTurn: turns });
 }
 
 export default {
@@ -825,7 +834,7 @@ export default {
     }
     try {
       const ran = await runFixtures(env);
-      if (ran.started.length || ran.failed.length || ran.waiting) console.log(`fixtures: started ${ran.started.length}, failed ${ran.failed.length}, waiting ${ran.waiting}`);
+      if (ran.started.length || ran.failed.length || ran.waiting) console.log(`fixtures: started ${ran.started.length}${ran.early ? ` (${ran.early.length} early, for setup or update turns)` : ''}, failed ${ran.failed.length}, waiting ${ran.waiting}`);
     } catch (e) {
       console.error(`fixtures: ${e instanceof Error ? e.message : String(e)}`);
     }

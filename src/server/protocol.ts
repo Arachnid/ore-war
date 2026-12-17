@@ -92,6 +92,10 @@ export interface MatchRequest {
   factions: FactionRequest[];
   /** The match stops at the next wake-up once list-price spend passes this. */
   spendCapUsd?: number;
+  /** When the match itself may begin (ms since the epoch): a scheduled match started early, so its players' setup or
+   *  update turns are done by its time, waits in prep until then. Never later than the longest setup or update turn
+   *  from now. Set by the site for a fixture it starts early, never taken from a request. */
+  startAt?: number;
   /** Left out: no commentary. Given: once the match has ended a commentator studies the replay and writes notes
    *  and shots for it (`GET /notes`, `GET /shots`). Its spend is its own, outside `spendCapUsd`. */
   commentary?: CommentaryRequest;
