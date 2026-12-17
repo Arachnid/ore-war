@@ -166,7 +166,7 @@ describe('orewar profile', () => {
     const s = await startProfiling(await Promise.all(EXAMPLES.map(async (e) => ({ name: e.name, source: e.source, wasm: await wasm(e.source) }))));
     expect(await simulateHere({ ticks: 300, seed: 2 }, dir, (t) => { report = t; }, undefined)).toBe(0);
     expect(s.stop().filter((p) => p.steps.length).length).toBeGreaterThan(2);
-    const strip = (t: string) => t.replace(/in [\d.]+ s/, '');
+    const strip = (t: string) => t.replace(/in [\d.]+ s/, '').replace(/Saved as sim [\w-]+/, 'Saved');
     expect(strip(report)).toBe(strip(plain));
     expect(await profileHere(['miner', '--ticks', '300', '--seed', '2'], dir, (t) => said.push(t), none)).toBe(0);
     const lines = said.join('\n').split('\n');
