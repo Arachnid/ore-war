@@ -204,7 +204,7 @@ describe('test bench', () => {
   it('labels log and trap lines with the unit\'s design', async () => {
     const r = await runTest(`export function run(): void { world(12, 10); spawn("talker", 0, 2, 2); spawn("crasher", 0, 4, 4); step(1); }`, await lib());
     expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ talker t0\] 7: 0$/));
-    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ crasher t0\] TRAP: /));
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ crasher t0\] trapped at line 1/));
   });
   it('tells what each unit asked for in its last tick and what came of it', async () => {
     const designs = await lib();
