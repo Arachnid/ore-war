@@ -12,7 +12,7 @@ export const SITE_HOST = 'site.internal';
 
 /** What the render service may fetch: a match, its replay, cut, notes and voiced clips; and, for a share card, the
  *  public list of players (their names), the standings and a model's fleet (its robots). Nothing else, and only GET. */
-const ALLOWED = /^(?:\/api\/matches\/[a-z0-9]{1,40}(?:\/(?:replay|shots|notes)|\/voice\/s\d{2}-l\d{2}\.mp3)?|\/api\/players|\/api\/ratings|\/api\/models\/fleet)$/;
+const ALLOWED = /^(?:\/api\/matches\/[a-z0-9]{1,40}(?:\/(?:replay|shots|notes)|\/voice\/(?:v\d{1,16}-)?s\d{2}-l\d{2}\.mp3)?|\/api\/players|\/api\/ratings|\/api\/models\/fleet)$/;
 
 export async function siteFetch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);

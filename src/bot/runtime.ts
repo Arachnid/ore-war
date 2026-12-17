@@ -2,7 +2,8 @@ export type HostFn = (...args: number[]) => number | void;
 export type HostCalls = Record<string, HostFn>;
 
 import { DEPTH_SIGNAL } from './meter';
-import { interpret } from './interp';
+import { interpret, PLACES } from './interp';
+import { errorOffsets, firstLine, linesOf, type StopAt } from './srcmap';
 import { RULES } from '../config';
 
 class BudgetExceeded extends Error {}
@@ -63,6 +64,28 @@ function instantiate(wasm: Uint8Array, env: Record<string, unknown>, engine: Was
   return interpret(wasm, env);
 }
 
+/**
+ * A program run with a profiled build of it (src/bot/profile.ts), which charges the same steps at the same places and
+ * also says what they are for, so that steps can be counted by source line. Only the built-in engine runs one.
+ */
+export interface ProfiledRun {
+  /** The profiled build, run in place of the program. */
+  wasm: Uint8Array;
+  /** Its exports, once it has started. */
+  attach(exports: Record<string, unknown>): void;
+  /** `n` steps for what `id` says (meter.ts ProfileBuild), in a run. */
+  count(n: number, id: number): void;
+  /** `n` steps charged by a host call, in a run. */
+  charge(n: number): void;
+  begin(): void;
+  end(steps: number, budget: number, trap?: string): void;
+}
+/** Gives the profiled run of a program, or null to run it as it is. */
+export type Profiler = (wasm: Uint8Array, host: HostCalls) => ProfiledRun | null;
+let profiler: Profiler | null = null;
+/** Profile programs started from now on, as `p` says (null: none); returns the profiler it replaces. */
+export function setProfiler(p: Profiler | null): Profiler | null { const old = profiler; profiler = p; return old; }
+
 export interface InstanceOptions {
   /** Steps one call into the program may spend, counting library code, before it is stopped for good. */
   runawaySteps?: number;
@@ -78,14 +101,21 @@ export interface InstanceOptions {
 export class BotInstance {
   /** Why this program will never run again, if so. */
   dead: string | null = null;
+  /** The agent's line its start-up code failed on, when that is why it is dead and the line is known (the built-in
+   *  engine only: the interpreter's frames are gone with the instance it could not make). */
+  deadAt?: StopAt;
   private reported = false;
   private steps = 0;
   private limit = 0;
   private debt = 0;
   private counting = true;
   private all = 0; // every step since the host last called in, library code included
+  /** Where the program was when its steps first ran out in this run, if that was inside a call (library code or a
+   *  host call that charges steps): the run stops only at its next step of its own, which may be on another line. */
+  private over: Error | number[] | null = null;
   private cap: number;
   private exports: Record<string, any> = {};
+  private prof: ProfiledRun | null = null;
   /** The engine this program runs on: `native` or `interp`. */
   readonly engine: 'native' | 'interp';
 
@@ -94,6 +124,7 @@ export class BotInstance {
     const engine = opts.engine ?? defaultEngine;
     this.engine = engine === 'native' || (engine === 'auto' && canCompileWasm()) ? 'native' : 'interp';
     const host = makeHost(this);
+    const prof = (this.prof = this.engine === 'native' && profiler ? profiler(wasm, host) : null);
     const count = (n: number): number => {
       const k = n > 0 ? n : 1;
       this.all += k;
@@ -102,6 +133,22 @@ export class BotInstance {
     };
     const env = new Proxy({} as Record<string, unknown>, {
       get: (_t, k: string) => {
+        // A profiled build's meters take what the steps are for; a normal run's are left as they were, as fast.
+        if (k === '__meter' && prof) return (n: number, id: number) => {
+          if (n === DEPTH_SIGNAL) throw new DepthExceeded();
+          const c = count(n);
+          if (!this.counting) return;
+          this.steps += c;
+          prof.count(c, id);
+          if (this.steps > this.limit) throw new BudgetExceeded();
+        };
+        if (k === '__meterSoft' && prof) return (n: number, id: number) => {
+          const c = count(n);
+          if (!this.counting) return;
+          this.steps += c;
+          prof.count(c, id);
+          if (this.steps > this.limit && !this.over) this.over = this.here();
+        };
         if (k === '__meter') return (n: number) => {
           if (n === DEPTH_SIGNAL) throw new DepthExceeded();
           const c = count(n);
@@ -109,7 +156,12 @@ export class BotInstance {
           this.steps += c;
           if (this.steps > this.limit) throw new BudgetExceeded();
         };
-        if (k === '__meterSoft') return (n: number) => { const c = count(n); if (this.counting) this.steps += c; };
+        if (k === '__meterSoft') return (n: number) => {
+          const c = count(n);
+          if (!this.counting) return;
+          this.steps += c;
+          if (this.steps > this.limit && !this.over) this.over = this.here();
+        };
         if (k === 'abort') return () => { throw new WebAssembly.RuntimeError('abort'); };
         return host[k];
       },
@@ -117,9 +169,11 @@ export class BotInstance {
     });
     this.limit = START_BUDGET;
     try {
-      this.exports = instantiate(wasm, env, this.engine);
+      this.exports = instantiate(prof ? prof.wasm : wasm, env, this.engine);
+      prof?.attach(this.exports);
     } catch (e) {
       this.dead = `start-up code failed: ${why(e)}`;
+      this.deadAt = this.stopAt(e, null);
       return;
     }
     // Set the heap up now, so the first allocation in a tick is not charged for it.
@@ -141,10 +195,37 @@ export class BotInstance {
   }
 
   /** Charge extra steps from a host call (for example path-finding). */
-  charge(n: number): void { this.steps += n; }
+  charge(n: number): void {
+    this.steps += n;
+    if (this.prof && this.counting) this.prof.charge(n);
+    if (this.steps > this.limit && this.counting && !this.over) this.over = this.here();
+  }
+
+  /** Where the program is now, to be named later: a stack trace, or the interpreter's frames. Only taken when the
+   *  steps run out inside a call, at most once a run. */
+  private here(): Error | number[] {
+    if (this.engine === 'interp') return this.places();
+    const keep = Error.stackTraceLimit;
+    Error.stackTraceLimit = 64; // library code can be called deep below the agent's line
+    try { return new Error(); } finally { Error.stackTraceLimit = keep; }
+  }
+  /** The places in the program on the stack (innermost first) where `e` was thrown, or now. */
+  private places(e?: unknown): number[] {
+    if (this.engine === 'interp') return (this.exports as Record<symbol, (e?: unknown) => number[]>)[PLACES]?.(e) ?? [];
+    return errorOffsets(e);
+  }
+  /** The agent's line a run stopped on, from where it was when its steps ran out in a call (`over`) or where it
+   *  threw; undefined if no line is known. */
+  private stopAt(thrown: unknown, over: Error | number[] | null): StopAt | undefined {
+    const t = linesOf(this.prof?.wasm ?? this.wasm);
+    if (!t) return undefined;
+    const line = firstLine(t, Array.isArray(over) ? over : this.places(over ?? thrown));
+    return line ? (over ? { line, inCall: true } : { line }) : undefined;
+  }
   stepsLeft(): number { return Math.max(0, this.limit - this.steps); }
 
-  runTick(budget: number, ...args: number[]): { steps: number; trap?: string } {
+  /** `at`: the agent's line the run stopped on, when it trapped or ran out of steps and the line is known. */
+  runTick(budget: number, ...args: number[]): { steps: number; trap?: string; at?: StopAt } {
     if (this.dead) {
       if (this.reported) return { steps: 0 };
       this.reported = true;
@@ -153,21 +234,26 @@ export class BotInstance {
     if (this.debt >= budget) { this.debt -= budget; return { steps: 0, trap: 'budget' }; }
     this.limit = budget - this.debt;
     this.steps = 0;
+    this.over = null;
     this.enter();
-    let trap: string | undefined;
+    this.prof?.begin();
+    let trap: string | undefined, at: StopAt | undefined;
     try {
       this.exports[this.entry](...args);
     } catch (e) {
       if (e instanceof BudgetExceeded) trap = 'budget';
       else if (e instanceof Runaway) this.dead = why(e);
       else trap = 'trap: ' + why(e);
+      // Out of steps: where they ran out, if that was in a call. Any other stop: where it was thrown.
+      at = this.stopAt(e, e instanceof BudgetExceeded ? this.over : null);
     }
     const used = this.steps;
+    this.prof?.end(used, budget, trap);
     this.debt = Math.max(0, used - this.limit);
     // Free what the tick left unreachable. Not charged.
     if (!this.dead) this.uncharged(() => { this.exports.__collect?.(); });
-    if (this.dead) { this.reported = true; return { steps: used, trap: `stopped for good: ${this.dead}` }; }
-    return trap ? { steps: used, trap } : { steps: used };
+    if (this.dead) { this.reported = true; return { steps: used, trap: `stopped for good: ${this.dead}`, ...(at ? { at } : {}) }; }
+    return trap ? { steps: used, trap, ...(at ? { at } : {}) } : { steps: used };
   }
 
   /** The program's own module-level variables, by name, as decimal text. */

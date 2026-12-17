@@ -185,7 +185,7 @@ describe('the test bench', () => {
       }`, lib);
     expect(r.failures).toEqual(['sendTouch: there is no unit 4242']);
     const id = (tag: number) => Number(r.output.find((l) => l.startsWith(`${tag}: `))!.slice(3));
-    const heard = r.output.filter((l) => l.startsWith('[unit') && !l.endsWith(NONE)).map((l) => l.replace(/^\[unit \d+ /, ''));
+    const heard = r.output.filter((l) => l.startsWith('[unit') && !l.endsWith(NONE)).map((l) => l.replace(/^\[unit \d+ recv /, ''));
     expect(heard).toEqual([`t0] ${got(id(1), 0, 2, 5)}`, `t1] ${got(id(2), 1, 2, 5)}`]);
   });
 });

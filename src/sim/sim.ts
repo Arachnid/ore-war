@@ -1,8 +1,10 @@
 import { PARTS, RULES, designCost, designCrystal, designStats, siegePct, siegeStart, txCost, type PartTable, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
+import { stopKey } from '../bot/srcmap';
 import { Rng } from './rng';
 import { DIRS, DIRS8, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, receiveOpen, type Tx, type Rx } from './radio';
+import { A } from './acts';
 import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision';
 import type {
   GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered, RememberedWreck, EnemyRow,
@@ -31,6 +33,10 @@ interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
 /** A match's whole state at the start of a tick, from `Match.snapshot`. Opaque: hand it back to `Match.restore`.
  *  It shares unchanging data (programs, wreck memories) with the match it came from, so it is only good for a
  *  match with the same designs, in the same process. */
+/** A faction's linked bots' program runs of one design: how many ran, how many ran out of steps, and those by the
+ *  line they ran out on (stopKey) where it is known. */
+export interface Thinking { runs: number; out: number; at: Record<string, number> }
+
 export interface MatchSnapshot { readonly tick: number; readonly bytes: number; readonly data: unknown }
 interface SnapshotData {
   designs: number; tick: number; rng: number;
@@ -122,6 +128,11 @@ export class Match {
   /** Whether the map had any forest at the start: only then is the forest part of the state hash, so that a match
    *  without forest hashes as it did before there were forests (and older replays still verify). */
   private forested: boolean;
+  /** Keep what each unit asked for and what came of it, in TickRecord.acts (src/sim/acts.ts): for tests and practice
+   *  matches played to be studied, never live matches. It changes nothing in the match. */
+  recordActions = false;
+  /** This tick's rows while recordActions is on. */
+  private noted: number[][] | null = null;
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
@@ -190,7 +201,7 @@ export class Match {
   /** Each faction's linked bots' program runs, by program name: how many ran, and how many of them ran out of steps.
    *  Running counts, like `combat`. Match jvy5527rkpzdigur: MiMo's army stood at GLM's base for 1,200 ticks without
    *  firing, every fighter out of steps each tick before its fire(), and nothing told the agent. */
-  thinking: Map<string, { runs: number; out: number }>[] = [];
+  thinking: Map<string, Thinking>[] = [];
   private tally(u: Unit, f: (c: Combat) => void): void {
     if (!u.linked) return;
     const by = (this.combat[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
@@ -396,6 +407,7 @@ export class Match {
     const rec: TickRecord = { t, units: [], wrecks: [], deposits: [], tx: [], rx: [], touch: [], shots: [], ev: this.pendingEv.splice(0), logs: [], traps: [], steps: [] };
     this.logs = rec.logs;
     this.acts.clear();
+    const noted = (this.noted = this.recordActions ? [] : null);
 
     for (const u of s.units) if (u.cooldown > 0) u.cooldown--;
     this.runFactories(rec);
@@ -421,15 +433,16 @@ export class Match {
       const full = u.kind === 'base' ? R.base.steps : this.statsOf(u).steps;
       // A bot thinks only as far as its battery pays for: with nothing in it, not at all.
       const budget = u.kind === 'bot' ? Math.min(full, u.energy) : full;
-      if (budget <= 0) { if (u.outOfSteps) u.outOfSteps = 0; continue; }
+      if (budget <= 0) { if (u.outOfSteps) u.outOfSteps = 0; this.note(u, A.noCharge); continue; }
       const r = inst.runTick(budget);
       rec.steps.push([u.id, r.steps]);
-      if (r.trap) rec.traps.push([u.id, r.trap]);
+      if (r.trap) { rec.traps.push(!r.at ? [u.id, r.trap] : r.at.inCall ? [u.id, r.trap, r.at.line, 1] : [u.id, r.trap, r.at.line]); this.note(u, r.trap === 'budget' ? A.outOfSteps : A.trapped); }
       if (r.trap === 'budget') u.outOfSteps = (u.outOfSteps ?? 0) + 1; else if (u.outOfSteps) u.outOfSteps = 0;
       if (u.kind === 'bot' && u.linked) {
         const by = (this.thinking[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
-        const c = by.get(name) ?? { runs: 0, out: 0 };
-        c.runs++; if (r.trap === 'budget') c.out++;
+        const c = by.get(name) ?? { runs: 0, out: 0, at: {} };
+        c.runs++;
+        if (r.trap === 'budget') { c.out++; if (r.at) { const k = stopKey(r.at); c.at[k] = (c.at[k] ?? 0) + 1; } }
         by.set(name, c);
       }
       this.draw(u, r.steps);
@@ -448,9 +461,10 @@ export class Match {
       const d = act(u).mine;
       if (d === undefined || u.kind !== 'bot') continue;
       const dep = s.deposits.find((p) => p.x === u.x + DIRS8[d][0] && p.y === u.y + DIRS8[d][1]);
-      if (!dep) continue;
+      if (!dep) { this.note(u, A.mineNothing, d); continue; }
       const amt = Math.min(R.mineRate, dep.amount, this.cargoFree(u));
-      if (amt <= 0) continue;
+      if (amt <= 0) { this.note(u, A.mineFull, d); continue; }
+      this.note(u, A.mined, d, amt);
       dep.amount -= amt;
       if (dep.kind === 'ore') u.ore += amt; else u.cargoCrystal += amt;
       rec.deposits.push([dep.x, dep.y, dep.amount]);
@@ -462,36 +476,43 @@ export class Match {
       if (!tr) continue;
       const [targetId, kind, want] = tr;
       const v = this.byId.get(targetId);
-      if (!v || v === u || !this.adjacent(u, v) || want <= 0) continue;
+      if (!v || v === u || !this.adjacent(u, v) || want <= 0) { this.note(u, want <= 0 && v && v !== u ? A.transferNone : A.transferAway, targetId); continue; }
       if (kind === ORE) {
         const a = Math.min(want, u.ore, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
+        this.note(u, a > 0 ? A.transferred : A.transferNone, targetId, a);
         u.ore -= a; v.ore += a;
         if (a > 0 && v.kind === 'base') this.flow(v.faction).unloaded += a;
         if (a > 0 && u.kind === 'base') this.flow(u.faction).loaded += a;
       } else if (kind === CRYSTAL) {
         const have = u.kind === 'base' ? u.crystal : u.cargoCrystal;
         const a = Math.min(want, have, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
+        this.note(u, a > 0 ? A.transferred : A.transferNone, targetId, a);
         if (u.kind === 'base') u.crystal -= a; else u.cargoCrystal -= a;
         if (v.kind === 'base') v.crystal += a; else v.cargoCrystal += a;
-      }
+      } else this.note(u, A.transferNone, targetId);
     }
     // Towing a wreck in the bot's cell or one of the 8 around.
     for (const u of acting) {
       const id = act(u).tow;
-      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch || !this.here(u)) continue;
+      if (id === undefined) continue;
+      if (u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch || !this.here(u)) { this.note(u, A.towFailed, id); continue; }
       const w = this.wreck(id);
       if (!w) {
         // A bot of its own faction beside it, that is not towing and not already in tow; a bot in tow cannot tow.
         const v = R.towBots ? this.byId.get(id) : undefined;
-        if (!v || v === u || v.kind !== 'bot' || v.faction !== u.faction || !this.adjacent(u, v) || v.towing || this.towedBy(v) || this.towedBy(u)) continue;
+        if (!v || v === u || v.kind !== 'bot' || v.faction !== u.faction || !this.adjacent(u, v) || v.towing || this.towedBy(v) || this.towedBy(u)) { this.note(u, A.towFailed, id); continue; }
         u.towing = v.id;
+        this.note(u, A.towed, id);
         continue;
       }
-      if (w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) continue;
+      if (w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) { this.note(u, A.towFailed, id); continue; }
       w.carriedBy = u.id; w.x = u.x; w.y = u.y; u.towing = w.id;
+      this.note(u, A.towed, id);
     }
     for (const u of acting) {
-      if (!act(u).release || !u.towing || !this.here(u)) continue;
+      if (!act(u).release) continue;
+      if (!u.towing || !this.here(u)) { this.note(u, A.releaseNone); continue; }
+      this.note(u, A.released);
       const id = u.towing;
       u.towing = 0;
       const w = this.wreck(id);
@@ -513,8 +534,12 @@ export class Match {
       // A shot at a forest cell: the same range, line, energy and damage as at a unit. The tree's own cell does not
       // block the line. At anything but a standing tree it is not fired, and costs nothing.
       const st = this.statsOf(u), [x, y] = at, c = this.cell(x, y);
-      if (!this.inside(x, y) || !this.map.forest[c] || st.weaponRange === 0 || !this.canPay(u, st.weaponEnergy)) continue;
-      if (dist2(u.x, u.y, x, y) > st.weaponRange * st.weaponRange || !lineOfSight(this.notWall, u.x, u.y, x, y)) continue;
+      if (st.weaponRange === 0) { this.note(u, A.fireCannot, -1); continue; }
+      if (!this.inside(x, y) || !this.map.forest[c]) { this.note(u, A.fireGone, -1); continue; }
+      if (dist2(u.x, u.y, x, y) > st.weaponRange * st.weaponRange) { this.note(u, A.fireRange, -1); continue; }
+      if (!lineOfSight(this.notWall, u.x, u.y, x, y)) { this.note(u, A.fireLine, -1); continue; }
+      if (!this.canPay(u, st.weaponEnergy)) { this.note(u, A.fireCharge, -1); continue; }
+      this.note(u, A.hit, -1, st.weaponDamage);
       this.draw(u, this.perWt(st.weaponEnergy));
       chopped.set(c, (chopped.get(c) ?? 0) + st.weaponDamage);
       (rec.chops ??= []).push([u.id, x, y, st.weaponDamage]);
@@ -551,9 +576,10 @@ export class Match {
       const isBase = u.kind === 'base';
       const st = isBase ? { weaponRange: R.turret.range, weaponDamage: R.turret.damage, weaponEnergy: 0 } : this.statsOf(u);
       const v = this.byId.get(id);
-      if (st.weaponRange === 0 || (isBase && u.cooldown > 0)) continue;
+      if (st.weaponRange === 0 || (isBase && u.cooldown > 0)) { this.note(u, A.fireCannot, id); continue; }
       this.tally(u, (c) => c.ordered++);
-      const miss = (why: number, k: 'range' | 'sight' | 'charge' | 'gone') => { u.miss = why; this.tally(u, (c) => c[k]++); if (k === 'range' || k === 'sight') this.missed?.(u.id, k); };
+      // MISS_* are 1..4, as fireRange..fireGone are 21..24.
+      const miss = (why: number, k: 'range' | 'sight' | 'charge' | 'gone') => { u.miss = why; this.note(u, A.hit + why, id); this.tally(u, (c) => c[k]++); if (k === 'range' || k === 'sight') this.missed?.(u.id, k); };
       if (!v || v === u) { miss(MISS_GONE, 'gone'); continue; }
       if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) { miss(MISS_RANGE, 'range'); continue; }
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { miss(MISS_SIGHT, 'sight'); continue; }
@@ -561,6 +587,7 @@ export class Match {
       if (isBase) u.cooldown = R.turret.every; else this.draw(u, this.perWt(st.weaponEnergy));
       // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
+      this.note(u, A.hit, id, dmg);
       damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
       if (v.kind === 'base' && v.faction !== u.faction) {
         s.factions[u.faction].baseDamage += dmg;
@@ -603,14 +630,15 @@ export class Match {
       const x = act(u).tx;
       if (!x || !this.here(u)) continue;
       const range = u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange;
-      if (range <= 0) continue;
+      if (range <= 0) { this.note(u, A.sendCannot, x[0]); continue; }
       // Open radio: no power, a flat cost, the whole map. A base needs no power, so canPay and draw cost it nothing.
       const power = open ? 0 : Math.max(1, Math.min(x[2], range));
       const cost = open ? R.txFlat : txCost(power, R);
-      if (!this.canPay(u, cost)) continue;
+      if (!this.canPay(u, cost)) { this.note(u, A.sendCharge, x[0]); continue; }
       // On open radio a base pays in ore (rules.base.txOre; older replays have none): no ore, no word.
       const txOre = open && u.kind === 'base' ? (R.base.txOre ?? 0) : 0;
-      if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; this.flow(u.faction).radio += txOre; }
+      if (txOre > 0) { if (u.ore < txOre) { this.note(u, A.sendCharge, x[0]); continue; } u.ore -= txOre; this.flow(u.faction).radio += txOre; }
+      this.note(u, A.sent, x[0]);
       this.draw(u, this.perWt(cost));
       if (u.kind === 'base') (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 }).baseSent++;
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
@@ -620,7 +648,8 @@ export class Match {
       const p = act(u).touch;
       if (!p || !this.here(u)) continue;
       const v = this.byId.get(p[0]);
-      if (!v || v === u || !this.adjacent(u, v)) continue;
+      if (!v || v === u || !this.adjacent(u, v)) { this.note(u, A.touchAway, p[0]); continue; }
+      this.note(u, A.touched, p[0]);
       rec.touch.push([u.id, v.id, p[1].length]);
       if (this.drop?.('touch', u.id, v.id)) continue;
       let box = this.touchIn.get(v.id);
@@ -664,11 +693,12 @@ export class Match {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
       const v = id === undefined ? undefined : this.byId.get(id);
-      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !this.flashable(v, u.faction)) { u.flashTarget = 0; u.flashCount = 0; continue; }
+      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !this.flashable(v, u.faction)) { if (id !== undefined) this.note(u, A.flashFailed, id); u.flashTarget = 0; u.flashCount = 0; continue; }
       this.draw(u, this.perWt(R.flashPower));
       u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
       u.flashTarget = v.id;
-      if (u.flashCount < R.flashTicks) continue;
+      if (u.flashCount < R.flashTicks) { this.note(u, A.flashing, id, u.flashCount); continue; }
+      this.note(u, A.flashDone, id);
       // Taken as they stand now, so that two bots finishing on each other in the same tick change places.
       flashed.push({ target: v, by: u, byLinked: u.linked, faction: u.faction, designId: u.firmware });
       u.flashTarget = 0; u.flashCount = 0;
@@ -768,6 +798,8 @@ export class Match {
     for (const w of s.wrecks) rec.wrecks.push([w.id, w.x, w.y, w.faction, w.carriedBy]);
     s.tick = t + 1;
     for (let fi = 0; fi < s.factions.length; fi++) this.remember(fi);
+    if (noted?.length) rec.acts = noted;
+    this.noted = null;
     return rec;
   }
 
@@ -1012,15 +1044,20 @@ export class Match {
   private resolveMoves(movers: Unit[]): void {
     const R = this.rules;
     const target = new Map<number, number>(); // bot id -> cell it aims at
+    /** Why a bot that asked to move did not, while recordActions is on: [code, the unit in the way]. */
+    const why = this.noted ? new Map<number, [number, number]>() : null;
+    const stop = (u: Unit, code: number, by = 0) => { target.delete(u.id); if (why && !why.has(u.id)) why.set(u.id, [code, by]); };
     for (const u of movers) {
       // No drive, or in tow: it does not move itself. Towing a bot costs more a step.
       const d = this.acts.get(u.id)!.move!;
-      if (u.kind !== 'bot' || u.cooldown > 0 || !this.statsOf(u).moveEvery || this.towedBy(u) || !this.canPay(u, this.stepEnergy(u, d))) continue;
+      if (u.kind !== 'bot' || !this.statsOf(u).moveEvery || this.towedBy(u)) { stop(u, A.moveCannot); continue; }
+      if (u.cooldown > 0) { stop(u, A.moveWait); continue; }
+      if (!this.canPay(u, this.stepEnergy(u, d))) { stop(u, A.moveCharge); continue; }
       const [dx, dy] = DIRS8[d];
       const nx = u.x + dx, ny = u.y + dy;
-      if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
+      if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) { stop(u, A.moveTerrain); continue; }
       // A diagonal step does not cut past a corner of mountain, forest or water.
-      if (d >= 4 && (!this.land(u.x + dx, u.y) || !this.land(u.x, u.y + dy))) continue;
+      if (d >= 4 && (!this.land(u.x + dx, u.y) || !this.land(u.x, u.y + dy))) { stop(u, A.moveTerrain); continue; }
       target.set(u.id, this.cell(nx, ny));
     }
     // Contests. Decided in order of the lowest id among the bots in each one, and that order is the same whichever
@@ -1029,14 +1066,14 @@ export class Match {
     for (const u of movers) { const c = target.get(u.id); if (c !== undefined) { const l = byCell.get(c); if (l) l.push(u); else byCell.set(c, [u]); } }
     for (const l of [...byCell.values()].filter((l) => l.length > 1).sort((a, b) => a[0].id - b[0].id)) {
       const keep = l[this.rng.below(l.length)];
-      for (const u of l) if (u !== keep) target.delete(u.id);
+      for (const u of l) if (u !== keep) stop(u, A.moveUnit, keep.id);
     }
     // Head-on meetings between factions, and moves into a cell that a unit staying put holds.
     const into = (u: Unit): Unit | undefined => { const id = this.occ.get(target.get(u.id)!); return id === undefined ? undefined : this.byId.get(id); };
     for (const u of movers) {
       if (!target.has(u.id)) continue;
       const v = into(u);
-      if (v && target.get(v.id) === this.cell(u.x, u.y) && v.faction !== u.faction) { target.delete(u.id); target.delete(v.id); }
+      if (v && target.get(v.id) === this.cell(u.x, u.y) && v.faction !== u.faction) { stop(u, A.moveUnit, v.id); stop(v, A.moveUnit, u.id); }
     }
     // Two bots of different factions stepping diagonally across each other (an X in one square of four cells) block
     // each other, as they would head-on.
@@ -1051,7 +1088,7 @@ export class Match {
           const v = id === undefined ? undefined : this.byId.get(id);
           if (!v || v.faction === u.faction || !target.has(v.id)) continue;
           const vc = target.get(v.id)!, vx = vc % this.map.width, vy = (vc - vx) / this.map.width;
-          if (vx + v.x === tx + u.x && vy + v.y === ty + u.y && vx !== v.x && vy !== v.y) { target.delete(u.id); target.delete(v.id); break; }
+          if (vx + v.x === tx + u.x && vy + v.y === ty + u.y && vx !== v.x && vy !== v.y) { stop(u, A.moveUnit, v.id); stop(v, A.moveUnit, u.id); break; }
         }
       }
     }
@@ -1061,11 +1098,12 @@ export class Match {
       for (const u of movers) {
         if (!target.has(u.id)) continue;
         const v = into(u);
-        if (v && !target.has(v.id)) { target.delete(u.id); changed = true; }
+        if (v && !target.has(v.id)) { stop(u, A.moveUnit, v.id); changed = true; }
       }
     }
     // What is left moves: queues ending at an empty cell, friendly pairs passing, and rings.
     const going = movers.filter((u) => target.has(u.id));
+    if (why) for (const u of movers) { const w = why.get(u.id); this.note(u, w ? w[0] : A.moved, this.acts.get(u.id)!.move!, w ? w[1] : 0); }
     const left = new Map(going.map((u) => [u.id, this.cell(u.x, u.y)]));
     for (const u of going) this.occ.delete(this.cell(u.x, u.y));
     for (const u of going) {
@@ -1156,6 +1194,8 @@ export class Match {
     return d >= 4 ? Math.ceil(e * this.rules.diagonalPct / 100) : e;
   }
   /** Still on the map: not taken in or destroyed earlier in this tick. */
+  /** A row of this tick's action record, while it is kept (recordActions). */
+  private note(u: Unit, code: number, arg = 0, detail = 0): void { this.noted?.push([u.id, code, arg, detail]); }
   private here(u: Unit): boolean { return this.byId.get(u.id) === u; }
   private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }
   private cell(x: number, y: number): number { return y * this.map.width + x; }

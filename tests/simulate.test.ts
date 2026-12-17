@@ -126,15 +126,20 @@ describe('simulateMatch', () => {
   it('reports traps, programs that stopped for good, running out of steps and log lines, by design', async () => {
     const lib = await Library.withExamples();
     await lib.save('crasher', 'bot', BASIC, `const a = new StaticArray<i32>(2); export function tick(): void { logi(7, now()); a[now() + 5] = 1; }`);
-    await lib.save('spinner', 'bot', BASIC, `export function tick(): void { let x = 0; for (;;) x++; }`);
+    // Read from a repository, so its file is known: the lines it stops on are named by it.
+    await lib.save('spinner', 'bot', BASIC, `export function tick(): void {\n  let x = 0;\n  for (;;) x++;\n}`, undefined, { commit: 'c0ffee', path: 'bots/spinner.ts', blob: 'b' });
     await lib.save('deadstart', 'bot', BASIC, `const a = new StaticArray<i32>(4); const x: i32 = a[mapW()]; export function tick(): void {}`);
     const r = report(simulateMatch([side(lib, { base: null, blueprints: [], opening: [{ design: 'crasher' }, { design: 'spinner' }, { design: 'deadstart' }] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 300 }));
     const f = r.factions[0];
-    expect(f.traps['crasher: trapped']).toBeGreaterThan(10);
-    expect(f.traps['spinner: ran out of steps']).toBeGreaterThan(10);
+    expect(f.traps['crasher: trapped at line 1']).toBeGreaterThan(10);
+    expect(f.traps['spinner: ran out of steps at bots/spinner.ts:3']).toBeGreaterThan(10);
     expect(f.traps['deadstart: stopped for good']).toBe(1);
+    expect(f.stops).toContainEqual({ design: 'spinner', file: 'bots/spinner.ts', kind: 'budget', line: 3, n: f.traps['spinner: ran out of steps at bots/spinner.ts:3'], first: expect.any(Number) });
+    expect(f.stops.find((s) => s.design === 'crasher')).toMatchObject({ kind: 'trap', line: 1 });
+    expect(f.maxSteps.spinner).toBeGreaterThan(f.maxSteps.crasher);
+    expect(f.maxSteps.crasher).toBeGreaterThan(0);
     expect(f.trapSamples.length).toBe(HARNESS.simulate.samples);
-    expect(f.trapSamples[0]).toMatch(/^t\d+ crasher \(unit \d+\): trap: /);
+    expect(f.trapSamples[0]).toMatch(/^t\d+ crasher \(unit \d+\): trapped at line 1: /);
     expect(f.stopped).toHaveLength(1);
     expect(f.stopped[0]).toMatch(/^deadstart \(unit \d+\): start-up code failed/);
     // The crasher stands by its base, in radio contact: its log lines are in the updates. Only the line of its first

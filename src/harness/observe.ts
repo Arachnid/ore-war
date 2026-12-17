@@ -3,7 +3,8 @@
 import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
-import type { Match } from '../sim/sim';
+import type { Match, Thinking } from '../sim/sim';
+import { stopFromKey, stopText } from '../bot/srcmap';
 import type { Combat, EnemyRow, FactionEvent, FactoryTicks, Hurt, OreFlow, OwnRow, RadioHealth, Remembered, RememberedWreck } from '../sim/types';
 import { KIND, nearestFirst, visibleFrom, type Seen } from '../sim/vision';
 import { planText, type WakePlan } from './wakes';
@@ -40,12 +41,12 @@ export interface Observation {
 export const BUDGET_WARNINGS = [0.25, 0.1] as const;
 
 /** A side's running counts kept by the match (Match.combat, hurt, factory, oreFlow, radioHealth), copied. */
-export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; ore: OreFlow; radio: RadioHealth; thinking: Map<string, { runs: number; out: number }> }
+export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; ore: OreFlow; radio: RadioHealth; thinking: Map<string, Thinking> }
 export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), thinking: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, ore: { unloaded: 0, salvaged: 0, refunded: 0, builds: 0, radio: 0, loaded: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 } });
 const countsOf = (m: Match, fi: number): Counts => ({
   combat: new Map([...(m.combat[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
   hurt: new Map([...(m.hurt[fi] ?? [])].map(([k, h]) => [k, { ...h }])),
-  thinking: new Map([...(m.thinking[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
+  thinking: new Map([...(m.thinking[fi] ?? [])].map(([k, c]) => [k, { ...c, at: { ...c.at } }])),
   factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, ore: { ...(m.oreFlow[fi] ?? emptyCounts().ore) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
 });
 /** What was added to `now` since `then`, field by field. */
@@ -375,11 +376,17 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   const warn = view.warnings(m, program);
   // Match jvy5527rkpzdigur: a whole army out of steps every tick, its fire() never reached, and the agent never told.
   const lim = HARNESS.outOfSteps;
-  for (const [d, c] of [...counts.thinking].map(([d, c]): [string, { runs: number; out: number }] => [d, minus(c, was.thinking.get(d))]).sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+  for (const [d, c] of [...counts.thinking].map(([d, c]): [string, Thinking] => [d, minus(c, was.thinking.get(d))]).sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
     if (c.out < lim.min || c.out < c.runs * lim.share) continue;
     const now = [...view.own.values()].filter((r) => r.linked).flatMap((r) => m.unit(r.id) ?? []).filter((u) => (m.designs[u.programDesign]?.name ?? '?') === d);
     const stuck = now.filter((u) => (u.outOfSteps ?? 0) > 0).length;
-    warn.push(`bots running ${d} ran out of steps on ${c.out} of their ${c.runs} program runs since the last wake-up (${Math.round((100 * c.out) / c.runs)}%)${now.length ? `; ${stuck} of the ${now.length} in contact did on their last run` : ''}. A run that runs out of steps stops where it is: what the program asked for before that point happens, nothing after it does (a fire() at the end of tick() never runs). Do less each tick, put what matters first, or give the design a bigger cpu part.`);
+    // Where they ran out most often since the last wake-up, for the design as a whole: no bot's own state (Nick: a
+    // live report must not tell the agent what its bots did not). The file is the newest version's.
+    const before = was.thinking.get(d)?.at ?? {};
+    const [key, n] = Object.entries(c.at).map(([k, v]): [string, number] => [k, v - (before[k] ?? 0)]).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))[0] ?? ['', 0];
+    const file = m.designs.findLast((x) => x.name === d && x.faction === fi)?.file;
+    const most = n > 0 ? `, most often ${stopText(stopFromKey(key), file)} (${n} times)` : '';
+    warn.push(`bots running ${d} ran out of steps on ${c.out} of their ${c.runs} program runs since the last wake-up (${Math.round((100 * c.out) / c.runs)}%)${most}${now.length ? `; ${stuck} of the ${now.length} in contact did on their last run` : ''}. A run that runs out of steps stops where it is: what the program asked for before that point happens, nothing after it does (a fire() at the end of tick() never runs). Do less each tick, put what matters first, or give the design a bigger cpu part.`);
   }
   if (warn.length) put('warnings', `Warnings (your bots may not be doing what you meant):\n${warn.map((w) => `- ${w}`).join('\n')}`);
   // Test match 3: defenders fired from beyond their guns' reach all match and nobody was told (play drops such shots).

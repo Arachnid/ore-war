@@ -55,9 +55,15 @@ describe('test bench', () => {
     expect(r.passed).toBe(true);
   });
   it('cuts off a test that loops forever', async () => {
-    const r = await runTest(`export function run(): void { world(10, 10); while (true) {} }`, await lib());
+    const r = await runTest(`export function run(): void {\n  world(10, 10);\n  while (true) {}\n}`, await lib());
     expect(r.passed).toBe(false);
-    expect(r.error).toMatch(/step budget/);
+    expect(r.error).toMatch(/step budget of [\d,]+ at line 3 /);
+  });
+  it('names the file and line a bot ran out of steps on, by its design', async () => {
+    const spin = `export function tick(): void {\n  let x = 0;\n  while (true) x++;\n}`;
+    const designs: BenchDesign[] = [{ name: 'tug', kind: 'bot', parts: BASIC, source: spin, wasm: await wasmOf(spin), origin: { path: 'bots/tug.ts' } }];
+    const r = await runTest(`export function run(): void { world(10, 10); spawn("tug", 0, 2, 2); step(2); }`, designs);
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ tug t0\] ran out of steps at bots\/tug\.ts:3$/));
   });
   it('refuses to simulate past the tick limit', async () => {
     const r = await runTest(`export function run(): void { world(10, 10); step(100000); }`, await lib());
@@ -76,7 +82,8 @@ describe('test bench', () => {
     const text = r.output.join('\n');
     expect(text).toMatch(/7: 0/);
     expect(text).toMatch(/7: 1/);
-    expect(text).toMatch(/TRAP/);
+    expect(text).toMatch(/^\[unit \d+ talker t0\] 7: 0$/m); // log lines and traps name the design
+    expect(text).toMatch(/^\[unit \d+ crasher t\d\] trapped at line 1: /m);
     expect(text).toMatch(/done/);
     expect(text).toMatch(/5: 2/);
     expect(r.passed).toBe(true);
@@ -193,5 +200,59 @@ describe('test bench', () => {
     }`, await lib());
     expect(r.passed).toBe(false);
     expect(r.failures.join(' ')).toMatch(/at most \d+ units/);
+  });
+  it('labels log and trap lines with the unit\'s design', async () => {
+    const r = await runTest(`export function run(): void { world(12, 10); spawn("talker", 0, 2, 2); spawn("crasher", 0, 4, 4); step(1); }`, await lib());
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ talker t0\] 7: 0$/));
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ crasher t0\] trapped at line 1/));
+  });
+  it('tells what each unit asked for in its last tick and what came of it', async () => {
+    const designs = await lib();
+    const add = async (name: string, source: string, parts = {}) => designs.push({ name, kind: 'bot', parts: { ...BASIC, ...parts }, source, wasm: await wasmOf(source) });
+    await add('digger', `export function tick(): void { mine(E); }`, { cargo: 1 });
+    await add('shooter', `export function tick(): void { fire(seenId(0)); scan(); }`, { weapon: 1 });
+    await add('idle', `export function tick(): void { }`);
+    const r = await runTest(`export function run(): void {
+      world(20, 10);
+      wall(4, 5);
+      const stuck = spawn("walker", 0, 3, 5);
+      const a = spawn("walker", 0, 10, 2);
+      const b = spawn("idle", 0, 11, 2);
+      const d = spawn("digger", 0, 2, 8);
+      deposit(3, 8, ORE, 50);
+      const idle = spawn("idle", 0, 15, 8);
+      step(1);
+      expect(unitLastAction(stuck, ACT_MOVE), 11, "stuck at the wall");
+      expect(unitLastAction(a, ACT_MOVE), 12, "a bot in the way");
+      expect(unitLastAction(d, ACT_MINE), 30, "mined");
+      expect(unitLastAction(idle, ACT_MOVE), 0, "asked for nothing");
+      expect(unitLastAction(stuck, ACT_MOVE), 10, "a failing expect");
+      expect(unitDesign(d), 4, "digger is fifth");
+      expect(unitDesign(9999), -1, "no unit");
+      printActions(a);
+      printActions(idle);
+      printUnit(d);
+      printUnit(9999);
+      printv("xy", [unitX(a), unitY(a), 7]);
+      log("from log");
+      logi(3, 4);
+    }`, designs);
+    expect(r.error).toBeUndefined();
+    expect(r.failures).toEqual(['a failing expect: expected 10, got 11']);
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit (\d+) walker t1\] move E: blocked by a unit, \d+ \(12\)$/));
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ idle t1\] asked for nothing$/));
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ digger t1\] faction 0 at 2,8 hp \d+, charge \d+, cargo \d+ ore 0 crystal, not linked; last tick: mine E: mined \d+ \(30\)$/));
+    expect(r.output).toContain('[unit 9999 t1] gone');
+    expect(r.output).toContain('xy: 10 2 7');
+    expect(r.output).toContain('from log');
+    expect(r.output).toContain('3: 4');
+  });
+  it('plays by the rules it is given and prints as much as it is allowed', async () => {
+    const src = `export function run(): void { world(20, 10); const b = spawn("walker", 0, 2, 5); step(1); expect(unitLastAction(b, ACT_MOVE), 13, "too dear a step"); for (let i = 0; i < 300; i++) printi(i, 0); }`;
+    const r = await runTest(src, await lib(), { maxOutput: Infinity, rules: { moveEnergy: 100_000 } });
+    expect(r.failures).toEqual([]);
+    expect((await runTest(src, await lib())).failures).toEqual(['too dear a step: expected 13, got 10']);
+    expect(r.output.length).toBe(300);
+    expect((await runTest(src, await lib())).output.length).toBe(200);
   });
 });

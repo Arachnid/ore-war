@@ -64,6 +64,10 @@ describe('a dev box starting', () => {
       expect(git('-C', remote, 'show', 'main:orewar.json')).toContain('"designs"');
       expect(git('-C', work, 'branch', '--show-current')).toBe('match/1');
       expect(git('-C', work, 'status', '--porcelain')).toBe(''); // AGENTS.md is the game's, not the player's
+      // The starter comes with the default git hooks, turned on, and the box's own state (.orewar/) is kept out of git.
+      expect(git('-C', remote, 'show', 'main:hooks/pre-commit')).toContain('orewar hook pre-commit');
+      expect(git('-C', work, 'config', 'core.hooksPath')).toBe('hooks');
+      expect(readFileSync(join(work, '.git/info/exclude'), 'utf8')).toContain('.orewar/');
       expect(readFileSync(join(work, 'orewar.d.ts'), 'utf8')).toContain('declare function scan(): i32;'); // the API, documented, outside git
       expect(readFileSync(join(work, 'orewar-test.d.ts'), 'utf8')).toContain('declare function world(w: i32, h: i32): void;');
       // OpenCode is given the player's own model, served at ai.internal.
