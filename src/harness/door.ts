@@ -71,6 +71,8 @@ export class DoorSlot {
   /** A team's seat (src/harness/team.ts), for a faction played from a team's own machine: `orewar wait` and `orewar
    *  ping` reach it through this slot, and it is told of every command the team runs. */
   seat: TeamSeat | null = null;
+  /** For a team's slot: what its own viewer is sent (src/server/team-feed.ts), read with `GET /view?from=N`. */
+  feed: { read(from: number, hold: number, gone: AbortSignal): Promise<unknown> } | null = null;
 
   /** The rules the faction's practice matches are played by, as its last turn's tools had them: `orewar
    *  simulate_match` plays in the box by them (GET /practice). */
@@ -179,6 +181,15 @@ export class TurnDoor {
       const slot = this.slots.get(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
       if (!slot) { req.resume(); send(401, { text: 'unknown faction token', isError: true }); return; }
       const path = (req.url ?? '').split('?')[0];
+      // A team's viewer reads what its side knows. Watching is not acting: it says nothing of the team being there.
+      if (slot.feed && req.method === 'GET' && path === '/view') {
+        req.resume();
+        const q = new URL(req.url ?? '/', 'http://door').searchParams, num = (k: string, d: number) => { const n = Number(q.get(k)); return q.has(k) && Number.isFinite(n) && n >= 0 ? n : d; };
+        const gone = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+        slot.feed.read(Math.floor(num('from', 0)), num('hold', 25) * 1000, gone.signal).then((r) => send(200, r), (e) => send(500, { text: `game error: ${(e as Error).message}`, isError: true }));
+        return;
+      }
       // A team: anything it sends says it is still there (its keepalive), and `orewar wait` and `orewar ping` are its own.
       const seat = slot.seat;
       seat?.heard();
