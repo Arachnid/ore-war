@@ -9,6 +9,7 @@
 //   orewar run_test <test|file.ts>        a test program, run here from the working tree (src/devbox/runtest.ts)
 //   orewar status                         your designs in the working tree, the branch, the game's library and in play
 //   orewar hook <pre-commit|pre-push>     what the default git hooks in hooks/ run (src/devbox/hooks.ts)
+//   orewar profile [design] [--test t]    a match or test, with steps counted by source line (src/devbox/profile.ts)
 //   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
 //   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text, and a
 //                                         --source that is the path of a .ts file is read from the file
@@ -33,6 +34,7 @@ import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
 import { setupRulebook } from '../harness/prompt';
 import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadTeam, type KitEnv } from './kit';
+import { PROFILE_HELP, profileHere } from './profile';
 import { localRunTestDef, runTestHere } from './runtest';
 import { localSimulateDef, simulateHere, topOf } from './simulate';
 import { SIM_HELP, simCommand } from './sims';
@@ -44,7 +46,7 @@ interface Env extends KitEnv { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; 
 interface SchemaProp { type?: string | string[]; description?: string; enum?: unknown[]; items?: { type?: string } }
 interface Schema { properties?: Record<string, SchemaProp>; required?: string[] }
 
-const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar status | orewar simulate_match [--arg value ...] | orewar sim <query> | orewar run_test <test|file.ts> | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
+const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar status | orewar simulate_match [--arg value ...] | orewar sim <query> | orewar run_test <test|file.ts> | orewar profile [design] [--test <test>] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
 /** `note`: progress while a command holds (`orewar wait`), apart from its answer. `stdin`: what a git hook is given. */
 export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd(), note: Out = () => {}, stdin: () => string = () => readFileSync(0, 'utf8')): Promise<number> {
@@ -82,6 +84,10 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
       try { const r = await request('/call', { name, input }); return { text: r.json.text ?? '', isError: !!r.json.isError || r.status !== 200 }; }
       catch (e) { return { text: `cannot reach the game at ${base}: ${(e as Error).message}`, isError: true }; }
     });
+  }
+  if (cmd === 'profile' || ((cmd === 'help' || cmd === '--help') && rest[0] === 'profile')) {
+    if (cmd !== 'profile') { out(PROFILE_HELP); return 0; }
+    return profileHere(rest, cwd, out, async () => { try { const r = await request('/practice'); return r.status === 200 ? (r.json as { rules?: Record<string, unknown> }).rules ?? {} : undefined; } catch { return undefined; } }, env.OREWAR_PICTURES);
   }
   // Practice matches and tests are played here, in the box, from the working tree: not game commands.
   const local = localDef(cmd === 'help' || cmd === '--help' ? rest[0] : cmd);
@@ -191,6 +197,7 @@ const LOCAL_COMMANDS = [
   '  sim <query>        ask a saved practice match more: events, a unit\'s life, a report, the map; in your debrief, --match asks the real match (orewar help sim)',
   '  run_test <test>    run a test program here, from your working tree, as often as you like (orewar help run_test)',
   '  status             your branch, and each design: committed, saved, tested since its last change, and the version in play',
+  '  profile [design]   steps per source line of your designs, in a practice match or --test <test> (orewar help profile)',
   'The bot API is declared, with documentation, in orewar.d.ts at the top of your repository; the test API in orewar-test.d.ts.',
 ].join('\n');
 

@@ -144,7 +144,8 @@ const byBytes = new WeakMap<Uint8Array, LineTable | null>();
 const byContent = new Map<string, LineTable>();
 const KEPT = 1024;
 
-function contentKey(wasm: Uint8Array): string {
+/** A short key for a program's bytes, the same for a copy of them. */
+export function contentKey(wasm: Uint8Array): string {
   let a = 0x811c9dc5, b = 0x01000193 ^ wasm.length;
   for (let i = 0; i < wasm.length; i++) { a = Math.imul(a ^ wasm[i], 0x01000193); b = Math.imul(b + wasm[i], 0x5bd1e995) ^ (b >>> 15); }
   return `${wasm.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
