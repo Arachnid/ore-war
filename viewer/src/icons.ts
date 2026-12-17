@@ -37,6 +37,8 @@ export const STAT_ICONS = {
   destroyed: stat('<path d="M8 1l1.6 4 4.4-1.4-2.4 3.9 3.4 2.5-4.3.4.2 4.6L8 11.6 5.1 15l.2-4.6L1 10l3.4-2.5L2 3.6 6.4 5z" fill="#ffc107"/>'),
   /** Enemy bots taken over by flashing: a bolt. */
   taken: stat('<path d="M9 1L3 9h4l-1 6 7-9H9z" fill="#a78bfa"/>'),
+  /** What an agent has left of its token and time budgets: an hourglass. */
+  budget: stat('<path d="M4 1.5h8M4 14.5h8" stroke="#ffc107" stroke-width="1.6" stroke-linecap="round"/><path d="M5 2.5c0 3 3 4 3 5.5S5 10.5 5 13.5h6c0-3-3-4-3-5.5s3-2.5 3-5.5z" fill="none" stroke="#ffc107" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 12.6h3.2L8 10.4z" fill="#ffc107"/>'),
 };
 
 export type Stat = keyof typeof STAT_ICONS;

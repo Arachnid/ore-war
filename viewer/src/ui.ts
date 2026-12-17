@@ -1,7 +1,8 @@
 // The controls around the map. Reads the model, and acts only through the controller.
 // Names, logs and program sources in a replay were written by models: they are put on
 // the page as text, never as HTML.
-import { ICONS, statItem } from './icons';
+import { ICONS, STAT_ICONS, statItem } from './icons';
+import { LOW_SHARE, budgetLeft, budgetTitle, busyNow } from './budget';
 import { COLOURS } from '../../src/palette';
 import { matchClock } from '../../src/replay/bot-names';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
@@ -40,6 +41,8 @@ export class Ui {
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene) {
     ctl.onChange(() => { this.dirty = true; });
+    // Live, the budget of an agent at work runs down by the second: redraw the cards while one is.
+    setInterval(() => { if (this.ctl.live?.agents?.some((a) => a.state === 'working')) this.factions(); }, 1000);
     // The radio window is drawn only while open (frame.ts opens it): draw it as it opens.
     let radioOpen = false;
     new MutationObserver(() => {
@@ -182,7 +185,8 @@ export class Ui {
           ? h('div', { class: 'row stats' }, statItem('ore', 'ore', f.ore), statItem('crystal', 'crystal', f.crystal), statItem('bots', 'bots', f.bots))
           : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`),
         // The one-line card tapped open (frame.css): the numbers its line leaves out, on a line of their own.
-        h('div', { class: 'row more' }, statItem('ore', 'ore', f.ore), statItem('crystal', 'crystal', f.crystal), statItem('destroyed', 'ore value destroyed', f.destroyed), ...(f.taken ? [statItem('taken', 'bots taken over', f.taken)] : [])));
+        h('div', { class: 'row more' }, statItem('ore', 'ore', f.ore), statItem('crystal', 'crystal', f.crystal), statItem('destroyed', 'ore value destroyed', f.destroyed), ...(f.taken ? [statItem('taken', 'bots taken over', f.taken)] : [])),
+        this.budget(i));
       chip.addEventListener('click', () => {
         const base = this.model.units(this.ctl.state.tick).find((u) => u.kind === 'base' && u.faction === i);
         if (!base) return;
@@ -192,6 +196,20 @@ export class Ui {
       return chip;
     });
     $('factions').replaceChildren(...chips);
+  }
+
+  /** What the faction's agent has left of its budgets: one meter and figure, the lower share of tokens and time. */
+  private budget(faction: number): HTMLElement | null {
+    const r = this.model.replay, frame = this.ctl.state.tick, live = this.ctl.live;
+    const atEdge = !!live && (live.phase === 'running' || live.phase === 'prep') && frame >= this.model.length - 1;
+    const doing = atEdge ? live!.agents?.find((a) => a.faction === faction) : undefined;
+    const b = budgetLeft(r.header, r.wakes, faction, this.model.tickOf(frame), busyNow(doing, r.wakes, Date.now()));
+    if (!b) return null;
+    const pct = Math.round(100 * b.share), awake = doing?.state === 'working';
+    const icon = h('span', { class: 'icon' });
+    icon.innerHTML = STAT_ICONS.budget; // our own markup
+    return h('div', { class: 'row budget' + (b.share < LOW_SHARE ? ' low' : '') + (awake ? ' awake' : ''), title: budgetTitle(b), 'aria-label': `agent budget ${pct}% left` },
+      icon, h('span', { class: 'meter' }, h('i', { style: `width:${pct}%` })), h('b', {}, `${pct}%`));
   }
 
   private banner(): void {

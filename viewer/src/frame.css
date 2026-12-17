@@ -180,6 +180,8 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   body.drawers .faction .place { margin-left: 0; }
   body.drawers .faction .place:empty { display: none; }
   body.drawers .faction .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; margin: 0; border-radius: 0; }
+  /* With a budget meter under it, the base's hit points stay a bar of their own above it, not the card's edge. */
+  body.drawers .faction:has(.budget) .bar { position: static; height: 4px; margin: 4px 0 0; border-radius: 2px; }
   body.drawers #minimap { display: none; }
   body.drawers #top #banner { align-self: center; max-width: 100%; margin-top: 4px; padding: 3px 10px; font-size: 12px; white-space: normal; text-align: center; }
   body #cut-score { left: 6px !important; right: 6px; top: 6px !important; transform: none !important; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 4px 8px; }

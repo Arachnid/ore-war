@@ -396,7 +396,11 @@ describe('viewer, frame', () => {
       await page.evaluate(() => { const a = (window as any).__arena; a.controller.select(a.model.units(200).find((u: any) => u.kind === 'bot').id); });
       await expect.poll(() => page.locator('#panel').isVisible(), SLOW).toBe(true);
       expect(await page.locator('#minimap').isVisible()).toBe(viewport.width > 700);
-      if (viewport.width <= 700) await corners(page, '#factions .faction', viewport.width);
+      // A card is one line, its base's hit points, and its agent's budget left (a replay that records budgets).
+      if (viewport.width <= 700) {
+        expect(await page.locator('#factions > .faction > .row.budget').count()).toBe(await page.locator('#factions > .faction').count());
+        await corners(page, '#factions .faction', viewport.width, 58);
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
       await page.screenshot({ path: join(root, `out/viewer-frame-timeline-${viewport.width}.png`) });
       await page.evaluate(() => (window as any).__arena.controller.select(null));

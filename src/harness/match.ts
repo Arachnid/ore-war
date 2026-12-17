@@ -139,7 +139,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
   const writer = new ReplayWriter(setup.onLine);
   const rec = new MatchRecorder(writer, match);
-  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}), ...(f.repo ? { repo: { ...f.repo } } : {}) })), oneShot);
+  const tokenBudget = oneShot ? 0 : setup.matchTokens ?? HARNESS.matchTokens;
+  const timeBudget = oneShot ? 0 : setup.matchMs ?? HARNESS.matchMs;
+  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}), ...(f.repo ? { repo: { ...f.repo } } : {}) })), oneShot,
+    // Spectators see what each side has left (the viewer's faction cards); the hidden dollar ceiling is not told.
+    oneShot ? undefined : { tokens: tokenBudget, ms: timeBudget });
 
   const scrub = scrubber(setup.secrets);
 
@@ -164,9 +168,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const wakes = setup.factions.map(() => 0), skippedBy = setup.factions.map(() => 0), firstFailed = setup.factions.map(() => false);
   // When each faction is next woken: its own rhythm, set at the end of each of its turns (src/harness/wakes.ts).
   const schedules = sides.map((_s, i) => new WakeSchedule(i, match.rules.wakeInterval));
-  const tokenBudget = oneShot ? 0 : setup.matchTokens ?? HARNESS.matchTokens;
   const usdCeiling = oneShot ? 0 : setup.matchUsd ?? HARNESS.matchUsd;
-  const timeBudget = oneShot ? 0 : setup.matchMs ?? HARNESS.matchMs;
   const now = () => (setup.clock ?? Date.now)();
   // Real time each side's wake-ups have taken so far.
   const took = setup.factions.map(() => 0);
@@ -257,9 +259,10 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(paused ? { paused } : {}),
           ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every } }),
           ...(setup.clock ? { at: setup.clock() } : {}),
+          ms: Math.max(0, ms - (record.downMs ?? 0)),
         };
         addUsage(usage[fi], record.usage);
-        took[fi] += Math.max(0, ms - (record.downMs ?? 0));
+        took[fi] += line.ms!;
         lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0, ms, ...(record.compacted ? { compacted: true } : {}), ...(record.context ? { context: record.context } : {}) };
         writer.push(scrub(line));
       }

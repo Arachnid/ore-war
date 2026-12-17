@@ -319,7 +319,8 @@ describe('starting early for setup and update turns', () => {
     expect(await cron(now)).toEqual({ started: [], failed: [], waiting: 0 });
     // A fixture that is due starts as before, with no start time to wait for.
     await play(started.matchId!); // the test server runs two at once
-    expect(await cron(now + 121_000)).toEqual({ started: [ready.id, plain.id], failed: [], waiting: 0 });
+    // The two share a time, so they start in the order of their (random) ids.
+    expect(await cron(now + 121_000)).toEqual({ started: [ready.id, plain.id].sort(), failed: [], waiting: 0 });
     expect((await fake((await matchOf(ready.id)).matchId!).look()).request).not.toHaveProperty('startAt');
   });
 
