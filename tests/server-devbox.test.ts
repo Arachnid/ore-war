@@ -179,6 +179,54 @@ describe('dev-box factions', () => {
     expect(replay.wakes.find((w) => w.faction === 0)!.notes).toBe('adapted in the update turn');
   });
 
+  it('hold a match started early for its turns until its scheduled start, and no longer than the longest turn', async () => {
+    const run = async (startIn: number, o: { setupMs?: number; updateMs?: number } = {}) => {
+      const s = await serve(0, { keepAliveSeconds: 1, ...o }, '127.0.0.1');
+      closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+      const runner = `http://127.0.0.1:${s.port}`;
+      const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+      const box = await fakeBox(`${runner}/door`, { commit: 'c'.repeat(40), setup });
+      const startAt = Date.now() + startIn;
+      const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        map: 'faultline', seed: 2, rules: { tickCap: 100 }, startAt,
+        factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION - 1, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+      }) });
+      expect(res.status, await res.clone().text()).toBe(202);
+      return { s, box, startAt };
+    };
+    // The update turn runs at once; the match's first wake-up waits for its time.
+    const { s, box, startAt } = await run(1500);
+    expect(s.runner.phase).toBe('prep');
+    await expect.poll(() => box.prompts.length).toBe(1);
+    await new Promise((ok) => setTimeout(ok, 300));
+    expect(s.runner.phase).toBe('prep');
+    expect(box.prompts).toHaveLength(1);
+    await s.runner.done;
+    expect(s.runner.phase).toBe('done');
+    expect(box.prompts[0]).toContain('this is your update turn');
+    expect(parseReplay(s.runner.replay()!).wakes[0].at).toBeGreaterThanOrEqual(startAt);
+    // A start further off than the longest turn is not waited for past it.
+    const far = await run(3_600_000, { setupMs: 1000, updateMs: 1000 });
+    await far.s.runner.done;
+    expect(far.s.runner.phase).toBe('done');
+    // A stop while it is held ends it before it begins.
+    const held = await run(3_600_000);
+    await expect.poll(() => held.box.prompts.length).toBe(1);
+    await new Promise((ok) => setTimeout(ok, 100));
+    held.s.runner.stop();
+    await held.s.runner.done;
+    expect(held.s.runner.phase).toBe('failed');
+    expect(held.s.runner.events.some((e) => e.type === 'status' && /stopped before it began/.test(e.message ?? ''))).toBe(true);
+  });
+
+  it('check a start time as a time', () => {
+    const o = { mapsDir: `${__dirname}/../maps`, models: false };
+    const req = (startAt: unknown) => ({ map: 'faultline', startAt, factions: [{ name: 'a', adapter: 'scripted' }, { name: 'b', adapter: 'scripted' }] });
+    expect(validateMatchRequest(req(1_800_000_000_000), o).startAt).toBe(1_800_000_000_000);
+    expect(validateMatchRequest(req(undefined), o)).not.toHaveProperty('startAt');
+    for (const v of ['soon', 1.5, -1]) expect(() => validateMatchRequest(req(v), o)).toThrow(/startAt/);
+  });
+
   it('give a returning player that is up to date no update turn', async () => {
     const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
     closers.push(() => { s.server.closeAllConnections(); s.server.close(); });

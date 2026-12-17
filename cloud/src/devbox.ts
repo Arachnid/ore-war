@@ -165,6 +165,11 @@ export class DevBox extends Container<Env> {
     return state;
   }
   async config(): Promise<BoxConfig | undefined> { return this.ctx.storage.get<BoxConfig>('config'); }
+  /** What this box remembers of its player, as boot would answer it, without starting anything. */
+  async player(): Promise<{ first: boolean; seen?: number }> {
+    const kept = await this.ctx.storage.get(['played', 'usage', 'seen']);
+    return playerState({ played: kept.get('played') as boolean | undefined, usage: kept.get('usage'), seen: kept.get('seen') as number | undefined });
+  }
 
   /** Counts one model call of the box in a match. */
   async addUsage(matchId: string, u: CompletionUsage | null): Promise<void> {
@@ -424,6 +429,20 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));
   if (!commit) throw new Error(`the repository of ${o.model} has no commit on ${branch} or main`);
   return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, restart: url + RESTART_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first, ...(!booted?.first && booted?.seen !== undefined ? { seen: booted.seen } : {}), ...(!booted?.first && booted?.stranded ? { stranded: booted.stranded } : {}) };
+}
+
+/**
+ * The turn a player would get before a match that began now: 'setup' for a new player (or one whose repository is
+ * gone, so it starts over), 'update' for one behind on release notes, null for one ready to play. Starts nothing.
+ */
+export async function turnBeforeMatch(env: DevBoxEnv, model: string): Promise<'setup' | 'update' | null> {
+  if (!env.ARTIFACTS || !env.DEVBOX) return null;
+  const repo = repoName(model);
+  try { await env.ARTIFACTS.get(repo); } catch { return 'setup'; }
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { player(): Promise<{ first: boolean; seen?: number }> };
+  const state = await box.player();
+  if (state.first) return 'setup';
+  return (state.seen ?? BASELINE_VERSION) < AGENT_VERSION ? 'update' : null;
 }
 
 /** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. `played`:

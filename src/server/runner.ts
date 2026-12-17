@@ -141,9 +141,28 @@ export class Runner {
     this.boxMs = match.factions.map(() => 0);
     // Factions have no prep here, a dev box's repository is its preparation, except for a new player's setup turn.
     const model = match.factions.some((f) => f.box?.firstMatch || unseen(f).length);
-    this.setPhase(model ? 'prep' : 'running');
-    this.done = this.run(match, model).catch((e) => this.fail(e));
+    // A scheduled match started early for its players' turns begins at its time, and never later than the longest
+    // turn from now: the room's deadline allows no more.
+    const began = Date.now();
+    this.holdUntil = Math.min(match.startAt ?? 0, began + Math.max(this.o.setupMs ?? HARNESS.devbox.setupMs, this.o.updateMs ?? HARNESS.devbox.updateMs));
+    const held = this.holdUntil > began;
+    this.setPhase(model || held ? 'prep' : 'running');
+    this.done = this.run(match, model || held).catch((e) => this.fail(e));
     return this.id;
+  }
+  /** When the match itself may begin (ms since the epoch): until then it stays in prep, its turns done. */
+  private holdUntil = 0;
+  /** Waits for the match's scheduled start, or a stop. */
+  private async holdForStart(): Promise<void> {
+    const wait = this.holdUntil - Date.now();
+    if (wait <= 0 || this.stopRequested) return;
+    this.log(`match ${this.id}: ready; held ${Math.round(wait / 1000)} s for its scheduled start`);
+    const signal = this.stopper.signal;
+    await new Promise<void>((ok) => {
+      const done = (): void => { clearTimeout(timer); signal.removeEventListener('abort', done); ok(); };
+      const timer = setTimeout(done, wait);
+      signal.addEventListener('abort', done);
+    });
   }
   /**
    * A commentary on a match that is already over: its replay is given (gzip), and nothing is played. The events are
@@ -268,6 +287,9 @@ export class Runner {
       }));
       if (this.stopRequested) throw new Failure('the match was stopped before it began');
       if (this.overCap()) throw new Failure('the spend cap was reached during a setup or update turn, before the match began');
+      // Started early for those turns: the match itself begins at its scheduled time.
+      await this.holdForStart();
+      if (this.stopRequested) throw new Failure('the match was stopped before it began');
       this.setPhase('running');
     }
 
