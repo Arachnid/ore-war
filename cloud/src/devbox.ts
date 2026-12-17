@@ -17,6 +17,7 @@ import { COMMIT, checkPath, prepFromRepo, type RepoSnapshot } from '../../src/ha
 import type { PrepFile } from '../../src/harness/prep-file';
 import type { ThinkingEffort } from '../../src/server/api';
 import { AGENT_VERSION } from '../../src/harness/releases';
+import { budgetTokens } from '../../src/harness/spend';
 import { AI_HOST, aiFetch, type CompletionUsage } from './ai';
 import type { Env } from './env';
 
@@ -69,8 +70,19 @@ import { gitFetch } from './git';
 /** A box's model calls in one match, counted by the Worker as it makes them. */
 export interface BoxUsage extends CompletionUsage { calls: number }
 const noUsage = (): BoxUsage => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-/** Where the runner reads it: http://box.internal/<player>/<match>/<USAGE_PATH>, answered here, not by the box. */
+/** Where the runner reads it: http://box.internal/<player>/<match>/<USAGE_PATH>, answered here, not by the box. A POST
+ *  of `{ cap }` there sets the turn's cap (DevBox.setCap). */
 export const USAGE_PATH = '/_orewar/usage';
+/** A turn's cap as a box keeps it (DevBox.setCap). */
+type KeptCap = { matchId: string; cap: number };
+/** Whether a box's calls in match `matchId` (`used`, kept for the match it names) have reached `cap`, if it is that
+ *  match's. */
+export function capReached(matchId: string, cap: KeptCap | undefined, used: (BoxUsage & { matchId: string }) | undefined): boolean {
+  if (cap?.matchId !== matchId) return false;
+  return budgetTokens(used?.matchId === matchId ? used : noUsage()) >= cap.cap;
+}
+/** Said to the box's harness for a model call refused at its turn's cap. 402: OpenCode does not try it again. */
+export const CAP_REFUSED = 'The token budget of this turn is spent, so no more model calls are made in it.';
 /** Where the runner reads the player's repository (repoRead), answered here, not by the box. */
 export const REPO_PATH = '/_orewar/repo';
 /** Where the runner reads the setup at the head of the match's branch (after a new player's setup turn). */
@@ -162,6 +174,22 @@ export class DevBox extends Container<Env> {
     if (u) { sum.input += u.input; sum.output += u.output; sum.cacheRead += u.cacheRead; sum.cacheWrite += u.cacheWrite; }
     await this.ctx.storage.put('usage', sum);
   }
+  /**
+   * The most the box's model calls may have spent in a match before another is refused: its count so far, as the
+   * match's budget counts it (budgetTokens), plus what its harness's current turn may spend; null for no cap. The
+   * runner sets it at the start of each turn that has a token budget. Its own watch on the meter stops a turn only
+   * after the call that crossed the budget is counted, and OpenCode may have begun the next by then (Gemini 4
+   * Carbon's debrief in match onjo spent 492K of its 300K). Refused here, a call past the cap is never begun.
+   */
+  async setCap(matchId: string, cap: number | null): Promise<void> {
+    if (cap === null) await this.ctx.storage.delete('cap');
+    else await this.ctx.storage.put('cap', { matchId, cap });
+  }
+  /** Whether the box's model calls in a match have reached the cap set for its turn. */
+  async capped(matchId: string): Promise<boolean> {
+    const kept = await this.ctx.storage.get(['cap', 'usage']);
+    return capReached(matchId, kept.get('cap') as KeptCap | undefined, kept.get('usage') as (BoxUsage & { matchId: string }) | undefined);
+  }
   /** The box's model calls in a match so far. */
   async usage(matchId: string): Promise<BoxUsage> {
     const kept = await this.ctx.storage.get<BoxUsage & { matchId: string }>('usage');
@@ -236,7 +264,7 @@ export class DevBox extends Container<Env> {
   }
 }
 
-type BoxStub = { config(): Promise<BoxConfig | undefined>; addUsage(matchId: string, u: CompletionUsage | null): Promise<void>; usage(matchId: string): Promise<BoxUsage>; restart(matchId: string): Promise<{ ms: number }> };
+type BoxStub = { config(): Promise<BoxConfig | undefined>; addUsage(matchId: string, u: CompletionUsage | null): Promise<void>; usage(matchId: string): Promise<BoxUsage>; setCap(matchId: string, cap: number | null): Promise<void>; capped(matchId: string): Promise<boolean>; restart(matchId: string): Promise<{ ms: number }> };
 const stubOf = (env: Env, ctx: OutboundHandlerContext): BoxStub => {
   const ns = (env as unknown as DevBoxEnv).DEVBOX!;
   return ns.get(ns.idFromString(ctx.containerId)) as unknown as BoxStub;
@@ -249,8 +277,10 @@ async function configOf(env: Env, ctx: OutboundHandlerContext): Promise<BoxConfi
 const refuse = (status: number, message: string) => new Response(message, { status });
 
 /** The box's model calls: chat completions for its own model only, made with the Worker's AI binding, tagged with
- *  the match and the player in the gateway's log, and each counted with `count`. */
-export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig, 'matchId' | 'repo' | 'model' | 'effort'>, count?: (u: CompletionUsage | null) => Promise<void>): Promise<Response> {
+ *  the match and the player in the gateway's log, and each counted with `count`. None once `capped` says the turn's
+ *  token cap is reached (DevBox.setCap). */
+export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig, 'matchId' | 'repo' | 'model' | 'effort'>, count?: (u: CompletionUsage | null) => Promise<void>, capped?: () => Promise<boolean>): Promise<Response> {
+  if (await capped?.()) return Response.json({ error: { message: CAP_REFUSED } }, { status: 402 });
   let body: unknown;
   try { body = await request.clone().json(); } catch { body = null; }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return aiFetch(request, env);
@@ -283,7 +313,7 @@ export async function storeFetch(request: Request, bucket: R2Bucket | undefined,
 DevBox.outboundByHost = {
   [AI_HOST]: async (request, env, ctx) => {
     const stub = stubOf(env as Env, ctx), cfg = await configOf(env as Env, ctx);
-    return modelFetch(request, env as Env, cfg, (u) => stub.addUsage(cfg.matchId, u));
+    return modelFetch(request, env as Env, cfg, (u) => stub.addUsage(cfg.matchId, u), () => stub.capped(cfg.matchId));
   },
   [GAME_HOST]: async (request, env, ctx) => {
     const e = env as Env, cfg = await configOf(e, ctx);
@@ -306,7 +336,14 @@ export async function boxFetch(request: Request, env: DevBoxEnv): Promise<Respon
   if (!m || !env.DEVBOX) return refuse(404, 'no such box');
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1])))) as unknown as Fetcher & BoxStub;
   if ((await box.config())?.matchId !== decodeURIComponent(m[2])) return refuse(409, 'that box is not playing this match');
-  if (m[3] === USAGE_PATH) return Response.json(await box.usage(decodeURIComponent(m[2])));
+  if (m[3] === USAGE_PATH) {
+    if (request.method === 'POST') {
+      const cap = ((await request.json().catch(() => null)) as { cap?: unknown } | null)?.cap;
+      if (cap !== null && (typeof cap !== 'number' || !Number.isFinite(cap) || cap < 0)) return refuse(400, 'send { "cap": <tokens> } or { "cap": null }');
+      await box.setCap(decodeURIComponent(m[2]), cap);
+    }
+    return Response.json(await box.usage(decodeURIComponent(m[2])));
+  }
   if (m[3] === RESTART_PATH) {
     if (request.method !== 'POST') return refuse(405, 'POST to restart the box');
     try { return Response.json(await box.restart(decodeURIComponent(m[2]))); } catch (e) { return refuse(409, String((e as Error).message ?? e)); }

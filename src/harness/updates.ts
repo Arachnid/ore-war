@@ -26,7 +26,9 @@ export class UpdateLog {
   private rows: string[] = [];
   private lib = new Library();
 
-  constructor(private view: FactionView, readonly every: number) {}
+  /** With `keepFull`: each whole report as a woken agent would have read it, besides the update. */
+  readonly full?: { tick: number; text: string; map: string[] }[];
+  constructor(private view: FactionView, readonly every: number, keepFull = false) { if (keepFull) this.full = []; }
 
   /** Call before every tick, and once more when the match is over. */
   step(m: Match, over = false): void {
@@ -39,6 +41,9 @@ export class UpdateLog {
     this.lastWake = v.lastWake; this.knownAtWake = v.knownAtWake; this.read = v.read;
     v.lastWake = mine.lastWake; v.knownAtWake = mine.knownAtWake; v.read = mine.read; v.undeliver = mine.undeliver;
 
+    // Nobody is awake to write to or be written to: no messages, no notes.
+    // With the map as known then, whole and with other sides' units where last seen, which a report shows only small.
+    this.full?.push({ tick: t, text: obs.parts!.filter((p) => p.key !== 'dms' && p.key !== 'notes').map((p) => p.text).join('\n\n'), map: knownRows(m, v.faction, 0, 0, m.map.width - 1, m.map.height - 1, true) });
     const first = this.lastTick < 0;
     const out = [`=== Tick ${t}${over ? ', the end of the match' : ''} ===`];
     const here = new Set<ReportPart['key']>();

@@ -125,6 +125,32 @@ describe('OpenCode as the harness', () => {
     expect((await h.turn('c', new AbortController().signal)).usage).toEqual({ calls: 1, input: 15, output: 5, cacheRead: 10, cacheWrite: 2 });
   });
 
+  it('sets the turn\'s token cap on the meter before it begins, lifts it for a turn with none, and takes a call refused there for the budget spent', async () => {
+    // The Worker refuses the box's call at the cap: OpenCode ends its turn with that error.
+    const fake = fakeOpenCode(async (text) => (text === 'refused' ? { parts: [step(3, 4)], error: { name: 'APIError', data: { message: 'The token budget of this turn is spent', statusCode: 402 } } } : { parts: [step(3, 4)] }));
+    open = fake.server;
+    const url = await fake.listen();
+    let usage = { calls: 1, input: 400, output: 100, cacheRead: 100, cacheWrite: 0 }; // 400 as the budget counts
+    const caps: unknown[] = [];
+    const real = fetch;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== 'http://meter/') return real(input, init);
+      if (init?.method === 'POST') caps.push(JSON.parse(String(init.body)).cap);
+      return Response.json(usage);
+    }) as typeof fetch;
+    const h = new OpenCodeHarness({ url, directory: '/w', model: 'm', meter: 'http://meter/', fetch: fetcher });
+    await h.turn('free', new AbortController().signal);
+    expect(caps).toEqual([]); // no limit and none set before: nothing to say
+    await h.turn('capped', new AbortController().signal, 1000);
+    expect(caps).toEqual([1400]); // what the meter had counted, plus the turn's limit
+    usage = { ...usage, input: 1500 }; // 1400 counted now: at the cap
+    const refused = await h.turn('refused', new AbortController().signal, 1000);
+    expect(refused.error).toBeUndefined();
+    expect((refused.transcript as unknown[]).at(-1)).toEqual({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the token budget is spent' }] });
+    await h.turn('free again', new AbortController().signal);
+    expect(caps).toEqual([1400, 1400, null]);
+  });
+
   it('reports a model error or a server failure as the turn\'s error', async () => {
     let fail = false, shape = 0;
     const errors = [{ message: 'Provider request failed with HTTP 401' }, { name: 'APIError', data: { message: 'Forbidden', statusCode: 403 } }, { name: 'UnknownError' }];
