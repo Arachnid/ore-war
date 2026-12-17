@@ -19,6 +19,13 @@ export type RepoReader = (commit: string) => RepoSnapshot;
 
 /** Tools that change a design other than from the repository: not offered to a faction that plays from one. */
 const OFF_THE_RECORD = new Set(['edit_design', 'set_parts', 'set_look']);
+/** Game tools a dev box runs itself, from its working tree (src/devbox/simulate.ts, runtest.ts): not offered at the
+ *  door to a faction that plays from its repository. run_test ran "against your saved designs", so testing a change
+ *  meant commit, push and save_design first (MiniMax M4 spent a 20-call wake-up on that). */
+const IN_THE_BOX: Record<string, string> = {
+  simulate_match: 'simulate_match is not a game command here: `orewar simulate_match` plays it in your dev box, from your working tree',
+  run_test: 'run_test is not a game command here: `orewar run_test <test>` runs it in your dev box, from your working tree',
+};
 
 /** save_design for a faction whose designs come from its repository. */
 const SAVE_FROM_REPO: ToolDef = {
@@ -72,7 +79,7 @@ export class DoorSlot {
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && d.name !== 'simulate_match').map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -102,8 +109,8 @@ export class DoorSlot {
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
   private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<ToolResult> {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
-    // Practice matches are played in the box (src/devbox/simulate.ts), from its working tree, with no ration.
-    if (name === 'simulate_match') return { isError: true, text: 'simulate_match is not a game command here: `orewar simulate_match` plays it in your dev box, from your working tree' };
+    // Practice matches and tests are played in the box, from its working tree, with no ration.
+    if (Object.hasOwn(IN_THE_BOX, name)) return { isError: true, text: IN_THE_BOX[name] };
     if (name === 'set_livery') return this.livery(tools, repo, input);
     if (name !== 'save_design') {
       const r = await tools.call(name, input);

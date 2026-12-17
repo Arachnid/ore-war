@@ -619,11 +619,11 @@ describe('the orewar command line', () => {
   it('reads a --source that is the path of a .ts file from the file, and says so in help', async () => {
     const slot = door.slot();
     const got: unknown[] = [];
-    slot.open({ ended: false, defs: () => [{ name: 'run_test', description: 'Run a test.', schema: { type: 'object', properties: { name: { type: 'string' }, source: { type: 'string' } }, required: ['name', 'source'] } }],
-      call: async (_n: string, input: unknown) => { got.push(input); return { text: 'PASSED' }; } }, 9);
+    slot.open({ ended: false, defs: () => [{ name: 'save_design', description: 'Save a design.', schema: { type: 'object', properties: { name: { type: 'string' }, source: { type: 'string' } }, required: ['name', 'source'] } }],
+      call: async (_n: string, input: unknown) => { got.push(input); return { text: 'saved' }; } }, 9);
     const dir = mkdtempSync(join(tmpdir(), 'orewar-src-'));
     writeFileSync(join(dir, 'test.ts'), 'export function run(): void {}\n');
-    const run = (...a: string[]) => orewar(['run_test', ...a], { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token }, () => {}, dir);
+    const run = (...a: string[]) => orewar(['save_design', ...a], { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token }, () => {}, dir);
     expect(await run('--name', 't', '--source', 'test.ts')).toBe(0);
     expect(await run('--name', 't', '--source', 'missing.ts')).toBe(0); // no such file: sent as written
     expect(await run('--name', 't', '--source', 'export function run(): void {}')).toBe(0);
@@ -633,7 +633,7 @@ describe('the orewar command line', () => {
       { name: 't', source: 'export function run(): void {}' },
     ]);
     slot.close();
-    expect((await sh(slot, 'help', 'run_test')).out).toContain('--source <string> (required)\n      or the path of a .ts file, which orewar reads');
+    expect((await sh(slot, 'help', 'save_design')).out).toContain('--source <string> (required)\n      or the path of a .ts file, which orewar reads');
   });
 
   it('prints where a picture went before the answer, so that the answer\'s result is its last line', async () => {

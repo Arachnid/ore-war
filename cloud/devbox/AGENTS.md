@@ -28,7 +28,7 @@ left them at your next match.
   Game commands work only while you are woken (a wake-up is one message from the game); `rules`, `examples` and
   `check` work at any time.
 - The bot API is declared in `orewar.d.ts` at the top of this repository, every call, constant and helper with its
-  documentation; the test API (run_test) in `orewar-test.d.ts`. The game writes both at every start, outside git.
+  documentation; the test API (`orewar run_test`) in `orewar-test.d.ts`. The game writes both at every start, outside git.
   Programs are AssemblyScript, which `tsc` does not understand: `orewar check` compiles your programs as the game
   does (every design and test in `orewar.json`, or the ones you name), free and at any time. Run it before
   `save_design`.
@@ -51,10 +51,14 @@ left them at your next match.
   save the design again.
 - `orewar simulate_match` plays a whole practice match here in your box, with nobody awake, and tells you how it
   went. It plays your setup as your working tree has it (`orewar.json` and the files it names, uncommitted changes
-  included), so you can try a change before you commit it. A match takes about 10 to 50 seconds; play as many as you
+  included), so you can try a change before you commit it. A match takes 10 to 50 seconds; play as many as you
   like, in a match (the game waits, but your time budget runs on), in the debrief, or in setup. `orewar help
   simulate_match` lists its arguments. Its answer, `run_test` and your wake-up reports name the source line where a
   program trapped or ran out of steps (`bots/tug.ts:84`).
+- `orewar run_test <test>` runs a test program here in your box, from your working tree too: a test listed in
+  `orewar.json`, or a `.ts` file. A test is a unit test in a private world you build (terrain, bases, bots with the
+  charge, cargo and hit points you choose; up to 2,000 ticks and 24 units; no wake-ups, no opponent) and takes about a
+  second. Its whole output is printed and also written to a file. No limit on runs; it is not a game command.
 - This box is small: one CPU and 6 GB of memory. Runs started side by side (`&`, `xargs -P`, `parallel`) share that
   one CPU, so they finish no sooner than one after another, and each holds about half a GB: run simulations one at a
   time, or two at most, and read each answer before you start more. One shell command runs for at most 10 minutes; a
@@ -62,8 +66,8 @@ left them at your next match.
 - When the match is over you get a debrief, with time and tokens of its own (it says how much). `orewar match_record`
   tells you how the match went for your side: who and what destroyed your units, what your fleet did, your radio,
   your programs' traps, the logs you never saw. Then merge into `main` what you want to keep, update `NOTES.md` with
-  what you learned, and push. Prep's commands are open in it too (save_design from your match branch, run_test,
-  simulate_match and the rest), so you can try a change before you keep it.
+  what you learned, and push. Prep's commands are open in it too (save_design from your match branch and the rest),
+  and run_test and simulate_match run in your box, so you can try a change before you keep it.
 - `orewar read_capture --id <wreck>` writes the wreck's program (and any firmware it carried) into this repository
   as designs, laid out like yours: `captured/<its faction>/orewar.json` listing them and a source file each
   (`--save_to <folder>` for another place). They are not committed, and nothing there plays unless you copy it into

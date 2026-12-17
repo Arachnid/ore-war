@@ -12,8 +12,9 @@ import { ACT_FIRE, ACT_FLASH, ACT_MINE, ACT_MOVE, ACT_PROGRAM, ACT_TOUCH, ACT_TO
 export interface BenchDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; origin?: { path: string } }
 export interface TestResult { passed: boolean; failures: string[]; output: string[]; error?: string }
 /** rules: the match's (left out, the standard rules). maxOutput, maxFailures: lines kept (default 200 and 50, what a
- *  game tool's answer has room for; a dev box prints them all). */
-export interface TestOptions { rules?: Partial<Rules>; maxOutput?: number; maxFailures?: number }
+ *  game tool's answer has room for; a dev box prints them all). names: every design's name in the order unitDesign()
+ *  counts them (orewar.json's), where `designs` holds only some (left out: the order of `designs`). */
+export interface TestOptions { rules?: Partial<Rules>; maxOutput?: number; maxFailures?: number; names?: string[] }
 
 /** The kinds unitLastAction() takes, as the test program names them. */
 export const ACT_KINDS: [string, number][] = [['ACT_MOVE', ACT_MOVE], ['ACT_FIRE', ACT_FIRE], ['ACT_MINE', ACT_MINE], ['ACT_TRANSFER', ACT_TRANSFER], ['ACT_TOW', ACT_TOW], ['ACT_FLASH', ACT_FLASH], ['ACT_TX', ACT_TX], ['ACT_TOUCH', ACT_TOUCH], ['ACT_PROGRAM', ACT_PROGRAM]];
@@ -60,7 +61,7 @@ export const TEST_API: ApiFn[] = [
   f('unitCargoOre(unit: i32): i32', 'Cargo ore (a base: ore store).'),
   f('unitCargoCrystal(unit: i32): i32', 'Cargo crystal.'),
   f('unitFaction(unit: i32): i32', 'The faction it belongs to now, or -1. A bot flashed by another faction changes sides.'),
-  f('unitDesign(unit: i32): i32', 'The design whose program the unit runs, as its place in the designs list of your orewar.json (0 is the first), or -1. printUnit() prints its name.'),
+  f('unitDesign(unit: i32): i32', 'The design whose program the unit runs, as its place in your list of designs, from 0, or -1. printUnit() prints its name; unitRuns() asks by name.'),
   f('unitLastAction(unit: i32, kind: i32): i32', `What came of the action of that kind (ACT_MOVE, ACT_FIRE, ACT_MINE, ACT_TRANSFER, ACT_TOW, ACT_FLASH, ACT_TX, ACT_TOUCH, or ACT_PROGRAM for the program itself) that the unit asked for in the last tick its program ran, or 0 if it asked for none. A code: kind * 10 + 0 when it was done, or + why not. ${actTable()}. printActions() prints them in words.`),
   f('printActions(unit: i32): void', 'Write what the unit asked for in the last tick its program ran, and what came of each, in words.'),
   f('printUnit(unit: i32): void', 'Write a line on the unit: its design, place, hit points, charge, cargo, link, and what it asked for in its last tick.'),
@@ -73,7 +74,8 @@ export const TEST_API: ApiFn[] = [
   f('expect(actual: i32, expected: i32, msg: string): void', 'Record a failure, "msg: expected <expected>, got <actual>", if the two differ. The test continues.'),
   f('print(msg: string): void', 'Write a line to the test output.'),
   f('printi(tag: i32, value: i32): void', 'Write "tag: value" to the test output.'),
-  f('printValues(msg: string, ptr: i32, len: i32): void', 'Write msg and len i32 values from memory. Use printv().'),
+  // Behind printv(), which is what the documentation shows (marked legacy only to keep it out of the documentation).
+  f('printValues(msg: string, ptr: i32, len: i32): void', 'Write msg and len i32 values from memory. Use printv().', true),
   f('log(msg: string): void', 'The same as print(), so code shared with your bots compiles in a test.'),
   f('logi(tag: i32, value: i32): void', 'The same as printi().'),
 ];
@@ -81,6 +83,8 @@ export const TEST_API: ApiFn[] = [
 const TEST_PRELUDE =
   declarations(TEST_API) +
   ' const ORE: i32 = 4; const CRYSTAL: i32 = 5; const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3;' +
+  // The diagonals, which orewar-test.d.ts and the rules have listed for tests all along.
+  ' const NE: i32 = 4; const SE: i32 = 5; const SW: i32 = 6; const NW: i32 = 7;' +
   ACT_KINDS.map(([k, v]) => ` const ${k}: i32 = ${v};`).join('') +
   ' function sendTouch(from: i32, to: i32, data: StaticArray<u8>): void { touchPacket(from, to, changetype<i32>(data), data.length); }' +
   ' function printv(msg: string, values: StaticArray<i32>): void { printValues(msg, changetype<i32>(values), values.length); }';
@@ -246,7 +250,7 @@ export async function runTest(source: string, designs: BenchDesign[], opts: Test
       unitCargoOre: (id) => unit(id)?.ore ?? 0, unitCargoCrystal: (id) => unit(id)?.cargoCrystal ?? 0,
       unitFaction: (id) => unit(id)?.faction ?? -1,
       unitLinked: (id) => (unit(id)?.linked ? 1 : 0),
-      unitDesign: (id) => { const u = unit(id), name = u && match!.designs[u.programDesign]?.name; return name === undefined ? -1 : designs.findIndex((d) => d.name === name); },
+      unitDesign: (id) => { const u = unit(id), name = u && match!.designs[u.programDesign]?.name; return name === undefined ? -1 : (opts.names ?? designs.map((d) => d.name)).indexOf(name); },
       unitLastAction: (id, kind) => lastActs.get(id)?.find((r) => Math.floor(r[1] / 10) === kind)?.[1] ?? 0,
       printActions: (id) => say(`${label(id, match?.state.tick ?? 0)} ${actsLine(id)}`),
       printUnit: (id) => {
