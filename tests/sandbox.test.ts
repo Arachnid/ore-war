@@ -184,8 +184,9 @@ export function tick(): void { move(g<i32>(0)); }`);
 
       process.env.ORE_WAR_COMPILE_CACHE_WRITE = '1';
       const two = await wasmOf('// disk two\nexport function tick(): void { move(E); move(S); }');
-      const [file] = readdirSync(dir);
-      expect(readdirSync(dir)).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.wasm$/)]);
+      // The program, and its source map beside it.
+      expect(readdirSync(dir)).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.map$/), expect.stringMatching(/^[0-9a-f]{64}\.wasm$/)]);
+      const file = readdirSync(dir)[1];
       expect(two).not.toEqual(one);
 
       // The same text to compile, reached by another route (its first line moved into the prelude), so that this
@@ -196,10 +197,18 @@ export function tick(): void { move(g<i32>(0)); }`);
       // metered and checked like any other.
       const moved3 = { ...BOT_TARGET, prelude: BOT_TARGET.prelude + '\n// disk three' };
       await wasmOf('export function tick(): void {\n move(W); }', moved3);
-      const other = readdirSync(dir).find((f) => f !== file)!;
+      const other = readdirSync(dir).find((f) => f !== file && f.endsWith('.wasm'))!;
       copyFileSync(join(dir, file), join(dir, other));
       const moved3b = { ...BOT_TARGET, prelude: BOT_TARGET.prelude + '\n// disk three\nexport function tick(): void {' };
       expect(await wasmOf(' move(W); }', moved3b)).toEqual(two);
+
+      // Lines come from the source map kept beside the program; without it the program is the same, its lines
+      // unknown. The same text each time, split elsewhere, so that the file answers.
+      const lines = async (source: string, prelude = '') => { const r = await compileProgram(source, { ...BOT_TARGET, prelude: BOT_TARGET.prelude + prelude }); return r.ok ? r.lines : 'failed'; };
+      expect(await lines('export function tick(): void {\n move(N);\n move(N); }')).not.toBeNull();
+      expect(await lines(' move(N);\n move(N); }', '\nexport function tick(): void {')).not.toBeNull();
+      for (const f of readdirSync(dir)) if (f.endsWith('.map')) rmSync(join(dir, f));
+      expect(await lines(' move(N); }', '\nexport function tick(): void {\n move(N);')).toBeNull();
 
       // The examples, as the runner's image is built with them.
       const n = await precompileExamples();

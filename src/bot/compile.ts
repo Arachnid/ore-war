@@ -3,12 +3,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { instrument } from './meter';
+import { instrument, type CodeMove } from './meter';
+import { lineTable, rememberLines, stopText, type LineTable } from './srcmap';
 import { BotInstance, moduleFor } from './runtime';
 import { BOT_PRELUDE, BOT_IMPORTS } from './prelude';
 import { HARNESS, RULES } from '../config';
 
-export type CompileResult = { ok: true; wasm: Uint8Array } | { ok: false; errors: string };
+/** `lines`: which source line each place in the program comes from (srcmap.ts), null if the compiler's source map
+ *  could not be read. It is also kept for linesOf(wasm), so that a stop can be named wherever the program runs. */
+export type CompileResult = { ok: true; wasm: Uint8Array; lines: LineTable | null } | { ok: false; errors: string };
 
 export interface CompileTarget { prelude: string; imports: Set<string>; entry: string; entrySignature: string }
 export const BOT_TARGET: CompileTarget = { prelude: BOT_PRELUDE, imports: BOT_IMPORTS, entry: 'tick', entrySignature: 'export function tick(): void' };
@@ -31,14 +34,15 @@ export function compileProgram(source: string, target: CompileTarget = BOT_TARGE
 }
 const cache = new Map<string, Promise<CompileResult>>();
 
-const FLAGS = ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm'];
+const FLAGS = ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm', '--sourceMap'];
 
 /**
  * Compiler output kept on disk, so that a process need not load the compiler for text it has compiled before.
  * `ORE_WAR_COMPILE_CACHE` names the directory; without it nothing is read or written. The runner's image is built
  * with the example programs in it (src/server/precompile.ts), which is what every match starts with. What is kept
  * is the compiler's own output for exactly this text, compiler version and flags; it then goes through the same
- * metering and checks as fresh output. Only a process with `ORE_WAR_COMPILE_CACHE_WRITE=1` adds to it.
+ * metering and checks as fresh output. Only a process with `ORE_WAR_COMPILE_CACHE_WRITE=1` adds to it. The source
+ * map is kept beside it (.map), for naming the lines programs stop on; a program kept without one runs the same.
  */
 let compilerVersion: string | undefined;
 function storedPath(text: string): string | null {
@@ -47,22 +51,28 @@ function storedPath(text: string): string | null {
   compilerVersion ??= String((createRequire(import.meta.url)('assemblyscript/package.json') as { version: string }).version);
   return join(dir, createHash('sha256').update(JSON.stringify([compilerVersion, FLAGS, text])).digest('hex') + '.wasm');
 }
-function readStored(text: string): Uint8Array | null {
+function readStored(text: string): { wasm: Uint8Array; map?: string } | null {
   const path = storedPath(text);
   if (!path) return null;
-  try { return new Uint8Array(readFileSync(path)); } catch { return null; }
+  let wasm: Uint8Array;
+  try { wasm = new Uint8Array(readFileSync(path)); } catch { return null; }
+  try { return { wasm, map: readFileSync(path.replace(/\.wasm$/, '.map'), 'utf8') }; } catch { return { wasm }; }
 }
-function writeStored(text: string, wasm: Uint8Array): void {
+function writeStored(text: string, wasm: Uint8Array, map: string | undefined): void {
   const path = storedPath(text);
   if (!path || process.env.ORE_WAR_COMPILE_CACHE_WRITE !== '1') return;
   try {
     mkdirSync(process.env.ORE_WAR_COMPILE_CACHE!, { recursive: true });
-    writeFileSync(path + '.part', wasm);
-    renameSync(path + '.part', path); // whole or not there: another process may be reading
+    // The map first: a program found in the cache is taken with whatever map is beside it.
+    const files: [string, Uint8Array | string][] = [...(map ? [[path.replace(/\.wasm$/, '.map'), map] as [string, string]] : []), [path, wasm]];
+    for (const [file, data] of files) {
+      writeFileSync(file + '.part', data);
+      renameSync(file + '.part', file); // whole or not there: another process may be reading
+    }
   } catch { /* a cache that cannot be written is only slower */ }
 }
 
-interface AscReply { wasm?: Uint8Array; stderr: string; error: string | null; gaveUp?: string }
+interface AscReply { wasm?: Uint8Array; map?: string; stderr: string; error: string | null; gaveUp?: string }
 /** The compiler's worker thread, and whether it has loaded the compiler yet. */
 interface Compiler { w: Worker; ready: Promise<boolean> }
 let compiler: Compiler | null = null;
@@ -134,13 +144,14 @@ async function compileNow(source: string, target: CompileTarget, timeoutMs: numb
   if (source.length > 200_000) return { ok: false, errors: 'source is too long' };
   const text = target.prelude + '\n' + source;
   const stored = readStored(text);
-  const { wasm, stderr, error, gaveUp } = stored ? { wasm: stored, stderr: '', error: null, gaveUp: undefined } : await runCompiler(text, timeoutMs);
-  if (!stored && wasm && !error && !gaveUp) writeStored(text, wasm);
+  const { wasm, map, stderr, error, gaveUp } = stored ? { ...stored, stderr: '', error: null, gaveUp: undefined } : await runCompiler(text, timeoutMs);
+  if (!stored && wasm && !error && !gaveUp) writeStored(text, wasm, map);
   if (gaveUp) return { ok: false, errors: `${gaveUp}, so it was rejected. This usually means generics or @inline functions that expand without end. Simplify the program.` };
   if (error || !wasm) return { ok: false, errors: fixLines(stderr || error || 'compile failed') };
 
   let metered: Uint8Array;
-  try { metered = instrument(wasm); } catch (e) { return { ok: false, errors: `program uses something the arena does not allow: ${(e as Error).message}` }; }
+  const moves: CodeMove[] = [];
+  try { metered = instrument(wasm, moves); } catch (e) { return { ok: false, errors: `program uses something the arena does not allow: ${(e as Error).message}` }; }
   if (metered.length > RULES.programBytes) return { ok: false, errors: `compiled program is ${metered.length} bytes; the limit is ${RULES.programBytes}` };
 
   const module = moduleFor(metered);
@@ -151,10 +162,12 @@ async function compileNow(source: string, target: CompileTarget, timeoutMs: numb
   }
   if (!WebAssembly.Module.exports(module).some((e) => e.name === target.entry && e.kind === 'function'))
     return { ok: false, errors: `program must contain "${target.entrySignature}"` };
+  const lines = map ? lineTable(map, moves) : null;
+  if (lines) rememberLines(metered, lines);
   // Start-up (top-level initialisers) must finish within the start-up budget.
   const probe = new BotInstance(metered, () => new Proxy({}, { get: () => () => 0 }) as any, target.entry);
-  if (probe.dead) return { ok: false, errors: `program fails during start-up (top-level code): ${probe.dead}` };
-  return { ok: true, wasm: metered };
+  if (probe.dead) return { ok: false, errors: `program fails during start-up (top-level code${probe.deadAt ? `, ${stopText(probe.deadAt)}` : ''}): ${probe.dead}` };
+  return { ok: true, wasm: metered, lines };
 }
 
 /** The prelude occupies line 1, so shift reported line numbers back by one. */

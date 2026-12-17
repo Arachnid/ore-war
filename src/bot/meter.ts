@@ -58,7 +58,11 @@ function skipImmediates(r: Reader, op: number): void {
   throw new Error(`unsupported instruction 0x${op.toString(16)}`);
 }
 
-function instrumentBody(body: Uint8Array, meterIdx: number): Uint8Array {
+/** Where the meter put its calls into one function body: before the instruction at each of `at` (offsets in the
+ *  body), `len` bytes. */
+interface Inserts { at: number[]; len: number[] }
+
+function instrumentBody(body: Uint8Array, meterIdx: number, ins?: Inserts): Uint8Array {
   const r = new Reader(body);
   const localGroups = r.uleb();
   for (let i = 0; i < localGroups; i++) { r.skipLeb(); r.byte(); }
@@ -83,7 +87,9 @@ function instrumentBody(body: Uint8Array, meterIdx: number): Uint8Array {
   let last = 0;
   for (const sg of segments) {
     for (let i = last; i < sg.at; i++) out.push(body[i]);
-    out.push(0x41, ...sleb(sg.count), 0x10, ...uleb(meterIdx));
+    const call = [0x41, ...sleb(sg.count), 0x10, ...uleb(meterIdx)];
+    out.push(...call);
+    ins?.at.push(sg.at); ins?.len.push(call.length);
     last = sg.at;
   }
   for (let i = last; i < body.length; i++) out.push(body[i]);
@@ -99,7 +105,33 @@ const ORDER = [1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11]; // the order sections
 function vec(items: number[][]): number[] { return [...uleb(items.length), ...items.flat()]; }
 function nameBytes(text: string): number[] { const b = [...new TextEncoder().encode(text)]; return [...uleb(b.length), ...b]; }
 
-export function instrument(wasm: Uint8Array): Uint8Array {
+/**
+ * Where one function's code went when it was metered, so that a place in the metered program can be named in the
+ * compiler's source map, which knows only the compiler's output: the body at `from` (an offset in the original
+ * module, `size` bytes long) is at `to` in the metered one, with the meter's calls put in as `ins` says.
+ */
+export interface CodeMove { from: number; size: number; to: number; ins: Inserts }
+
+/** Where an offset in the original module is in the metered one, or -1 for one outside every function body. An
+ *  instruction the meter put a call before is placed at the call, as the steps it charges are for that instruction. */
+export function movedOffset(moves: readonly CodeMove[], offset: number): number {
+  let lo = 0, hi = moves.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1, m = moves[mid];
+    if (offset < m.from) hi = mid - 1;
+    else if (offset >= m.from + m.size) lo = mid + 1;
+    else {
+      const rel = offset - m.from;
+      let added = 0;
+      for (let k = 0; k < m.ins.at.length && m.ins.at[k] < rel; k++) added += m.ins.len[k];
+      return m.to + rel + added;
+    }
+  }
+  return -1;
+}
+
+/** `moves`, when given, is filled with where each function body went (see CodeMove), in order of offset. */
+export function instrument(wasm: Uint8Array, moves?: CodeMove[]): Uint8Array {
   const r = new Reader(wasm);
   r.pos = 8;
   const sections: { id: number; payload: Uint8Array }[] = [];
@@ -179,10 +211,13 @@ export function instrument(wasm: Uint8Array): Uint8Array {
   exportsSec.payload = Uint8Array.from([...uleb(exportCount + extra.length), ...exportsSec.payload.subarray(er.pos), ...extra.flat()]);
 
   const code = sections.find((s) => s.id === 10);
+  let codeMoves: CodeMove[] = []; // `to` counted from the start of the code section's payload, until it is placed
   if (code && funcs) {
     const cr = new Reader(code.payload);
     const n = cr.uleb();
     const wrappers: number[][] = [], inners: number[][] = [];
+    const bodies: { from: number; size: number; at: number; ins: Inserts }[] = [];
+    let innerAt = 0; // where the next inner function's body starts, counted from the first inner function
     for (let i = 0; i < n; i++) {
       const size = cr.uleb();
       const body = cr.bytes(size);
@@ -190,8 +225,12 @@ export function instrument(wasm: Uint8Array): Uint8Array {
       // Top-level initialisers compile into ~start, and the optimiser inlines agent code there,
       // so it must be interruptible. Aborting it only ever discards a program that is being checked.
       const isLibrary = name.startsWith('~') && name !== '~start';
-      const nb = instrumentBody(body, isLibrary ? soft : hard);
-      inners.push([...uleb(nb.length), ...nb]);
+      const ins: Inserts = { at: [], len: [] };
+      const nb = instrumentBody(body, isLibrary ? soft : hard, ins);
+      const head = uleb(nb.length);
+      bodies.push({ from: body.byteOffset - wasm.byteOffset, size, at: innerAt + head.length, ins });
+      innerAt += head.length + nb.length;
+      inners.push([...head, ...nb]);
 
       const lr = new Reader(body);
       let locals = 0;
@@ -208,6 +247,8 @@ export function instrument(wasm: Uint8Array): Uint8Array {
       wrappers.push([...uleb(w.length), ...w]);
     }
     code.payload = Uint8Array.from([...uleb(2 * n), ...wrappers.flat(), ...inners.flat()]);
+    const innersStart = uleb(2 * n).length + wrappers.reduce((a, w) => a + w.length, 0);
+    codeMoves = bodies.map((b) => ({ from: b.from, size: b.size, to: innersStart + b.at, ins: b.ins }));
     funcs.payload = Uint8Array.from(vec([...funcTypes, ...funcTypes].map((t) => uleb(t))));
   }
   sections.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
@@ -215,6 +256,7 @@ export function instrument(wasm: Uint8Array): Uint8Array {
   for (const s of sections) {
     if (s.id === 0) continue; // drop names and other custom sections: smaller programs
     parts.push(s.id, ...uleb(s.payload.length));
+    if (s.id === 10 && moves) for (const m of codeMoves) moves.push({ ...m, to: m.to + parts.length });
     for (let k = 0; k < s.payload.length; k++) parts.push(s.payload[k]);
   }
   return Uint8Array.from(parts);

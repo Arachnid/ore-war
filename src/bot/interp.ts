@@ -30,6 +30,11 @@ export const MAX_FRAMES = 12_000;
 const STACK_SLOTS = 1 << 20;
 
 const trap = (m: string): never => { throw new RuntimeErr(m); };
+
+/** The exports of an interpreted module hold, under this key, a function that answers where the program is (on a
+ *  host call, or where it threw the error it is given): the places on its call stack, innermost first, as offsets
+ *  in the module, as V8 gives them in a stack trace. For naming the line a program stopped on (srcmap.ts). */
+export const PLACES = Symbol.for('ore-war.places');
 const OOB = 'memory access out of bounds';
 const UNREPRESENTABLE = 'float unrepresentable in integer range';
 
@@ -45,6 +50,11 @@ interface Func {
   locals: number[];
   code?: Int32Array;
   body?: Uint8Array;
+  /** Where the body's code starts in the module. */
+  at?: number;
+  /** For each operation that starts in `code`, in order: its index there and its offset in the body. Made when a
+   *  place in the function is first asked for. */
+  starts?: Int32Array;
 }
 
 // Operations that are not single-byte wasm opcodes. 0xfc n is (0xe0 + n).
@@ -297,7 +307,8 @@ class Machine {
       const b = new Reader(bodies[i]);
       const locals: number[] = [];
       for (let g = b.u32(); g > 0; g--) { const count = b.u32(), t = b.byte(); for (let k = 0; k < count; k++) locals.push(t); }
-      this.funcs.push({ type: this.types[funcTypeIdx[i]], locals, body: bodies[i].subarray(b.pos) });
+      const body = bodies[i].subarray(b.pos);
+      this.funcs.push({ type: this.types[funcTypeIdx[i]], locals, body, at: body.byteOffset - wasm.byteOffset });
     }
     for (const f of this.funcs) if (f.body) f.code = this.compile(f);
     // Instantiation: element and data segments, in order, then the start function.
@@ -319,6 +330,7 @@ class Machine {
       else if (e.kind === 3) out[e.name] = new Global(this.globals, e.idx, this.globalTypes[e.idx].type, this.globalTypes[e.idx].mutable);
       else if (e.kind === 1) { const t = this.table; out[e.name] = { get length() { return t.length; } }; }
     }
+    Object.defineProperty(out, PLACES, { value: (e?: unknown) => this.places(e) });
     this.exports = Object.freeze(out);
     if (start >= 0) this.invoke(start, []);
   }
@@ -333,8 +345,9 @@ class Machine {
     };
   }
 
-  /** Decode one function body into operations. Heights are counted from the frame's first operand slot. */
-  compile(f: Func): Int32Array {
+  /** Decode one function body into operations. Heights are counted from the frame's first operand slot. `starts`,
+   *  when given, gets the index and body offset of each operation. */
+  compile(f: Func, starts?: number[]): Int32Array {
     const r = new Reader(f.body!);
     const out: number[] = [];
     const ctl: Label[] = [];
@@ -362,6 +375,7 @@ class Machine {
       return [2, 1];
     };
     while (r.pos < r.buf.length) {
+      starts?.push(out.length, r.pos);
       const op = r.byte();
       switch (op) {
         case 0x00: out.push(op); dead = true; break;
@@ -480,6 +494,32 @@ class Machine {
     return Int32Array.from(out);
   }
 
+  // ---- where it is -----------------------------------------------------------------------------------------
+
+  /** The function and position of the last host call, and the frames under it. */
+  atFi = 0; atPc = 0; atFrames: number[] = [];
+  /** The last error thrown out of run(), and the function, position and frames it was thrown at. */
+  thrown: { e: unknown; fi: number; pc: number; frames: number[] } | null = null;
+
+  /** The offset in the module of the operation before position pc of function fi (pc is past what is running). */
+  offsetOf(fi: number, pc: number): number {
+    const f = this.funcs[fi];
+    if (!f?.body || f.at === undefined) return -1;
+    if (!f.starts) { const st: number[] = []; this.compile(f, st); f.starts = Int32Array.from(st); }
+    const st = f.starts;
+    let lo = 0, hi = st.length / 2 - 1, found = 0;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (st[2 * mid] <= pc - 1) { found = mid; lo = mid + 1; } else hi = mid - 1; }
+    return f.at + st[2 * found + 1];
+  }
+  /** See PLACES. */
+  places(e?: unknown): number[] {
+    const w = e !== undefined && this.thrown?.e === e ? this.thrown : e === undefined ? { fi: this.atFi, pc: this.atPc, frames: this.atFrames } : null;
+    if (!w) return [];
+    const out = [this.offsetOf(w.fi, w.pc)];
+    for (let k = w.frames.length - 3; k >= 0; k -= 3) out.push(this.offsetOf(w.frames[k], w.frames[k + 1]));
+    return out.filter((o) => o >= 0);
+  }
+
   // ---- running ----------------------------------------------------------------------------------------------
 
   invoke(fi: number, args: unknown[]): unknown[] {
@@ -518,275 +558,282 @@ class Machine {
     // registers that way, which is several times faster.
     let entering = true;
     let a: any, b: any, callee = 0, ea = 0;
-    for (;;) {
-      if (entering) {
-        // Start the function f, whose arguments are on the stack at fp.
-        entering = false;
-        const nl = f.locals.length, np = f.type.params.length;
-        if (fp + np + nl + 1024 > S.length) { this.ensure(fp + np + nl + 1024); S = this.stack; }
-        for (let i = 0; i < nl; i++) S[fp + np + i] = zeroOf(f.locals[i]);
-        ob = fp + np + nl;
-        sp = ob;
-        code = f.code!;
-        pc = 0;
-      }
-      const op = code[pc++];
-      switch (op) {
-        case 0x00: trap('unreachable');
-        case 0x11: {
-          const t = this.types[code[pc++]];
-          const idx = S[--sp] as number;
-          if (idx >>> 0 >= this.table.length) trap('table index is out of bounds');
-          const c = this.table[idx >>> 0];
-          if (c === null || c === undefined || funcs[c].type.key !== t.key) trap('null function or function signature mismatch');
-          callee = c!;
+    try {
+      for (;;) {
+        if (entering) {
+          // Start the function f, whose arguments are on the stack at fp.
+          entering = false;
+          const nl = f.locals.length, np = f.type.params.length;
+          if (fp + np + nl + 1024 > S.length) { this.ensure(fp + np + nl + 1024); S = this.stack; }
+          for (let i = 0; i < nl; i++) S[fp + np + i] = zeroOf(f.locals[i]);
+          ob = fp + np + nl;
+          sp = ob;
+          code = f.code!;
+          pc = 0;
         }
-        // falls through
-        case 0x10: {
-          if (op === 0x10) callee = code[pc++];
-          const g = funcs[callee];
-          if (g.host) {
-            const n = g.type.params.length, fn = g.host;
-            let v: unknown;
-            this.top = sp + 1024; // a host call that calls back in starts above this frame
-            if (n === 0) v = fn();
-            else if (n === 1) v = fn(S[sp - 1]);
-            else if (n === 2) v = fn(S[sp - 2], S[sp - 1]);
-            else if (n === 3) v = fn(S[sp - 3], S[sp - 2], S[sp - 1]);
-            else v = fn(...S.slice(sp - n, sp));
-            sp -= n;
-            if (g.type.results.length) S[sp++] = toWasm(g.type.results[0], v);
-            S = this.stack;
-            if (this.view !== mem) { mem = this.view; memLen = this.bytes.length; }
+        const op = code[pc++];
+        switch (op) {
+          case 0x00: trap('unreachable');
+          case 0x11: {
+            const t = this.types[code[pc++]];
+            const idx = S[--sp] as number;
+            if (idx >>> 0 >= this.table.length) trap('table index is out of bounds');
+            const c = this.table[idx >>> 0];
+            if (c === null || c === undefined || funcs[c].type.key !== t.key) trap('null function or function signature mismatch');
+            callee = c!;
+          }
+          // falls through
+          case 0x10: {
+            if (op === 0x10) callee = code[pc++];
+            const g = funcs[callee];
+            if (g.host) {
+              const n = g.type.params.length, fn = g.host;
+              let v: unknown;
+              this.top = sp + 1024; // a host call that calls back in starts above this frame
+              this.atFi = fi; this.atPc = pc; this.atFrames = frames;
+              if (n === 0) v = fn();
+              else if (n === 1) v = fn(S[sp - 1]);
+              else if (n === 2) v = fn(S[sp - 2], S[sp - 1]);
+              else if (n === 3) v = fn(S[sp - 3], S[sp - 2], S[sp - 1]);
+              else v = fn(...S.slice(sp - n, sp));
+              sp -= n;
+              if (g.type.results.length) S[sp++] = toWasm(g.type.results[0], v);
+              S = this.stack;
+              if (this.view !== mem) { mem = this.view; memLen = this.bytes.length; }
+              break;
+            }
+            if (frames.length >= MAX_FRAMES * 3) throw new RangeError('Maximum call stack size exceeded');
+            frames.push(fi, pc, fp);
+            fi = callee; f = g;
+            fp = sp - g.type.params.length;
+            entering = true;
             break;
           }
-          if (frames.length >= MAX_FRAMES * 3) throw new RangeError('Maximum call stack size exceeded');
-          frames.push(fi, pc, fp);
-          fi = callee; f = g;
-          fp = sp - g.type.params.length;
-          entering = true;
-          break;
+          case OP_RETURN: {
+            const n = f.type.results.length;
+            for (let k = 0; k < n; k++) S[fp + k] = S[sp - n + k];
+            if (frames.length === 0) return;
+            sp = fp + n;
+            fp = frames.pop()!; pc = frames.pop()!; fi = frames.pop()!;
+            f = funcs[fi]; code = f.code!;
+            ob = fp + f.type.params.length + f.locals.length;
+            break;
+          }
+          case OP_JMP: pc = code[pc]; break;
+          case OP_BR: { const to = ob + code[pc + 1], ar = code[pc + 2]; if (to + ar !== sp) for (let k = 0; k < ar; k++) S[to + k] = S[sp - ar + k]; sp = to + ar; pc = code[pc]; } break;
+          case OP_BR_IF:
+            if (S[--sp] as number) { const to = ob + code[pc + 1], ar = code[pc + 2]; if (to + ar !== sp) for (let k = 0; k < ar; k++) S[to + k] = S[sp - ar + k]; sp = to + ar; pc = code[pc]; }
+            else pc += 3;
+            break;
+          case OP_BR_TABLE: {
+            const n = code[pc];
+            let i = (S[--sp] as number) >>> 0;
+            if (i > n) i = n;
+            const at = pc + 1 + i * 3;
+            { const to = ob + code[at + 1], ar = code[at + 2]; if (to + ar !== sp) for (let k = 0; k < ar; k++) S[to + k] = S[sp - ar + k]; sp = to + ar; pc = code[at]; }
+            break;
+          }
+          case OP_IF: if (S[--sp] as number) pc++; else pc = code[pc]; break;
+          case 0x1a: sp--; break;
+          case 0x1b: { const c = S[--sp]; sp--; if (!c) S[sp - 1] = S[sp]; break; }
+          case 0x20: S[sp++] = S[fp + code[pc++]]; break;
+          case 0x21: S[fp + code[pc++]] = S[--sp]; break;
+          case 0x22: S[fp + code[pc++]] = S[sp - 1]; break;
+          case 0x23: S[sp++] = G[code[pc++]]; break;
+          case 0x24: G[code[pc++]] = S[--sp]; break;
+          case 0x25: { const i = S[sp - 1] as number; if (i >>> 0 >= this.table.length) trap('table index is out of bounds'); S[sp - 1] = this.table[i >>> 0]; break; }
+          case 0x26: { const v = S[--sp] as number | null, i = S[--sp] as number; if (i >>> 0 >= this.table.length) trap('table index is out of bounds'); this.table[i >>> 0] = v; break; }
+          // loads
+          case 0x28: S[sp - 1] = mem.getInt32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true); break;
+          case 0x29: S[sp - 1] = mem.getBigInt64((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), true); break;
+          case 0x2a: S[sp - 1] = mem.getFloat32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true); break;
+          case 0x2b: S[sp - 1] = mem.getFloat64((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), true); break;
+          case 0x2c: S[sp - 1] = mem.getInt8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea)); break;
+          case 0x2d: S[sp - 1] = mem.getUint8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea)); break;
+          case 0x2e: S[sp - 1] = mem.getInt16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true); break;
+          case 0x2f: S[sp - 1] = mem.getUint16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true); break;
+          case 0x30: S[sp - 1] = BigInt(mem.getInt8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea))); break;
+          case 0x31: S[sp - 1] = BigInt(mem.getUint8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea))); break;
+          case 0x32: S[sp - 1] = BigInt(mem.getInt16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true)); break;
+          case 0x33: S[sp - 1] = BigInt(mem.getUint16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true)); break;
+          case 0x34: S[sp - 1] = BigInt(mem.getInt32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true)); break;
+          case 0x35: S[sp - 1] = BigInt(mem.getUint32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true)); break;
+          // stores
+          case 0x36: b = S[--sp]; a = S[--sp]; mem.setInt32((ea = (a >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), b, true); break;
+          case 0x37: b = S[--sp]; a = S[--sp]; mem.setBigInt64((ea = (a >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), b, true); break;
+          case 0x38: b = S[--sp]; a = S[--sp]; mem.setFloat32((ea = (a >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), b, true); break;
+          case 0x39: b = S[--sp]; a = S[--sp]; mem.setFloat64((ea = (a >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), b, true); break;
+          case 0x3a: b = S[--sp]; a = S[--sp]; mem.setInt8((ea = (a >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea), b); break;
+          case 0x3b: b = S[--sp]; a = S[--sp]; mem.setInt16((ea = (a >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), b, true); break;
+          case 0x3c: b = S[--sp]; a = S[--sp]; mem.setInt8((ea = (a >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea), Number(BigInt.asIntN(8, b))); break;
+          case 0x3d: b = S[--sp]; a = S[--sp]; mem.setInt16((ea = (a >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), Number(BigInt.asIntN(16, b)), true); break;
+          case 0x3e: b = S[--sp]; a = S[--sp]; mem.setInt32((ea = (a >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), Number(BigInt.asIntN(32, b)), true); break;
+          case 0x3f: S[sp++] = memLen / 65536; break;
+          case 0x40: S[sp - 1] = this.grow(S[sp - 1] as number); mem = this.view; memLen = this.bytes.length; break;
+          // constants
+          case 0x41: S[sp++] = code[pc++]; break;
+          case 0x42: case 0x43: case 0x44: S[sp++] = consts[code[pc++]]; break;
+          // i32 comparisons
+          case 0x45: S[sp - 1] = S[sp - 1] === 0 ? 1 : 0; break;
+          case 0x46: b = S[--sp]; S[sp - 1] = S[sp - 1] === b ? 1 : 0; break;
+          case 0x47: b = S[--sp]; S[sp - 1] = S[sp - 1] !== b ? 1 : 0; break;
+          case 0x48: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) < b ? 1 : 0; break;
+          case 0x49: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 < b >>> 0 ? 1 : 0; break;
+          case 0x4a: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) > b ? 1 : 0; break;
+          case 0x4b: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 > b >>> 0 ? 1 : 0; break;
+          case 0x4c: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) <= b ? 1 : 0; break;
+          case 0x4d: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 <= b >>> 0 ? 1 : 0; break;
+          case 0x4e: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >= b ? 1 : 0; break;
+          case 0x4f: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 >= b >>> 0 ? 1 : 0; break;
+          // i64 comparisons
+          case 0x50: S[sp - 1] = S[sp - 1] === 0n ? 1 : 0; break;
+          case 0x51: b = S[--sp]; S[sp - 1] = S[sp - 1] === b ? 1 : 0; break;
+          case 0x52: b = S[--sp]; S[sp - 1] = S[sp - 1] !== b ? 1 : 0; break;
+          case 0x53: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) < b ? 1 : 0; break;
+          case 0x54: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) < u64(b) ? 1 : 0; break;
+          case 0x55: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) > b ? 1 : 0; break;
+          case 0x56: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) > u64(b) ? 1 : 0; break;
+          case 0x57: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) <= b ? 1 : 0; break;
+          case 0x58: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) <= u64(b) ? 1 : 0; break;
+          case 0x59: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) >= b ? 1 : 0; break;
+          case 0x5a: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) >= u64(b) ? 1 : 0; break;
+          // float comparisons
+          case 0x5b: case 0x61: b = S[--sp]; S[sp - 1] = S[sp - 1] === b ? 1 : 0; break;
+          case 0x5c: case 0x62: b = S[--sp]; S[sp - 1] = S[sp - 1] !== b ? 1 : 0; break;
+          case 0x5d: case 0x63: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) < b ? 1 : 0; break;
+          case 0x5e: case 0x64: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) > b ? 1 : 0; break;
+          case 0x5f: case 0x65: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) <= b ? 1 : 0; break;
+          case 0x60: case 0x66: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >= b ? 1 : 0; break;
+          // i32 arithmetic
+          case 0x67: S[sp - 1] = Math.clz32(S[sp - 1] as number); break;
+          case 0x68: S[sp - 1] = ctz32(S[sp - 1] as number); break;
+          case 0x69: S[sp - 1] = popcnt32(S[sp - 1] as number); break;
+          case 0x6a: b = S[--sp]; S[sp - 1] = ((S[sp - 1] as number) + b) | 0; break;
+          case 0x6b: b = S[--sp]; S[sp - 1] = ((S[sp - 1] as number) - b) | 0; break;
+          case 0x6c: b = S[--sp]; S[sp - 1] = Math.imul(S[sp - 1] as number, b); break;
+          case 0x6d: b = S[--sp]; a = S[sp - 1];
+            if (b === 0) trap('divide by zero');
+            if (a === -2147483648 && b === -1) trap('divide result unrepresentable');
+            S[sp - 1] = (a / b) | 0; break;
+          case 0x6e: b = S[--sp]; a = S[sp - 1]; if (b === 0) trap('divide by zero'); S[sp - 1] = Math.floor((a >>> 0) / (b >>> 0)) | 0; break;
+          case 0x6f: b = S[--sp]; a = S[sp - 1]; if (b === 0) trap('remainder by zero'); S[sp - 1] = (a % b) | 0; break;
+          case 0x70: b = S[--sp]; a = S[sp - 1]; if (b === 0) trap('remainder by zero'); S[sp - 1] = ((a >>> 0) % (b >>> 0)) | 0; break;
+          case 0x71: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) & b; break;
+          case 0x72: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) | b; break;
+          case 0x73: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) ^ b; break;
+          case 0x74: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) << b; break;
+          case 0x75: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >> b; break;
+          case 0x76: b = S[--sp]; S[sp - 1] = ((S[sp - 1] as number) >>> b) | 0; break;
+          case 0x77: b = S[--sp] & 31; a = S[sp - 1]; S[sp - 1] = (a << b) | (a >>> (32 - b)); break;
+          case 0x78: b = S[--sp] & 31; a = S[sp - 1]; S[sp - 1] = (a >>> b) | (a << (32 - b)); break;
+          // i64 arithmetic
+          case 0x79: S[sp - 1] = clz64(S[sp - 1] as bigint); break;
+          case 0x7a: S[sp - 1] = ctz64(S[sp - 1] as bigint); break;
+          case 0x7b: S[sp - 1] = popcnt64(S[sp - 1] as bigint); break;
+          case 0x7c: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) + b); break;
+          case 0x7d: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) - b); break;
+          case 0x7e: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) * b); break;
+          case 0x7f: b = S[--sp]; a = S[sp - 1];
+            if (b === 0n) trap('divide by zero');
+            if (a === -(2n ** 63n) && b === -1n) trap('divide result unrepresentable');
+            S[sp - 1] = s64((a as bigint) / (b as bigint)); break;
+          case 0x80: b = S[--sp]; a = S[sp - 1]; if (b === 0n) trap('divide by zero'); S[sp - 1] = s64(u64(a as bigint) / u64(b as bigint)); break;
+          case 0x81: b = S[--sp]; a = S[sp - 1]; if (b === 0n) trap('remainder by zero'); S[sp - 1] = s64((a as bigint) % (b as bigint)); break;
+          case 0x82: b = S[--sp]; a = S[sp - 1]; if (b === 0n) trap('remainder by zero'); S[sp - 1] = s64(u64(a as bigint) % u64(b as bigint)); break;
+          case 0x83: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) & b; break;
+          case 0x84: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) | b; break;
+          case 0x85: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) ^ b; break;
+          case 0x86: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) << (b & 63n)); break;
+          case 0x87: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) >> (b & 63n); break;
+          case 0x88: b = S[--sp]; S[sp - 1] = s64(u64(S[sp - 1] as bigint) >> (b & 63n)); break;
+          case 0x89: { b = (S[--sp] as bigint) & 63n; const x = u64(S[sp - 1] as bigint); S[sp - 1] = s64((x << b) | (x >> ((64n - b) & 63n))); break; }
+          case 0x8a: { b = (S[--sp] as bigint) & 63n; const x = u64(S[sp - 1] as bigint); S[sp - 1] = s64((x >> b) | (x << ((64n - b) & 63n))); break; }
+          // f32 arithmetic
+          case 0x8b: case 0x99: S[sp - 1] = Math.abs(S[sp - 1] as number); break;
+          case 0x8c: case 0x9a: S[sp - 1] = -(S[sp - 1] as number); break;
+          case 0x8d: case 0x9b: S[sp - 1] = Math.ceil(S[sp - 1] as number); break;
+          case 0x8e: case 0x9c: S[sp - 1] = Math.floor(S[sp - 1] as number); break;
+          case 0x8f: case 0x9d: S[sp - 1] = Math.trunc(S[sp - 1] as number); break;
+          case 0x90: case 0x9e: S[sp - 1] = nearest(S[sp - 1] as number); break;
+          case 0x91: S[sp - 1] = Math.fround(Math.sqrt(S[sp - 1] as number)); break;
+          case 0x92: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) + b); break;
+          case 0x93: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) - b); break;
+          case 0x94: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) * b); break;
+          case 0x95: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) / b); break;
+          case 0x96: case 0xa4: b = S[--sp]; S[sp - 1] = Math.min(S[sp - 1] as number, b); break;
+          case 0x97: case 0xa5: b = S[--sp]; S[sp - 1] = Math.max(S[sp - 1] as number, b); break;
+          case 0x98: case 0xa6: b = S[--sp]; S[sp - 1] = copysign(S[sp - 1] as number, b); break;
+          // f64 arithmetic
+          case 0x9f: S[sp - 1] = Math.sqrt(S[sp - 1] as number); break;
+          case 0xa0: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) + b; break;
+          case 0xa1: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) - b; break;
+          case 0xa2: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) * b; break;
+          case 0xa3: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) / b; break;
+          // conversions
+          case 0xa7: S[sp - 1] = Number(BigInt.asIntN(32, S[sp - 1] as bigint)); break;
+          case 0xa8: case 0xaa: S[sp - 1] = truncS32(S[sp - 1] as number); break;
+          case 0xa9: case 0xab: S[sp - 1] = truncU32(S[sp - 1] as number); break;
+          case 0xac: S[sp - 1] = BigInt(S[sp - 1] as number); break;
+          case 0xad: S[sp - 1] = BigInt((S[sp - 1] as number) >>> 0); break;
+          case 0xae: case 0xb0: S[sp - 1] = truncS64(S[sp - 1] as number); break;
+          case 0xaf: case 0xb1: S[sp - 1] = truncU64(S[sp - 1] as number); break;
+          case 0xb2: S[sp - 1] = Math.fround(S[sp - 1] as number); break;
+          case 0xb3: S[sp - 1] = Math.fround((S[sp - 1] as number) >>> 0); break;
+          case 0xb4: S[sp - 1] = i64ToF32(S[sp - 1] as bigint); break;
+          case 0xb5: S[sp - 1] = i64ToF32(u64(S[sp - 1] as bigint)); break;
+          case 0xb6: S[sp - 1] = Math.fround(S[sp - 1] as number); break;
+          case 0xb7: break; // f64.convert_i32_s: the number is already exact
+          case 0xb8: S[sp - 1] = (S[sp - 1] as number) >>> 0; break;
+          case 0xb9: S[sp - 1] = Number(S[sp - 1] as bigint); break;
+          case 0xba: S[sp - 1] = Number(u64(S[sp - 1] as bigint)); break;
+          case 0xbb: break; // f64.promote_f32
+          case 0xbc: S[sp - 1] = f32bits(S[sp - 1] as number); break;
+          case 0xbd: S[sp - 1] = f64bits(S[sp - 1] as number); break;
+          case 0xbe: S[sp - 1] = bitsF32(S[sp - 1] as number); break;
+          case 0xbf: S[sp - 1] = bitsF64(S[sp - 1] as bigint); break;
+          // sign extension
+          case 0xc0: S[sp - 1] = ((S[sp - 1] as number) << 24) >> 24; break;
+          case 0xc1: S[sp - 1] = ((S[sp - 1] as number) << 16) >> 16; break;
+          case 0xc2: S[sp - 1] = BigInt.asIntN(8, S[sp - 1] as bigint); break;
+          case 0xc3: S[sp - 1] = BigInt.asIntN(16, S[sp - 1] as bigint); break;
+          case 0xc4: S[sp - 1] = BigInt.asIntN(32, S[sp - 1] as bigint); break;
+          // references
+          case 0xd0: S[sp++] = null; break;
+          case 0xd1: S[sp - 1] = S[sp - 1] === null ? 1 : 0; break;
+          case 0xd2: S[sp++] = code[pc++]; break;
+          // non-trapping float to int
+          case FC + 0: case FC + 2: S[sp - 1] = satS32(S[sp - 1] as number); break;
+          case FC + 1: case FC + 3: S[sp - 1] = satU32(S[sp - 1] as number); break;
+          case FC + 4: case FC + 6: S[sp - 1] = satS64(S[sp - 1] as number); break;
+          case FC + 5: case FC + 7: S[sp - 1] = satU64(S[sp - 1] as number); break;
+          // bulk memory
+          case FC + 8: { // memory.init
+            const seg = this.data[code[pc++]] ?? new Uint8Array(0);
+            const n = (S[--sp] as number) >>> 0, src = (S[--sp] as number) >>> 0, dst = (S[--sp] as number) >>> 0;
+            if (src + n > seg.length || dst + n > memLen) trap(OOB);
+            this.bytes.set(seg.subarray(src, src + n), dst);
+            break;
+          }
+          case FC + 9: this.data[code[pc++]] = null; break;
+          case FC + 10: { // memory.copy
+            const n = (S[--sp] as number) >>> 0, src = (S[--sp] as number) >>> 0, dst = (S[--sp] as number) >>> 0;
+            if (src + n > memLen || dst + n > memLen) trap(OOB);
+            this.bytes.copyWithin(dst, src, src + n);
+            break;
+          }
+          case FC + 11: { // memory.fill
+            const n = (S[--sp] as number) >>> 0, v = S[--sp] as number, dst = (S[--sp] as number) >>> 0;
+            if (dst + n > memLen) trap(OOB);
+            this.bytes.fill(v & 0xff, dst, dst + n);
+            break;
+          }
+          default: throw new CompileErr(`bad operation ${op}`);
         }
-        case OP_RETURN: {
-          const n = f.type.results.length;
-          for (let k = 0; k < n; k++) S[fp + k] = S[sp - n + k];
-          if (frames.length === 0) return;
-          sp = fp + n;
-          fp = frames.pop()!; pc = frames.pop()!; fi = frames.pop()!;
-          f = funcs[fi]; code = f.code!;
-          ob = fp + f.type.params.length + f.locals.length;
-          break;
-        }
-        case OP_JMP: pc = code[pc]; break;
-        case OP_BR: { const to = ob + code[pc + 1], ar = code[pc + 2]; if (to + ar !== sp) for (let k = 0; k < ar; k++) S[to + k] = S[sp - ar + k]; sp = to + ar; pc = code[pc]; } break;
-        case OP_BR_IF:
-          if (S[--sp] as number) { const to = ob + code[pc + 1], ar = code[pc + 2]; if (to + ar !== sp) for (let k = 0; k < ar; k++) S[to + k] = S[sp - ar + k]; sp = to + ar; pc = code[pc]; }
-          else pc += 3;
-          break;
-        case OP_BR_TABLE: {
-          const n = code[pc];
-          let i = (S[--sp] as number) >>> 0;
-          if (i > n) i = n;
-          const at = pc + 1 + i * 3;
-          { const to = ob + code[at + 1], ar = code[at + 2]; if (to + ar !== sp) for (let k = 0; k < ar; k++) S[to + k] = S[sp - ar + k]; sp = to + ar; pc = code[at]; }
-          break;
-        }
-        case OP_IF: if (S[--sp] as number) pc++; else pc = code[pc]; break;
-        case 0x1a: sp--; break;
-        case 0x1b: { const c = S[--sp]; sp--; if (!c) S[sp - 1] = S[sp]; break; }
-        case 0x20: S[sp++] = S[fp + code[pc++]]; break;
-        case 0x21: S[fp + code[pc++]] = S[--sp]; break;
-        case 0x22: S[fp + code[pc++]] = S[sp - 1]; break;
-        case 0x23: S[sp++] = G[code[pc++]]; break;
-        case 0x24: G[code[pc++]] = S[--sp]; break;
-        case 0x25: { const i = S[sp - 1] as number; if (i >>> 0 >= this.table.length) trap('table index is out of bounds'); S[sp - 1] = this.table[i >>> 0]; break; }
-        case 0x26: { const v = S[--sp] as number | null, i = S[--sp] as number; if (i >>> 0 >= this.table.length) trap('table index is out of bounds'); this.table[i >>> 0] = v; break; }
-        // loads
-        case 0x28: S[sp - 1] = mem.getInt32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true); break;
-        case 0x29: S[sp - 1] = mem.getBigInt64((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), true); break;
-        case 0x2a: S[sp - 1] = mem.getFloat32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true); break;
-        case 0x2b: S[sp - 1] = mem.getFloat64((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), true); break;
-        case 0x2c: S[sp - 1] = mem.getInt8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea)); break;
-        case 0x2d: S[sp - 1] = mem.getUint8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea)); break;
-        case 0x2e: S[sp - 1] = mem.getInt16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true); break;
-        case 0x2f: S[sp - 1] = mem.getUint16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true); break;
-        case 0x30: S[sp - 1] = BigInt(mem.getInt8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea))); break;
-        case 0x31: S[sp - 1] = BigInt(mem.getUint8((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea))); break;
-        case 0x32: S[sp - 1] = BigInt(mem.getInt16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true)); break;
-        case 0x33: S[sp - 1] = BigInt(mem.getUint16((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), true)); break;
-        case 0x34: S[sp - 1] = BigInt(mem.getInt32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true)); break;
-        case 0x35: S[sp - 1] = BigInt(mem.getUint32((ea = (S[sp - 1] >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), true)); break;
-        // stores
-        case 0x36: b = S[--sp]; a = S[--sp]; mem.setInt32((ea = (a >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), b, true); break;
-        case 0x37: b = S[--sp]; a = S[--sp]; mem.setBigInt64((ea = (a >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), b, true); break;
-        case 0x38: b = S[--sp]; a = S[--sp]; mem.setFloat32((ea = (a >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), b, true); break;
-        case 0x39: b = S[--sp]; a = S[--sp]; mem.setFloat64((ea = (a >>> 0) + code[pc++], ea + 8 > memLen ? trap(OOB) : ea), b, true); break;
-        case 0x3a: b = S[--sp]; a = S[--sp]; mem.setInt8((ea = (a >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea), b); break;
-        case 0x3b: b = S[--sp]; a = S[--sp]; mem.setInt16((ea = (a >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), b, true); break;
-        case 0x3c: b = S[--sp]; a = S[--sp]; mem.setInt8((ea = (a >>> 0) + code[pc++], ea + 1 > memLen ? trap(OOB) : ea), Number(BigInt.asIntN(8, b))); break;
-        case 0x3d: b = S[--sp]; a = S[--sp]; mem.setInt16((ea = (a >>> 0) + code[pc++], ea + 2 > memLen ? trap(OOB) : ea), Number(BigInt.asIntN(16, b)), true); break;
-        case 0x3e: b = S[--sp]; a = S[--sp]; mem.setInt32((ea = (a >>> 0) + code[pc++], ea + 4 > memLen ? trap(OOB) : ea), Number(BigInt.asIntN(32, b)), true); break;
-        case 0x3f: S[sp++] = memLen / 65536; break;
-        case 0x40: S[sp - 1] = this.grow(S[sp - 1] as number); mem = this.view; memLen = this.bytes.length; break;
-        // constants
-        case 0x41: S[sp++] = code[pc++]; break;
-        case 0x42: case 0x43: case 0x44: S[sp++] = consts[code[pc++]]; break;
-        // i32 comparisons
-        case 0x45: S[sp - 1] = S[sp - 1] === 0 ? 1 : 0; break;
-        case 0x46: b = S[--sp]; S[sp - 1] = S[sp - 1] === b ? 1 : 0; break;
-        case 0x47: b = S[--sp]; S[sp - 1] = S[sp - 1] !== b ? 1 : 0; break;
-        case 0x48: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) < b ? 1 : 0; break;
-        case 0x49: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 < b >>> 0 ? 1 : 0; break;
-        case 0x4a: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) > b ? 1 : 0; break;
-        case 0x4b: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 > b >>> 0 ? 1 : 0; break;
-        case 0x4c: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) <= b ? 1 : 0; break;
-        case 0x4d: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 <= b >>> 0 ? 1 : 0; break;
-        case 0x4e: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >= b ? 1 : 0; break;
-        case 0x4f: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >>> 0 >= b >>> 0 ? 1 : 0; break;
-        // i64 comparisons
-        case 0x50: S[sp - 1] = S[sp - 1] === 0n ? 1 : 0; break;
-        case 0x51: b = S[--sp]; S[sp - 1] = S[sp - 1] === b ? 1 : 0; break;
-        case 0x52: b = S[--sp]; S[sp - 1] = S[sp - 1] !== b ? 1 : 0; break;
-        case 0x53: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) < b ? 1 : 0; break;
-        case 0x54: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) < u64(b) ? 1 : 0; break;
-        case 0x55: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) > b ? 1 : 0; break;
-        case 0x56: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) > u64(b) ? 1 : 0; break;
-        case 0x57: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) <= b ? 1 : 0; break;
-        case 0x58: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) <= u64(b) ? 1 : 0; break;
-        case 0x59: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) >= b ? 1 : 0; break;
-        case 0x5a: b = S[--sp]; S[sp - 1] = u64(S[sp - 1] as bigint) >= u64(b) ? 1 : 0; break;
-        // float comparisons
-        case 0x5b: case 0x61: b = S[--sp]; S[sp - 1] = S[sp - 1] === b ? 1 : 0; break;
-        case 0x5c: case 0x62: b = S[--sp]; S[sp - 1] = S[sp - 1] !== b ? 1 : 0; break;
-        case 0x5d: case 0x63: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) < b ? 1 : 0; break;
-        case 0x5e: case 0x64: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) > b ? 1 : 0; break;
-        case 0x5f: case 0x65: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) <= b ? 1 : 0; break;
-        case 0x60: case 0x66: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >= b ? 1 : 0; break;
-        // i32 arithmetic
-        case 0x67: S[sp - 1] = Math.clz32(S[sp - 1] as number); break;
-        case 0x68: S[sp - 1] = ctz32(S[sp - 1] as number); break;
-        case 0x69: S[sp - 1] = popcnt32(S[sp - 1] as number); break;
-        case 0x6a: b = S[--sp]; S[sp - 1] = ((S[sp - 1] as number) + b) | 0; break;
-        case 0x6b: b = S[--sp]; S[sp - 1] = ((S[sp - 1] as number) - b) | 0; break;
-        case 0x6c: b = S[--sp]; S[sp - 1] = Math.imul(S[sp - 1] as number, b); break;
-        case 0x6d: b = S[--sp]; a = S[sp - 1];
-          if (b === 0) trap('divide by zero');
-          if (a === -2147483648 && b === -1) trap('divide result unrepresentable');
-          S[sp - 1] = (a / b) | 0; break;
-        case 0x6e: b = S[--sp]; a = S[sp - 1]; if (b === 0) trap('divide by zero'); S[sp - 1] = Math.floor((a >>> 0) / (b >>> 0)) | 0; break;
-        case 0x6f: b = S[--sp]; a = S[sp - 1]; if (b === 0) trap('remainder by zero'); S[sp - 1] = (a % b) | 0; break;
-        case 0x70: b = S[--sp]; a = S[sp - 1]; if (b === 0) trap('remainder by zero'); S[sp - 1] = ((a >>> 0) % (b >>> 0)) | 0; break;
-        case 0x71: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) & b; break;
-        case 0x72: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) | b; break;
-        case 0x73: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) ^ b; break;
-        case 0x74: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) << b; break;
-        case 0x75: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) >> b; break;
-        case 0x76: b = S[--sp]; S[sp - 1] = ((S[sp - 1] as number) >>> b) | 0; break;
-        case 0x77: b = S[--sp] & 31; a = S[sp - 1]; S[sp - 1] = (a << b) | (a >>> (32 - b)); break;
-        case 0x78: b = S[--sp] & 31; a = S[sp - 1]; S[sp - 1] = (a >>> b) | (a << (32 - b)); break;
-        // i64 arithmetic
-        case 0x79: S[sp - 1] = clz64(S[sp - 1] as bigint); break;
-        case 0x7a: S[sp - 1] = ctz64(S[sp - 1] as bigint); break;
-        case 0x7b: S[sp - 1] = popcnt64(S[sp - 1] as bigint); break;
-        case 0x7c: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) + b); break;
-        case 0x7d: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) - b); break;
-        case 0x7e: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) * b); break;
-        case 0x7f: b = S[--sp]; a = S[sp - 1];
-          if (b === 0n) trap('divide by zero');
-          if (a === -(2n ** 63n) && b === -1n) trap('divide result unrepresentable');
-          S[sp - 1] = s64((a as bigint) / (b as bigint)); break;
-        case 0x80: b = S[--sp]; a = S[sp - 1]; if (b === 0n) trap('divide by zero'); S[sp - 1] = s64(u64(a as bigint) / u64(b as bigint)); break;
-        case 0x81: b = S[--sp]; a = S[sp - 1]; if (b === 0n) trap('remainder by zero'); S[sp - 1] = s64((a as bigint) % (b as bigint)); break;
-        case 0x82: b = S[--sp]; a = S[sp - 1]; if (b === 0n) trap('remainder by zero'); S[sp - 1] = s64(u64(a as bigint) % u64(b as bigint)); break;
-        case 0x83: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) & b; break;
-        case 0x84: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) | b; break;
-        case 0x85: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) ^ b; break;
-        case 0x86: b = S[--sp]; S[sp - 1] = s64((S[sp - 1] as bigint) << (b & 63n)); break;
-        case 0x87: b = S[--sp]; S[sp - 1] = (S[sp - 1] as bigint) >> (b & 63n); break;
-        case 0x88: b = S[--sp]; S[sp - 1] = s64(u64(S[sp - 1] as bigint) >> (b & 63n)); break;
-        case 0x89: { b = (S[--sp] as bigint) & 63n; const x = u64(S[sp - 1] as bigint); S[sp - 1] = s64((x << b) | (x >> ((64n - b) & 63n))); break; }
-        case 0x8a: { b = (S[--sp] as bigint) & 63n; const x = u64(S[sp - 1] as bigint); S[sp - 1] = s64((x >> b) | (x << ((64n - b) & 63n))); break; }
-        // f32 arithmetic
-        case 0x8b: case 0x99: S[sp - 1] = Math.abs(S[sp - 1] as number); break;
-        case 0x8c: case 0x9a: S[sp - 1] = -(S[sp - 1] as number); break;
-        case 0x8d: case 0x9b: S[sp - 1] = Math.ceil(S[sp - 1] as number); break;
-        case 0x8e: case 0x9c: S[sp - 1] = Math.floor(S[sp - 1] as number); break;
-        case 0x8f: case 0x9d: S[sp - 1] = Math.trunc(S[sp - 1] as number); break;
-        case 0x90: case 0x9e: S[sp - 1] = nearest(S[sp - 1] as number); break;
-        case 0x91: S[sp - 1] = Math.fround(Math.sqrt(S[sp - 1] as number)); break;
-        case 0x92: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) + b); break;
-        case 0x93: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) - b); break;
-        case 0x94: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) * b); break;
-        case 0x95: b = S[--sp]; S[sp - 1] = Math.fround((S[sp - 1] as number) / b); break;
-        case 0x96: case 0xa4: b = S[--sp]; S[sp - 1] = Math.min(S[sp - 1] as number, b); break;
-        case 0x97: case 0xa5: b = S[--sp]; S[sp - 1] = Math.max(S[sp - 1] as number, b); break;
-        case 0x98: case 0xa6: b = S[--sp]; S[sp - 1] = copysign(S[sp - 1] as number, b); break;
-        // f64 arithmetic
-        case 0x9f: S[sp - 1] = Math.sqrt(S[sp - 1] as number); break;
-        case 0xa0: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) + b; break;
-        case 0xa1: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) - b; break;
-        case 0xa2: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) * b; break;
-        case 0xa3: b = S[--sp]; S[sp - 1] = (S[sp - 1] as number) / b; break;
-        // conversions
-        case 0xa7: S[sp - 1] = Number(BigInt.asIntN(32, S[sp - 1] as bigint)); break;
-        case 0xa8: case 0xaa: S[sp - 1] = truncS32(S[sp - 1] as number); break;
-        case 0xa9: case 0xab: S[sp - 1] = truncU32(S[sp - 1] as number); break;
-        case 0xac: S[sp - 1] = BigInt(S[sp - 1] as number); break;
-        case 0xad: S[sp - 1] = BigInt((S[sp - 1] as number) >>> 0); break;
-        case 0xae: case 0xb0: S[sp - 1] = truncS64(S[sp - 1] as number); break;
-        case 0xaf: case 0xb1: S[sp - 1] = truncU64(S[sp - 1] as number); break;
-        case 0xb2: S[sp - 1] = Math.fround(S[sp - 1] as number); break;
-        case 0xb3: S[sp - 1] = Math.fround((S[sp - 1] as number) >>> 0); break;
-        case 0xb4: S[sp - 1] = i64ToF32(S[sp - 1] as bigint); break;
-        case 0xb5: S[sp - 1] = i64ToF32(u64(S[sp - 1] as bigint)); break;
-        case 0xb6: S[sp - 1] = Math.fround(S[sp - 1] as number); break;
-        case 0xb7: break; // f64.convert_i32_s: the number is already exact
-        case 0xb8: S[sp - 1] = (S[sp - 1] as number) >>> 0; break;
-        case 0xb9: S[sp - 1] = Number(S[sp - 1] as bigint); break;
-        case 0xba: S[sp - 1] = Number(u64(S[sp - 1] as bigint)); break;
-        case 0xbb: break; // f64.promote_f32
-        case 0xbc: S[sp - 1] = f32bits(S[sp - 1] as number); break;
-        case 0xbd: S[sp - 1] = f64bits(S[sp - 1] as number); break;
-        case 0xbe: S[sp - 1] = bitsF32(S[sp - 1] as number); break;
-        case 0xbf: S[sp - 1] = bitsF64(S[sp - 1] as bigint); break;
-        // sign extension
-        case 0xc0: S[sp - 1] = ((S[sp - 1] as number) << 24) >> 24; break;
-        case 0xc1: S[sp - 1] = ((S[sp - 1] as number) << 16) >> 16; break;
-        case 0xc2: S[sp - 1] = BigInt.asIntN(8, S[sp - 1] as bigint); break;
-        case 0xc3: S[sp - 1] = BigInt.asIntN(16, S[sp - 1] as bigint); break;
-        case 0xc4: S[sp - 1] = BigInt.asIntN(32, S[sp - 1] as bigint); break;
-        // references
-        case 0xd0: S[sp++] = null; break;
-        case 0xd1: S[sp - 1] = S[sp - 1] === null ? 1 : 0; break;
-        case 0xd2: S[sp++] = code[pc++]; break;
-        // non-trapping float to int
-        case FC + 0: case FC + 2: S[sp - 1] = satS32(S[sp - 1] as number); break;
-        case FC + 1: case FC + 3: S[sp - 1] = satU32(S[sp - 1] as number); break;
-        case FC + 4: case FC + 6: S[sp - 1] = satS64(S[sp - 1] as number); break;
-        case FC + 5: case FC + 7: S[sp - 1] = satU64(S[sp - 1] as number); break;
-        // bulk memory
-        case FC + 8: { // memory.init
-          const seg = this.data[code[pc++]] ?? new Uint8Array(0);
-          const n = (S[--sp] as number) >>> 0, src = (S[--sp] as number) >>> 0, dst = (S[--sp] as number) >>> 0;
-          if (src + n > seg.length || dst + n > memLen) trap(OOB);
-          this.bytes.set(seg.subarray(src, src + n), dst);
-          break;
-        }
-        case FC + 9: this.data[code[pc++]] = null; break;
-        case FC + 10: { // memory.copy
-          const n = (S[--sp] as number) >>> 0, src = (S[--sp] as number) >>> 0, dst = (S[--sp] as number) >>> 0;
-          if (src + n > memLen || dst + n > memLen) trap(OOB);
-          this.bytes.copyWithin(dst, src, src + n);
-          break;
-        }
-        case FC + 11: { // memory.fill
-          const n = (S[--sp] as number) >>> 0, v = S[--sp] as number, dst = (S[--sp] as number) >>> 0;
-          if (dst + n > memLen) trap(OOB);
-          this.bytes.fill(v & 0xff, dst, dst + n);
-          break;
-        }
-        default: throw new CompileErr(`bad operation ${op}`);
       }
+    } catch (e) {
+      // Kept for PLACES: the innermost run that saw the error knows best where it was thrown.
+      if (this.thrown?.e !== e) this.thrown = { e, fi, pc, frames: frames.slice() };
+      throw e;
     }
   }
 
