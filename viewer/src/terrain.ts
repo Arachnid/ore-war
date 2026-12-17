@@ -2,7 +2,7 @@
 // No engine in here, so that it can be tested without a browser: scene.ts hands the arrays to three.js.
 import type { MapFile } from '../../src/sim/types';
 import type { BiomePalette } from './biomes';
-import { linear, voxelMesh, type MeshData } from './voxels';
+import { AO, RIDGE, TOP, heightAo, linear, split, voxelMesh, type MeshData } from './voxels';
 
 /** Ground blocks to a cell, each way. */
 export const TSUB = 4;
@@ -38,35 +38,54 @@ function noise(x: number, y: number, seed: number): number {
 }
 const fbm = (x: number, y: number, seed: number) => noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, seed + 17) * 0.3 + noise(x * 4.3, y * 4.3, seed + 31) * 0.1;
 
+const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+
 /** A column of ground: its top at `h`, coloured `top`, its sides coloured by layer (`side(y)` for the layer from y to y + 1). */
 interface Column { h: number; top: number; side: (y: number) => number; /** Its top is drawn elsewhere (open ground, on the ground texture). */ flat?: boolean }
 
-/** The seen faces of a field of columns, with sides that change colour by layer. Nothing is drawn from below; the map's edge goes down to 0. */
+/** The seen faces of a field of columns, with sides that change colour by layer. Nothing is drawn from below; the
+ *  map's edge goes down to 0. Corners in creases are darkened (AO, voxels.ts): the foot of a cliff, each step up it,
+ *  the water under a bank. */
 function layered(w: number, d: number, cols: Column[], cellOf: (x: number, z: number) => number): CellMesh {
   const position: number[] = [], normal: number[] = [], colour: number[] = [], column: number[] = [], cell: number[] = [], index: number[] = [];
-  const top = (x: number, z: number) => (x >= 0 && z >= 0 && x < w && z < d ? cols[z * w + x].h : 0);
-  const quad = (p: number[][], n: number[], c: number, col: number, at: number) => {
+  const tops = Float32Array.from(cols, (c) => c.h);
+  const top = (x: number, z: number) => (x >= 0 && z >= 0 && x < w && z < d ? tops[z * w + x] : 0);
+  const ao = heightAo((x, y, z) => y >= 0 && y + 0.5 < top(x, z));
+  const quad = (p: number[][], n: number[], c: number, col: number, at: number, hidden: number[], out?: number[]) => {
     const base = position.length / 3, rgb = linear(c);
-    for (const v of p) { position.push(v[0], v[1], v[2]); normal.push(n[0], n[1], n[2]); colour.push(rgb[0], rgb[1], rgb[2]); column.push(col); cell.push(at); }
-    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    p.forEach((v, i) => { const k = hidden[i] ? AO[hidden[i]] : RIDGE[out?.[i] ?? 0]; position.push(v[0], v[1], v[2]); normal.push(n[0], n[1], n[2]); colour.push(rgb[0] * k, rgb[1] * k, rgb[2] * k); column.push(col); cell.push(at); });
+    for (const i of split(hidden)) index.push(base + i);
   };
   for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) {
     const c = cols[z * w + x], h = c.h, col = z * w + x, at = cellOf(x, z);
-    if (!c.flat) quad([[x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z]], [0, 1, 0], c.top, col, at);
-    // Each side as [neighbour's top, corners (y 0 = bottom of the layer, 1 = its top), the way it looks].
-    const sides: [number, number[][], number[]][] = [
-      [top(x, z - 1), [[x + 1, 0, z], [x, 0, z], [x, 1, z], [x + 1, 1, z]], [0, 0, -1]],
-      [top(x, z + 1), [[x, 0, z + 1], [x + 1, 0, z + 1], [x + 1, 1, z + 1], [x, 1, z + 1]], [0, 0, 1]],
-      [top(x - 1, z), [[x, 0, z], [x, 0, z + 1], [x, 1, z + 1], [x, 1, z]], [-1, 0, 0]],
-      [top(x + 1, z), [[x + 1, 0, z + 1], [x + 1, 0, z], [x + 1, 1, z], [x + 1, 1, z + 1]], [1, 0, 0]],
+    // Rock's tops catch the light at their edges; water lies in its bed and has none to catch.
+    if (!c.flat) quad([[x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z]], [0, 1, 0], c.top, col, at, TOP.map(([dx, dz]) => ao.top(x, z, h, dx, dz)), h > GROUND_TOP ? TOP.map(([dx, dz]) => ao.ridge(x, z, h, dx, dz)) : undefined);
+    // Each side as [the column it looks out on, corners (y 0 = bottom of the layer, 1 = its top), the way it looks].
+    const sides: [number, number, number[][], number[]][] = [
+      [x, z - 1, [[x + 1, 0, z], [x, 0, z], [x, 1, z], [x + 1, 1, z]], [0, 0, -1]],
+      [x, z + 1, [[x, 0, z + 1], [x + 1, 0, z + 1], [x + 1, 1, z + 1], [x, 1, z + 1]], [0, 0, 1]],
+      [x - 1, z, [[x, 0, z], [x, 0, z + 1], [x, 1, z + 1], [x, 1, z]], [-1, 0, 0]],
+      [x + 1, z, [[x + 1, 0, z + 1], [x + 1, 0, z], [x + 1, 1, z], [x + 1, 1, z + 1]], [1, 0, 0]],
     ];
-    for (const [n, p, look] of sides) for (let y = Math.floor(n); y < h; y++) {
-      const lo = Math.max(y, n), hi = Math.min(y + 1, h);
-      if (hi > lo) quad(p.map((v) => [v[0], v[1] ? hi : lo, v[2]]), look, c.side(y), col, at);
+    for (const [ox, oz, p, look] of sides) {
+      const n = top(ox, oz);
+      for (let y = Math.floor(n); y < h; y++) {
+        const lo = Math.max(y, n), hi = Math.min(y + 1, h);
+        if (hi <= lo) continue;
+        // A corner's side along the wall is the way it lies from the middle of the face: east or west, north or south.
+        const hidden = p.map((v) => ao.side(ox, oz, look[0] ? 0 : v[0] > x ? 1 : -1, look[2] ? 0 : v[2] > z ? 1 : -1, y, v[1] ? 1 : -1));
+        quad(p.map((v) => [v[0], v[1] ? hi : lo, v[2]]), look, c.side(y), col, at, hidden);
+      }
     }
   }
   return { position: new Float32Array(position), normal: new Float32Array(normal), colour: new Float32Array(colour), column: new Uint32Array(column), index: new Uint32Array(index), cellOf: new Uint32Array(cell) };
 }
+
+/** How much of the sky's light reaches open ground 1, 2 and 3 ground blocks from the foot of a cliff: the same
+ *  shading as a crease's (AO), spread a little, since a cliff several blocks tall shuts out more sky than one block
+ *  does. It goes into the ground's picture, which is drawn as it always was. */
+export const CLIFF_SHADE = [1, 0.7, 0.85, 0.94] as const;
 
 /** For every block of a w by d field, how many steps (N/E/S/W) it is from the nearest block where `outside` holds; 0 there. */
 function distances(w: number, d: number, outside: (x: number, z: number) => boolean): Int32Array {
@@ -102,6 +121,7 @@ export function groundMesh(map: MapLike, p: BiomePalette): CellMesh & { texture:
   const W = map.width * TSUB, D = map.height * TSUB, G = GROUND_TOP;
   const kind = (sx: number, sz: number) => map.rows[Math.floor(sz / TSUB)][Math.floor(sx / TSUB)];
   const intoRock = distances(W, D, (x, z) => kind(x, z) !== '#'), intoWater = distances(W, D, (x, z) => kind(x, z) !== '~'), toWater = distances(W, D, (x, z) => kind(x, z) === '~');
+  const toRock = distances(W, D, (x, z) => kind(x, z) === '#');
   const strata = (y: number, sx: number, sz: number) => shade(p.strata[(y + (noise(sx / 9, sz / 9, 5) > 0.7 ? 1 : 0)) % p.strata.length], Math.round((hash(sx * 3 + y, sz) - 0.5) * 10));
   const cols: Column[] = new Array(W * D);
   for (let sz = 0; sz < D; sz++) for (let sx = 0; sx < W; sx++) {
@@ -133,7 +153,9 @@ export function groundMesh(map: MapLike, p: BiomePalette): CellMesh & { texture:
   const texture = new Uint8Array(W * D * 4);
   cols.forEach((c, i) => {
     if (!c.flat) return;
-    texture[i * 4] = (c.top >> 16) & 255; texture[i * 4 + 1] = (c.top >> 8) & 255; texture[i * 4 + 2] = c.top & 255; texture[i * 4 + 3] = 255;
+    // In the shade of a cliff's foot. The picture is sRGB, and the shade is of light: darkened in linear light.
+    const k = CLIFF_SHADE[toRock[i]] ?? 1, lit = (v: number) => (k === 1 ? v : Math.round(toSrgb(toLinear(v / 255) * k) * 255));
+    texture[i * 4] = lit((c.top >> 16) & 255); texture[i * 4 + 1] = lit((c.top >> 8) & 255); texture[i * 4 + 2] = lit(c.top & 255); texture[i * 4 + 3] = 255;
   });
   return { ...mesh, texture, textureSize: [W, D] };
 }

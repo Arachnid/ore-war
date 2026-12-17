@@ -21,7 +21,7 @@ import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
 import type { Grid } from '../../src/look/types';
-import { columns, gridMesh, turretSeat, voxelMesh, type MeshData } from './voxels';
+import { columns, gridMesh, linear, turretSeat, voxelMesh, type MeshData } from './voxels';
 import { biomeOf, type BiomePalette } from './biomes';
 import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
@@ -41,6 +41,8 @@ const OPEN_PULSE = 6;
 /** Units mark the stencil where they are seen; see-through shapes (xray) are drawn only where no unit is seen. */
 const SEEN = { stencilWrite: true, stencilRef: 1, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp } as const;
 const FOG_UNKNOWN = 0.05, FOG_UNSEEN = 0.42, GHOST = 0x9aa5b4;
+/** How strong each light is: the one that falls on everything alike, the sky's soft light, and the sun. */
+export const LIGHT = { flat: 0.2, sky: 0.85, sun: 3.0 } as const;
 
 /** What the map is drawing, as data: for tests and scripts. */
 export interface Drawn {
@@ -183,8 +185,10 @@ export class Scene {
     this.hud = over.getContext('2d')!;
 
     const m = this.model.map, span = Math.hypot(m.width, m.height);
-    this.world.add(new AmbientLight(0xffffff, 0.35), new HemisphereLight(this.biome.sky, this.biome.bounce, 0.75));
-    const sun = new DirectionalLight(this.biome.sun, 2.4);
+    // Less of the light that falls on everything alike, more from the sun and the sky: the same brightness in the
+    // open, with shade that reads as shade. (Until 2026-12-16: 0.35 flat, 0.75 sky, 2.4 sun.)
+    this.world.add(new AmbientLight(0xffffff, LIGHT.flat), new HemisphereLight(this.biome.sky, this.biome.bounce, LIGHT.sky));
+    const sun = new DirectionalLight(this.biome.sun, LIGHT.sun);
     sun.position.set(m.width / 2 - span * 0.6, span * 0.55, m.height / 2 + span * 0.12); // low in the west: shadows fall to the east, where the camera can see them
     sun.target.position.set(m.width / 2, 0, m.height / 2);
     sun.castShadow = true;
@@ -199,7 +203,7 @@ export class Scene {
     this.pieces.frustumCulled = false;
     this.pieces.castShadow = true;
     this.pieces.setColorAt(0, new Color(0xffffff)); // makes the colours it will be given
-    this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
+    this.world.add(this.terrain(), this.apron(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
     this.plant();
     this.fx = new Fx(this.world);
     for (const d of this.model.map.deposits) {
@@ -375,6 +379,38 @@ export class Scene {
     this.tracks = new Tracks(this.model, m.width, m.height, !!this.biome.track.treads);
     this.land.add(flat);
     return this.land;
+  }
+
+  /**
+   * The ground the map stands on: a wide band round its foot that fades into the backdrop, darkest where the map
+   * meets it, so that the map is a place on a surface and not a slab in a void. A few dozen unlit triangles with
+   * their colours in their corners: no light is worked out for it, no texture is read, and it is never under the map.
+   */
+  private apron(): Mesh {
+    const m = this.model.map, span = Math.hypot(m.width, m.height), y = -GROUND_TOP / TSUB, STEPS = 6;
+    const clear = linear(this.biome.clear), ground = linear(this.biome.ground[2]);
+    // The ground's own hue, as dark as the night beyond: as bright (in linear light) as `light` asks, whatever the
+    // biome, so that snow does not glow round the map and dark meadow does not vanish.
+    const lum = Math.max(1e-4, 0.2126 * ground[0] + 0.7152 * ground[1] + 0.0722 * ground[2]);
+    const tone = (light: number, fade: number) => ground.map((g, i) => (g * light) / lum * (1 - fade) + clear[i] * fade);
+    // Out from the foot: its shade, the ground as far as a few cells, then away into the backdrop.
+    const rings: [number, number[]][] = [[0, tone(0.012, 0.2)], [0.8, tone(0.034, 0.25)], [4, tone(0.03, 0.45)], [span * 0.2, tone(0.024, 0.82)], [span * 0.55, clear], [span * 3, clear]];
+    // Round the map's corners, and straight along its sides: each point as the corner it hangs from and the way it lies.
+    const corners: [number, number, number][] = [[m.width, 0, -Math.PI / 2], [m.width, m.height, 0], [0, m.height, Math.PI / 2], [0, 0, Math.PI]];
+    const outline = corners.flatMap(([cx, cz, from]) => Array.from({ length: STEPS + 1 }, (_, k) => { const a = from + (k / STEPS) * (Math.PI / 2); return [cx, cz, Math.cos(a), Math.sin(a)]; }));
+    const position: number[] = [], colour: number[] = [], index: number[] = [], n = outline.length;
+    for (const [r, c] of rings) for (const [cx, cz, dx, dz] of outline) { position.push(cx + dx * r, y, cz + dz * r); colour.push(c[0], c[1], c[2]); }
+    for (let ring = 0; ring + 1 < rings.length; ring++) for (let i = 0; i < n; i++) {
+      const a = ring * n + i, b = ring * n + ((i + 1) % n), c = a + n, d = b + n;
+      index.push(a, b, c, b, d, c); // wound to be seen from above
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(position), 3));
+    g.setAttribute('color', new BufferAttribute(new Float32Array(colour), 3));
+    g.setIndex(index);
+    const mesh = new Mesh(g, new MeshBasicMaterial({ vertexColors: true }));
+    mesh.frustumCulled = false;
+    return mesh;
   }
 
   /** A tree, and its stump (hidden until it falls), in every forest cell of the map. */

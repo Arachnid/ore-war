@@ -3,7 +3,7 @@ import { defaultLook } from '../src/look/defaults';
 import { buildModel } from '../src/look/model';
 import { DEFAULT_LIVERY } from '../src/look/types';
 import { Ink } from '../viewer/src/ink';
-import { columns, gridMesh, linear, turretSeat } from '../viewer/src/voxels';
+import { AO, columns, gridMesh, linear, occluded, split, turretSeat, voxelMesh } from '../viewer/src/voxels';
 
 const GUN = { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
 const quads = (m: { index: Uint32Array }) => m.index.length / 6;
@@ -142,5 +142,72 @@ describe('ink', () => {
     const pos = ink.mesh.geometry.attributes.position.array;
     expect(pos.length).toBeGreaterThanOrEqual(4000 * 9);
     expect([pos[1999 * 18], pos[1999 * 18 + 2]]).toEqual([1999, 0]);
+  });
+});
+
+describe('shade in the creases (ambient occlusion)', () => {
+  /** The light each corner of a face keeps, for a face of one colour: its red, which is 1 in the open. */
+  const light = (m: { colour: Float32Array }, face: number) => [0, 1, 2, 3].map((k) => +m.colour[(face * 4 + k) * 3].toFixed(2));
+  const faceOf = (m: { normal: Float32Array; position: Float32Array }, n: number[], where: (x: number, y: number, z: number) => boolean) => {
+    for (let f = 0; f < m.position.length / 12; f++) {
+      const i = f * 12, mid = [0, 1, 2].map((a) => (m.position[i + a] + m.position[i + 3 + a] + m.position[i + 6 + a] + m.position[i + 9 + a]) / 4);
+      if (n.every((v, a) => m.normal[i + a] === v) && where(mid[0], mid[1], mid[2])) return f;
+    }
+    throw new Error('no such face');
+  };
+
+  it('says how hidden a corner is from the three blocks round it', () => {
+    expect(occluded(false, false, false)).toBe(0);
+    expect(occluded(true, false, false)).toBe(1);
+    expect(occluded(false, false, true)).toBe(1);
+    expect(occluded(true, false, true)).toBe(2);
+    expect(occluded(true, true, false)).toBe(3); // shut in by its two sides, whatever is diagonally across
+    expect(AO).toEqual([...AO].sort((a, b) => b - a));
+    expect(AO[0]).toBe(1);
+  });
+
+  it('leaves a column in the open as it was, and darkens a low top where a taller column stands beside it', () => {
+    const lone = columns(1, 1, () => ({ h: 2, colour: 0xff0000 }));
+    for (let f = 0; f < 5; f++) expect(light(lone, f)).toEqual([1, 1, 1, 1]);
+    // A step: the low column's top is darker along the side where the high one rises, and nowhere else.
+    const step = columns(2, 1, (x) => ({ h: x ? 3 : 1, colour: 0xff0000 }));
+    const low = faceOf(step, [0, 1, 0], (x) => x < 1);
+    expect(light(step, low)).toEqual([1, 1, AO[1], AO[1]]); // corners in the order west, west, east, east
+    expect(light(step, faceOf(step, [0, 1, 0], (x) => x > 1))).toEqual([1, 1, 1, 1]);
+    // The wall between them is darker at its foot, where it meets the low top, than at its head.
+    const wall = faceOf(step, [-1, 0, 0], (x) => x === 1);
+    expect(light(step, wall)).toEqual([AO[1], AO[1], 1, 1]);
+  });
+
+  it('darkens an inside corner most, and cuts a face so that one dark corner does not shade all of it', () => {
+    // An L of tall columns round a low one: the low top's corner in the angle has both its sides filled.
+    const m = columns(2, 2, (x, z) => ({ h: x === 0 && z === 0 ? 1 : 3, colour: 0xff0000 }));
+    const low = faceOf(m, [0, 1, 0], (x, _y, z) => x < 1 && z < 1);
+    expect(light(m, low)).toEqual([1, AO[1], AO[3], AO[1]]);
+    expect(split([0, 1, 3, 1])).toEqual([1, 2, 3, 1, 3, 0]); // cut between its two like corners
+    expect(split([0, 0, 0, 0])).toEqual([0, 1, 2, 0, 2, 3]);
+    expect(split([3, 0, 0, 0])).toEqual([1, 2, 3, 1, 3, 0]);
+    expect(split([0, 3, 0, 0])).toEqual([0, 1, 2, 0, 2, 3]);
+  });
+
+  it('never counts the floor a model stands on: only its own blocks hide a corner', () => {
+    const m = columns(3, 1, (x) => (x === 1 ? null : { h: 2, colour: 0xff0000 }), 0);
+    for (let f = 0; f < m.position.length / 12; f++) expect(light(m, f)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('darkens the corners of free blocks that other blocks close in, overhangs included', () => {
+    const lone = voxelMesh(new Map([['0,0,0', 0xff0000]]));
+    for (let f = 0; f < 6; f++) expect(light(lone, f)).toEqual([1, 1, 1, 1]);
+    // A block with another standing on its far edge's neighbour: the top of the first is darker towards it.
+    const two = voxelMesh(new Map([['0,0,0', 0xff0000], ['1,1,0', 0xff0000]]));
+    const top = faceOf(two, [0, 1, 0], (x, y) => x < 1 && y === 1);
+    expect(light(two, top).filter((v) => v === AO[1])).toHaveLength(2);
+    expect(light(two, top).filter((v) => v === 1)).toHaveLength(2);
+    // Under an overhang: the side of the lower block is darker at its head.
+    const side = faceOf(two, [1, 0, 0], (x, y) => x === 1 && y < 1);
+    expect(Math.min(...light(two, side))).toBe(AO[1]);
+    // The same blocks give the same mesh, and as many corners as before the shading: it adds none.
+    expect(voxelMesh(new Map([['0,0,0', 0xff0000], ['1,1,0', 0xff0000]])).colour).toEqual(two.colour);
+    expect(two.position.length / 3).toBe((6 + 6) * 4);
   });
 });
