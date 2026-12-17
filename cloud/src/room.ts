@@ -16,6 +16,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { makePoster, produce } from './studio';
 import { queueOverview } from './renders';
+import { teamMatch } from './team-match';
 import { scoreMatch } from './interest';
 import { startAfterword } from './afterword';
 import { taglineOf } from '../../src/commentary/tagline';
@@ -232,14 +233,16 @@ export class MatchRoom extends DurableObject<Env> {
     const m = this.meta;
     if (!m) return null;
     const c = m.commentary;
+    // A match between teams shows nothing of the game until its replay is saved: either team could see the other.
+    const hidden = teamMatch(m.factions) && !m.replayKey && m.state !== 'done' && m.state !== 'failed';
     const status: MatchStatus = m.state === 'starting' ? 'starting' : m.state === 'done' || m.state === 'failed' ? m.state
       : m.phase === 'running' || m.phase === 'commentary' ? m.phase : m.phase === 'done' ? (c ? 'commentary' : 'running') : 'prep'; // `done` here: its files are being saved
     return {
       id: m.id, status, created: m.created, finished: m.finished, map: m.map, seed: m.seed, ticks: m.tick, tickCap: m.tickCap,
       factions: m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null })),
       spend: m.spend, public: m.public, rated: this.rated(),
-      replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayPath(m.id) : null,
-      error: m.error, void: m.void ?? null,
+      replayUrl: m.replayKey || ((m.state === 'live' || m.state === 'finishing') && !hidden) ? replayPath(m.id) : null,
+      error: m.error, void: m.void ?? null, ...(hidden ? { hidden: true } : {}),
       commentary: c ? commentaryInfo(m.id, { ...c, usd: c.last?.usd ?? null }) : null,
     };
   }
@@ -357,8 +360,9 @@ export class MatchRoom extends DurableObject<Env> {
           if (typeof line.tick === 'number') m.tick = line.tick;
           m.places = placesOf(line);
         } else if (line?.k === 'header' && Array.isArray(line.factions)) {
-          // The bases are on their sites: the voxel overview the site shows until the match can be watched.
-          this.ctx.waitUntil(queueOverview(this.env, m.id));
+          // The bases are on their sites: the voxel overview the site shows until the match can be watched. Not for
+          // a match between teams: the map starts unexplored, and a picture of all of it would show each team the rest.
+          if (!teamMatch(m.factions)) this.ctx.waitUntil(queueOverview(this.env, m.id));
           line.factions.forEach((f: { model?: unknown; repo?: { commit?: unknown } }, i: number) => {
             if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = f.model.slice(0, 120);
             // After a new player's setup turn the match starts from a later commit than the box was booted at.
@@ -606,10 +610,12 @@ export class MatchRoom extends DurableObject<Env> {
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
           c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, c?.tagline ?? null, m.id)
         .run();
-      // A finished match gets its poster; the cut's spoken lines, if it has any, go to be voiced.
-      if (outcome === 'done' && m.replayKey) await makePoster(this.env, m.id);
+      // A finished match gets its poster; the cut's spoken lines, if it has any, go to be voiced. A match between
+      // teams gets neither poster nor score: each is the server's money (a render, a model call), and it is unlisted.
+      const teams = teamMatch(m.factions);
+      if (outcome === 'done' && m.replayKey && !teams) await makePoster(this.env, m.id);
       if (c?.shotsKey) await produce(this.env, m.id, c.shotsKey);
-      if (outcome === 'done' && m.replayKey && !m.void) await this.score();
+      if (outcome === 'done' && m.replayKey && !m.void && !teams) await this.score();
     } catch (e) {
       if (m.attempts < FINALIZE_ATTEMPTS + 3) {
         await this.ctx.storage.setAlarm(Date.now() + 5000);

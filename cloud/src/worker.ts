@@ -25,6 +25,9 @@ import { validateShots } from '../../src/commentary/shots';
 import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
+import { CHALLENGES_PATH } from '../../src/server/api';
+import { challengesApi } from './challenges';
+import { d1Challenges } from './challenge-store';
 
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
@@ -113,7 +116,15 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
     return started(await startMatch(env, limits, match, isPublic, now));
   }
 
-  // The rate limit: creations from this address in the window, refused ones included.
+  const limited = await rateLimited(request, env, limits, now);
+  if (limited) return limited;
+  if (spendsCredits(match)) return fail(403, `a match with a model or a commentary spends this server's AI credits, so only the admin starts one (${ADMIN_MATCHES_PATH}, behind a Cloudflare Access sign-in); scripted factions can play here`);
+  return started(await startMatch(env, limits, match, isPublic, now));
+}
+
+/** The rate limit: creations (matches and challenges) from this address in the window, refused ones included. Counts
+ *  this one and answers null, or answers the refusal. */
+async function rateLimited(request: Request, env: Env, limits: Limits, now: number): Promise<Response | null> {
   const ipHash = await sha256(`${env.IP_HASH_SALT ?? ''}|${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
   const recent = await env.DB.batch<{ n: number; oldest: number | null }>([
     env.DB.prepare('DELETE FROM creations WHERE at <= ?').bind(now - limits.rateWindowMs),
@@ -125,8 +136,7 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
     return fail(429, 'too many matches created from this address; try again later', { 'retry-after': String(wait) });
   }
   await env.DB.prepare('INSERT INTO creations (ip_hash, at) VALUES (?, ?)').bind(ipHash, now).run();
-  if (spendsCredits(match)) return fail(403, `a match with a model or a commentary spends this server's AI credits, so only the admin starts one (${ADMIN_MATCHES_PATH}, behind a Cloudflare Access sign-in); scripted factions can play here`);
-  return started(await startMatch(env, limits, match, isPublic, now));
+  return null;
 }
 
 function started(s: Started): Response {
@@ -202,6 +212,12 @@ async function nameSides(env: Env, factions: { name: string; model?: string }[])
   factions.forEach((f, i) => { f.name = names[i]; });
 }
 
+/** A match between teams (a person and their own agent each, playing from their own machines) is hidden while it is
+ *  played: from its live view, or its replay so far, either team could see where the other is (Nick, 2026-12-16).
+ *  Once its replay is saved it is a match like any other. */
+const hiddenNow = (row: Pick<Row, 'status' | 'factions' | 'replay_key'>): boolean => row.status === 'running' && !row.replay_key && row.factions.includes('"adapter":"team"');
+const HIDDEN = 'this match is between two teams, and is hidden until it ends: either could see the other from here';
+
 async function getMatch(env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row) return fail(404, 'no such match');
@@ -209,12 +225,14 @@ async function getMatch(env: Env, id: string): Promise<Response> {
     const live = await room(env, id).info();
     if (live) return json(live);
   }
-  return json(infoOf(row));
+  return json({ ...infoOf(row), ...(hiddenNow(row) ? { hidden: true } : {}) });
 }
 
 async function live(request: Request, env: Env, id: string): Promise<Response> {
   if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return fail(426, 'expected a WebSocket');
-  if (!(await rowOf(env, id))) return fail(404, 'no such match');
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  if (hiddenNow(row)) return fail(403, HIDDEN);
   const from = new URL(request.url).searchParams.get('from');
   return room(env, id).fetch(new Request(`http://room/live${from !== null ? `?from=${encodeURIComponent(from)}` : ''}`, { headers: { upgrade: 'websocket' } }));
 }
@@ -235,6 +253,7 @@ async function replay(env: Env, id: string): Promise<Response> {
     });
   }
   if (row.status !== 'running') return fail(404, 'this match has no replay');
+  if (hiddenNow(row)) return fail(403, HIDDEN);
   return room(env, id).fetch(new Request('http://room/replay'));
 }
 
@@ -633,6 +652,17 @@ async function endpointsApi(request: Request, env: Env, path: string): Promise<R
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) return endpointsApi(request, env, path);
+  if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) {
+    const limits = limitsOf(env);
+    return challengesApi(request, env, path, {
+      store: d1Challenges(env.DB), maxBodyBytes: limits.maxBodyBytes,
+      // A challenge's match: two teams on a fresh map, unlisted, with nothing for the server to spend but its runner.
+      start: (factions, map) => startMatch(env, limits, { map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, spendCapUsd: limits.defaultSpendCapUsd }, false, Date.now()),
+      door: (id, onward) => env.RUNNER.get(env.RUNNER.idFromName(id)).fetch(onward),
+      match: async (id) => { const row = await rowOf(env, id); return row ? { over: row.status !== 'running', failed: row.status === 'failed', error: row.error } : null; },
+      limited: () => rateLimited(request, env, limits, Date.now()),
+    });
+  }
   if (path === '/api/matches') {
     if (method === 'POST') return createMatch(request, env, false);
     if (method === 'GET') return gallery(request, env);

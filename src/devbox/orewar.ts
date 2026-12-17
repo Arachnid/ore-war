@@ -11,6 +11,8 @@
 //   orewar <command> '<json object>'      the same, with every argument at once
 //
 // OREWAR_GAME_URL (default http://game.internal) and OREWAR_TOKEN say where the game is and which faction this is.
+// A team playing from its own machine sets neither: its game is the match of the challenge it is in, which the kit
+// remembers, and it has commands of its own (challenge, accept, wait, ping, leave: src/devbox/kit.ts).
 // Exit status: 0 done, 1 the game refused the command (the text says why), 2 no command was run.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -25,24 +27,31 @@ import { mergeManifest, savedLine, type RepoFile } from '../harness/captured';
 import { EXAMPLES } from '../harness/examples';
 import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
+import { setupRulebook } from '../harness/prompt';
+import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadTeam, type KitEnv } from './kit';
 import { localSimulateDef, simulateHere } from './simulate';
 
 type Out = (text: string) => void;
-interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
+interface Env extends KitEnv { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
 interface SchemaProp { type?: string | string[]; description?: string; enum?: unknown[]; items?: { type?: string } }
 interface Schema { properties?: Record<string, SchemaProp>; required?: string[] }
 
 const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar simulate_match [--arg value ...] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
-export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd()): Promise<number> {
-  const base = (env.OREWAR_GAME_URL || 'http://game.internal').replace(/\/$/, '');
-  const headers = { authorization: `Bearer ${env.OREWAR_TOKEN ?? ''}`, 'content-type': 'application/json' };
+/** `note`: progress while a command holds (`orewar wait`), apart from its answer. */
+export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd(), note: Out = () => {}): Promise<number> {
+  // In a dev box the game's address is set. Anywhere else this is a team's kit, and its game is its challenge's match.
+  const inBox = !!env.OREWAR_GAME_URL || !!env.OREWAR_TOKEN, team = inBox ? null : loadTeam(env);
+  const base = (env.OREWAR_GAME_URL || (team ? doorOf(team) : 'http://game.internal')).replace(/\/$/, '');
+  const headers = { authorization: `Bearer ${env.OREWAR_TOKEN || team?.token || ''}`, 'content-type': 'application/json' };
   const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[]; png?: string; files?: RepoFile[] } }> => {
     const res = await fetch(base + path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
     return { status: res.status, json: (await res.json().catch(() => ({ text: `the game answered ${res.status}`, isError: true }))) as never };
   };
 
   const [cmd, ...rest] = argv;
+  if (!inBox && cmd && KIT_COMMANDS.has(cmd)) return kit(cmd, rest, env, out, cwd, { note });
+  const LOCAL = inBox ? LOCAL_COMMANDS : `${LOCAL_COMMANDS}\n\n${KIT_HELP}`;
   if (cmd === 'examples') return examples(rest[0], out);
   if (cmd === 'check') return check(rest, cwd, out);
   // Practice matches are played here, in the box, from the working tree: not a game command.
@@ -56,6 +65,14 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
     return simulateHere(input, cwd, out, rules);
   }
   if (cmd === 'rules') {
+    // A team has the rules in its kit, before its match and without one: the match's own once it has begun.
+    if (!inBox) {
+      let text = '';
+      try { const r = await request('/rules'); if (r.status === 200) text = r.json.text ?? ''; } catch { /* no game to ask: the kit's */ }
+      text ||= setupRulebook();
+      out(rest[0] === 'api' ? apiPart(text) : text);
+      return 0;
+    }
     try {
       const r = await request('/rules');
       out(rest[0] === 'api' && r.status === 200 ? apiPart(r.json.text ?? '') : r.json.text ?? '');
@@ -122,7 +139,7 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
 }
 
 /** What `orewar help` says of the commands that need no game. */
-const LOCAL = [
+const LOCAL_COMMANDS = [
   'Local commands (free, at any time):',
   '  rules [api]        the rules of the game; `rules api` only the bot API, its constants and helpers, and the test API',
   '  examples [name]    the example designs, or one example\'s source',
@@ -305,5 +322,5 @@ function helpFor(d: ToolDef): string {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  orewar(process.argv.slice(2), process.env, (t) => process.stdout.write(t.endsWith('\n') ? t : t + '\n')).then((code) => process.exit(code));
+  orewar(process.argv.slice(2), process.env, (t) => process.stdout.write(t.endsWith('\n') ? t : t + '\n'), process.cwd(), (t) => process.stderr.write(`${t}\n`)).then((code) => process.exit(code));
 }

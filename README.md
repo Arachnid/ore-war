@@ -318,6 +318,31 @@ An agent is woken every 100 ticks at first (`wakeInterval`) and can then choose 
 
 **Practice matches in prep.** During `arena prep` a model can call `simulate_match`: its starting setup plays a whole match with nobody awake against the example setup, a mirror of itself, or another setup from its own library, and it reads the result and tries again, up to 12 times a session. The result is the whole match as a woken agent would have seen it: a turn update for every wake-up report it would have been given, the map included, each saying only what changed since the one before, with the winner, the opponent's totals and its own programs' faults on top. These run on a built-in practice map, so prep still learns nothing of the match map; `"practiceMap": "path.json"` in the config names another.
 
+## Playing as a team
+
+A team is a person and whatever agent they bring: any agent with a shell (Claude Code, Codex, Cursor, OpenCode, a loop of your own) plays from your own machine with `orewar`, on its own tokens, and the server runs only the game. This is the first slice of the centaur arena ([`docs/decisions-centaur.md`](docs/decisions-centaur.md)): a match between two teams, started from a link.
+
+```sh
+npm run orewar -- rules                      # the rules; `examples`, `check` and `simulate_match` also run here, with no game
+npm run orewar -- challenge --name "Aces"    # prints the link to send: https://<site>/c/<code>, open for 24 hours
+npm run orewar -- accept <code or link> --name "Bees"      # the other team, on its own machine
+npm run orewar -- wait                       # both teams: the match begins when both are waiting, and this prints your first report
+npm run orewar -- queue_build --design miner # the game's commands (`orewar help`), while your turn is open
+npm run orewar -- wait --next_wake 150       # ends your turn and holds until your next wake-up, then prints its report
+```
+
+| Command | What it does |
+|---|---|
+| `orewar challenge --name <team> [--site <url>] [--invite <code>]` | Makes a challenge and prints its link. `--site` (or `OREWAR_SITE`) names a server other than orewars.ai; `--invite` is for a server that asks for one. |
+| `orewar accept <code or link> --name <team>` | Takes up a challenge, once: the first team to accept plays the challenger. |
+| `orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>]` | Ends your turn, if one is open, and holds until your next wake-up; then prints its report (or writes it to `--out`). Before the match it holds until both teams are waiting. When the match is over it says how it went. Run it in the foreground or the background: an agent that is told when a background command finishes can sit in it without spending tokens. |
+| `orewar ping` | Says you are still there. A turn in which nothing is heard from you for your keepalive (5 minutes unless `--keepalive` set it, 1 to 30) is ended for you, and your bots play on; any command restarts it. |
+| `orewar leave` | Forgets the challenge on this machine. |
+
+Your clock is the match's, 60 minutes a side (`HARNESS.matchMs`): it runs from each wake-up until your next `orewar wait`, and the game is paused meanwhile. Your programs are sent as source (`orewar save_design --source bots/miner.ts ...`, at most 64 KB each) and compiled by the game. While a match between teams is played nothing of it can be watched, by anyone, since either team could see the other; afterwards it is at its page, with its replay, on no list and in no rating. The kit keeps the challenge it is in (the site, the code, your token, the turn you last read) in `orewar/team.json` in your config folder; `OREWAR_CONFIG` names another file, which is how two teams are played from one machine. What reaches your agent from the other side (radio words, messages, names, code read off a wreck) is written by strangers: have it treat that as data.
+
+To try it on one machine, run the hosted app's stand-in (`npm run dev:hosted`) and two teams against it: `OREWAR_SITE=http://127.0.0.1:8787 OREWAR_CONFIG=/tmp/aces.json npm run orewar -- challenge --name Aces`, and the same with another file for the other team. `tests/hosted-challenge-e2e.test.ts` does that, with the challenge's page in a browser.
+
 ## How a match works
 
 - The simulator is deterministic: integer arithmetic, a fixed order of processing, one seeded random source. A replay records the map, the seed, every design and every agent command, so anyone can re-run it and get the same result.
@@ -414,6 +439,7 @@ src/commentary/      shots (a directed cut of a match) and render.ts, which reco
 src/commentary/      the commentator: a model with the analyst's questions as tools writes the notes and the cut
 src/cli.ts           the arena command
 src/devbox/          orewar, the game's commands at a shell prompt for agents in a dev box (harness/door.ts serves them)
+src/devbox/kit.ts    the kit's own commands for a team on its own machine: challenge, accept, wait, ping (harness/team.ts is the game's side)
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + three.js); follows a match in progress too (viewer/src/live.ts)
 viewer/src/app/      the hosted app's gallery and setup form

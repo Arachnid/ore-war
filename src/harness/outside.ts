@@ -70,6 +70,9 @@ export interface OutsideAgentOptions {
   /** Rules this harness session was already sent (a setup turn's). The first wake-up then sends only the lines of
    *  `system` that are not among them, instead of the whole rulebook a second time in the same conversation. */
   rulesSeen?: string;
+  /** Said ahead of the first wake-up's report in place of the rules and what goes with them, for an agent that has
+   *  the rules already and is no dev box: a team's (`orewar rules` is in its kit). */
+  preface?: string;
 }
 
 /** The lines of `rules` that `seen` lacks, in order; blank lines and lines `seen` also has are left out. */
@@ -127,7 +130,8 @@ export class OutsideAgent implements Agent {
     let r: HarnessTurn;
     // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
     const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
-    const prompt = !this.woken && this.o.system ? `${rulesPreface(this.o.system, this.o.rulesSeen)}\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
+    const preface = this.o.preface ?? (this.o.system ? `${rulesPreface(this.o.system, this.o.rulesSeen)}\n\n${STANDING_PERMISSION}` : '');
+    const prompt = !this.woken && preface ? `${preface}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
     this.woken = true;
     // Warned once at each share of the match's budgets it falls below during this wake-up, at the end of its next
     // `orewar` answer: so it can write its notes and leave its base program set before a budget cuts it off.

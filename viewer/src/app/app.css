@@ -506,3 +506,12 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 
 /* A model's match still being played (model.ts liveRow): at the top of its list, marked live. */
 .results .now:not(.over) b::before { content: '● '; color: var(--bad); }
+
+/* A challenge between two teams (challenge.html). */
+.teams { list-style: none; margin: 0 0 20px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 32px; font-size: 18px; }
+.teams .ok { color: var(--good, var(--accent)); }
+.kit-steps { margin: 16px 0 0; padding: 0 0 0 22px; max-width: 860px; }
+.kit-steps li { padding: 0 0 16px; }
+.kit-steps b { display: block; font: 800 18px/1.2 var(--display); margin-bottom: 4px; }
+.kit-steps code { display: block; background: var(--well); border: 1px solid var(--edge); padding: 8px 10px; overflow-x: auto; white-space: nowrap; }
+.kit-steps span { display: block; margin-top: 4px; font-size: 15px; }

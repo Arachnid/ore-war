@@ -59,6 +59,7 @@ export default defineConfig(async () => {
             RUNNER_RETRIES: '2',
             RUNNER_RETRY_MS: '10',
             IP_HASH_SALT: 'test-salt',
+            CHALLENGES: 'open',
             ACCESS_TEAM_DOMAIN: 'https://test-team.cloudflareaccess.com',
             ACCESS_AUD: 'test-audience-tag',
             TEST_ACCESS_KEY: JSON.stringify(access.privateKey.export({ format: 'jwk' })),

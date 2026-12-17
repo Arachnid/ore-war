@@ -79,6 +79,14 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       this.state.request = body;
       return Response.json({ id: 'runner-match' }, { status: 202 });
     }
+    // A team's `orewar` commands, at the runner's door: the fake says what reached it, and whom it took the caller for.
+    if (url.pathname.startsWith('/door/')) {
+      const who = (request.headers.get('authorization') ?? '').replace(/^Bearer /, ''), sent = request.method === 'POST' ? await request.text() : '';
+      const team = this.state.request?.factions.find((f) => f.team?.token === who);
+      if (!team) return Response.json({ text: 'unknown faction token', isError: true }, { status: 401 });
+      if (url.pathname === '/door/wait') return Response.json({ turn: 1, report: `report for ${team.name}`, keepalive: 5 });
+      return Response.json({ text: `${request.method} ${url.pathname} from ${team.name}: ${sent}` });
+    }
     if (request.method === 'GET' && url.pathname === '/events') {
       const from = Number(url.searchParams.get('from') ?? '0');
       this.state.connects.push(from);

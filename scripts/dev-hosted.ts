@@ -21,11 +21,16 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spendsCredits } from '../cloud/src/admin';
+import { memoryChallenges, type StartedMatch } from '../cloud/src/challenge';
+import { challengesApi } from '../cloud/src/challenges';
+import { teamMatch } from '../cloud/src/team-match';
 import { starterSetup } from '../src/harness/repo';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, movedTo, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
+import { CHALLENGES_PATH } from '../src/server/api';
+import type { MatchRequest } from '../src/server/protocol';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type AgentsPage, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
 import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type Standings } from '../src/server/ratings';
@@ -53,6 +58,8 @@ export interface HostedOptions {
   keepLinesEvents?: number;
   /** Milliseconds after a match ends before its events are dropped and `/live` answers 410. Default: 10 minutes. */
   liveTailMs?: number;
+  /** The tick cap of a challenge's match, for a test that wants a short one. Default: the game's. */
+  challengeTickCap?: number;
   log?: (line: string) => void;
 }
 export interface Hosted { url: string; port: number; outDir: string; close(): Promise<void> }
@@ -117,6 +124,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const matches = new Map<string, Match>();
   /** Rated series, as the Worker keeps them in D1 and R2. */
   const series = new Map<string, { info: SeriesInfo; file: SeriesFile }>();
+  /** Challenges between teams, as the Worker keeps them in D1. */
+  const challenges = memoryChallenges();
   mkdirSync(outDir, { recursive: true });
 
   const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -285,7 +294,14 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       if (!o.devBox) return fail(res, 400, `faction "${f.name}": this server has no dev boxes`);
       f.box = { url: o.devBox.url, token: o.devBox.token ?? randomBytes(18).toString('hex'), setup: starterSetup() };
     }
-    if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
+    const made = await begin(request, isPublic);
+    if (!made.ok) return fail(res, made.status, made.error);
+    json(res, 201, { id: made.id, watchUrl: watchPath(made.id) } satisfies CreateMatchResponse);
+  }
+
+  /** Takes a place and starts the match with a runner of its own: what the Worker's startMatch does. */
+  async function begin(request: MatchRequest & { seed: number }, isPublic: boolean): Promise<StartedMatch> {
+    if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return { ok: false, status: 503, error: 'the server is running as many matches as it allows; try again in a while' };
     const id = randomBytes(8).toString('hex');
     const target = new ChildRunner(runnerEnv, log);
     const m: Match = {
@@ -306,13 +322,43 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       await target.halt();
       matches.delete(id);
       // Refused by the runner (an unknown map, a base URL it will not call): it never existed.
-      if (e instanceof RunnerError && e.status >= 400 && e.status < 500) return fail(res, 400, e.message);
-      return fail(res, 502, 'the runner did not start');
+      if (e instanceof RunnerError && e.status >= 400 && e.status < 500) return { ok: false, status: 400, error: e.message };
+      return { ok: false, status: 502, error: 'the runner did not start' };
     }
     m.info.status = 'prep';
     log(`match ${id}: started on ${request.map}`);
     void pump(m);
-    json(res, 201, { id, watchUrl: watchPath(id) } satisfies CreateMatchResponse);
+    return { ok: true, id };
+  }
+
+  /** A match between teams while it is played: hidden, as on the Worker (either team could watch the other). */
+  const hidden = (m: Match): boolean => teamMatch(m.info.factions) && !isOver(m);
+  const HIDDEN = 'this match is between two teams, and is hidden until it ends: either could see the other from here';
+  const infoOf = (m: Match): MatchInfo => (hidden(m) ? { ...m.info, replayUrl: null, hidden: true } : m.info);
+
+  /** The challenge API, as the Worker's (cloud/src/challenges.ts), with its rows in memory and no rate limit. */
+  async function challengeApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const gone = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+    const headers = new Headers();
+    for (const k of ['authorization', 'content-type']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
+    const asked = new Request(`http://local${path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
+    let answer: Response;
+    try {
+      answer = await challengesApi(asked, { CHALLENGES: 'open' }, path, {
+        store: challenges, maxBodyBytes: limits.maxBodyBytes, limited: async () => null,
+        start: (factions, map) => begin({ map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, ...(o.challengeTickCap ? { rules: { tickCap: o.challengeTickCap } } : {}) }, false),
+        door: (id, onward) => { const m = matches.get(id); if (!m || isOver(m)) throw new Error('no runner'); return m.target.fetch(onward); },
+        match: async (id) => { const m = matches.get(id); return m ? { over: isOver(m), failed: m.info.status === 'failed', error: m.info.error } : null; },
+      });
+    } catch (e) {
+      if (e instanceof BadRequest) return fail(res, e.status, e.message);
+      throw e;
+    }
+    res.writeHead(answer.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(await answer.text());
   }
 
   /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it;
@@ -328,6 +374,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
   async function replay(m: Match, res: http.ServerResponse): Promise<void> {
     let bytes: Buffer;
+    if (hidden(m)) return fail(res, 403, HIDDEN);
     if (m.replayFile) bytes = readFileSync(m.replayFile);
     else if (isOver(m)) return fail(res, 404, 'this match has no replay');
     else {
@@ -406,6 +453,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       return found ? json(res, 200, { ...found, commentated: found.matches.map((c) => c.match).filter((id) => cut.has(id)) }) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
+    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) return challengeApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
@@ -435,7 +483,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (!found) return fail(res, 404, 'not found');
     const m = MATCH_ID.test(found[1]) ? matches.get(found[1]) : undefined, action = found[2];
     if (!m) return fail(res, 404, 'no such match');
-    if (action === undefined && method === 'GET') return json(res, 200, m.info);
+    if (action === undefined && method === 'GET') return json(res, 200, infoOf(m));
     if (action === '/replay' && method === 'GET') return replay(m, res);
     if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(m, action === '/notes' ? 'notes' : 'shots', res);
     if (action === '/stop') return fail(res, 410, 'only the admin stops a match, at /api/admin/matches/<id>/stop');
@@ -455,6 +503,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);
     };
     if (!m) return refuse(404, { error: 'no such match' });
+    if (hidden(m)) return refuse(403, { error: HIDDEN });
     if (m.purged) return refuse(410, { error: 'the match is over', replayUrl: m.info.replayUrl });
     const ws = acceptWebSocket(req, socket);
     if (!ws) return refuse(426, { error: 'expected a WebSocket' });

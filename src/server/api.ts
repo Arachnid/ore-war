@@ -78,6 +78,9 @@ export interface MatchInfo {
   overviewUrl?: string | null;
   /** Why a failed match failed. */
   error: string | null;
+  /** A match between teams while it is being played: nothing of the game is shown until it is over (no live stream,
+   *  no replay so far), because either team could see the other from it. Absent otherwise. */
+  hidden?: boolean;
   /** Set when the match is void: a side's model or harness could not be used, so it has no result (no places, not rated). */
   void?: string | null;
   /** Null when no commentary was asked for. */
@@ -327,3 +330,39 @@ export const TOURNAMENTS_PATH = '/api/tournaments';
 export const ADMIN_TOURNAMENTS_PATH = '/api/admin/tournaments';
 export const tournamentApiPath = (series: string, month: string): string => `${TOURNAMENTS_PATH}/${series}/${month}`;
 export const modelTournamentsPath = (model: string): string => `${TOURNAMENTS_PATH}/model?name=${encodeURIComponent(model)}`;
+
+// ---- Challenges: a match between two teams, each a person and the agent they bring, started from a link ----
+// The first slice of the centaur arena (docs/decisions-centaur.md). A team plays from its own machine with the
+// `orewar` kit: its commands reach the match's door under a challenge's address, with the team's token.
+
+export const CHALLENGES_PATH = '/api/challenges';
+/** A challenge's code: 12 of the letters and digits that are not easily mistaken for one another. */
+export const CHALLENGE_CODE = /^[a-hjkmnp-z2-9]{12}$/;
+export const challengeApiPath = (code: string): string => `${CHALLENGES_PATH}/${code}`;
+/** Where a team's `orewar` commands go: the match's door, once it has begun (`/wait`, `/ping`, `/call`, `/tools`, `/rules`). */
+export const challengeDoorPath = (code: string): string => `${CHALLENGES_PATH}/${code}/door`;
+/** `/c/<code>`: the challenge's page, and the link a challenger sends. */
+export const challengePath = (code: string): string => `/c/${code}`;
+
+/** `open`: made, and no other team has accepted it. `accepted`: both teams are known; the match starts when both
+ *  are waiting (`orewar wait`). `playing`: the match has begun. `done`: it is over. `expired`: nobody played within
+ *  its time. `failed`: the match could not be started, or failed. */
+export type ChallengeStatus = 'open' | 'accepted' | 'playing' | 'done' | 'expired' | 'failed';
+/** `POST /api/challenges`. `invite`: the server's invite code, where it asks for one. */
+export interface CreateChallengeBody { name: string; invite?: string }
+/** `201`: the code, the page to send (`/c/<code>`), the challenger's own token (shown once, never again), and when
+ *  the challenge lapses if nobody has played (ms since 1970). */
+export interface CreateChallengeResponse { code: string; url: string; token: string; expires: number }
+/** `POST /api/challenges/:code/accept`: the other team's name. Answers its token, once. */
+export interface AcceptChallengeBody { name: string }
+export interface AcceptChallengeResponse { code: string; token: string; expires: number }
+/** `GET /api/challenges/:code`. Nothing here is secret: whoever has the link may read it. */
+export interface ChallengeInfo {
+  code: string; status: ChallengeStatus;
+  created: number; expires: number;
+  /** The challenger first; the second once the challenge is accepted. `waiting`: its `orewar wait` is connected now. */
+  teams: { name: string; waiting: boolean }[];
+  /** Once the match has begun. Its page shows nothing of the game until it is over (`MatchInfo.hidden`). */
+  matchId: string | null; matchUrl: string | null;
+  error: string | null;
+}

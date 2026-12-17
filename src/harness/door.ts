@@ -11,6 +11,8 @@ import { argProblem, unknownTool, type ToolResult } from './tools';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, type RepoSnapshot } from './repo';
 import { STOP_NOW, STOP_NOW_BOX } from './wakes';
+import { HARNESS } from '../config';
+import type { TeamSeat, WaitRequest } from './team';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
 export type RepoReader = (commit: string) => RepoSnapshot;
@@ -53,6 +55,9 @@ export class DoorSlot {
   /** A line added to every answer while it is set (unless it gives ''): what a turn outside the match has left, or a
    *  match wake-up's warning that its token budget is low. */
   footer: (() => string) | null = null;
+  /** A team's seat (src/harness/team.ts), for a faction played from a team's own machine: `orewar wait` and `orewar
+   *  ping` reach it through this slot, and it is told of every command the team runs. */
+  seat: TeamSeat | null = null;
 
   /** The rules the faction's practice matches are played by, as its last turn's tools had them: `orewar
    *  simulate_match` plays in the box by them (GET /practice). */
@@ -83,8 +88,12 @@ export class DoorSlot {
     const def = this.defs().find((d) => d.name === name);
     const bad = def && argProblem(def, input ?? {}, '--');
     if (bad) return { status: 200, isError: true, text: `not run (not counted): ${bad}` + footerText(this.footer) };
+    // A team sends its programs as source from its own machine: each is held to a size before it is compiled.
+    const source = this.seat ? (input as { source?: unknown } | null)?.source : undefined;
+    if (typeof source === 'string' && Buffer.byteLength(source) > HARNESS.team.sourceBytes) return { status: 200, isError: true, text: `not run (not counted): the source is ${Buffer.byteLength(source)} bytes, and a program may be at most ${HARNESS.team.sourceBytes}` + footerText(this.footer) };
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
+    this.seat?.record(name, input ?? {}, r.text, !!r.isError);
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
     const text = name === 'end_turn' ? r.text.replace(STOP_NOW, STOP_NOW_BOX) : r.text;
     return { status: 200, text: text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
@@ -137,7 +146,8 @@ export class TurnDoor {
 
   /**
    * POST /call {name, input} -> the tool's text. GET /tools -> the definitions of the latest turn. GET /rules -> the
-   * rulebook. All need
+   * rulebook. For a team's slot also POST /wait (a WaitRequest -> a WaitReply, held until there is something to say)
+   * and POST /ping. All need
    * `Authorization: Bearer <slot token>`. Answers JSON: { text, isError? } or { tools }.
    */
   handler(): (req: http.IncomingMessage, res: http.ServerResponse) => void {
@@ -146,6 +156,18 @@ export class TurnDoor {
       const slot = this.slots.get(String(req.headers.authorization ?? '').replace(/^Bearer /, ''));
       if (!slot) { req.resume(); send(401, { text: 'unknown faction token', isError: true }); return; }
       const path = (req.url ?? '').split('?')[0];
+      // A team: anything it sends says it is still there (its keepalive), and `orewar wait` and `orewar ping` are its own.
+      const seat = slot.seat;
+      seat?.heard();
+      if (seat && req.method === 'POST' && path === '/ping') { req.resume(); send(200, { text: seat.ping() }); return; }
+      if (seat && req.method === 'POST' && path === '/wait') {
+        const gone = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+        readBody(req, 4096).then(
+          (body) => (body === null ? send(400, { text: 'the request was not JSON, or too large', isError: true }) : seat.wait(body as WaitRequest, gone.signal).then((r) => send(200, r))),
+        ).catch((e) => send(500, { text: `game error: ${(e as Error).message}`, isError: true }));
+        return;
+      }
       if (req.method === 'GET' && path === '/tools') { req.resume(); send(200, { tools: slot.defs() }); return; }
       if (req.method === 'GET' && path === '/practice') { req.resume(); send(200, { rules: slot.practiceRules ?? {} }); return; }
       if (req.method === 'GET' && path === '/rules') { req.resume(); send(200, { text: slot.rulebook || 'The rules arrive with your first wake-up.' }); return; }
@@ -168,3 +190,20 @@ export class TurnDoor {
 
 /** A footer's text as it ends an answer: nothing when there is none, or it has nothing to say this time. */
 const footerText = (footer: (() => string) | null): string => { const t = footer?.() ?? ''; return t ? `\n\n${t}` : ''; };
+
+/** A small JSON body, as an object; null if it is not one or is over `max` bytes. An empty body is {}. */
+function readBody(req: http.IncomingMessage, max: number): Promise<Record<string, unknown> | null> {
+  return new Promise((ok) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => { size += c.length; if (size <= max) chunks.push(c); });
+    req.on('error', () => ok(null));
+    req.on('end', () => {
+      if (size > max) return ok(null);
+      try {
+        const v: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        ok(typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : null);
+      } catch { ok(null); }
+    });
+  });
+}

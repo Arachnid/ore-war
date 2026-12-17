@@ -9,8 +9,15 @@ import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 
 /** `gateway`: a model, called through the server's AI Gateway. `scripted`: the built-in baseline. `devbox`: an agent
- *  in its own dev box (OpenCode), playing through the `orewar` command line. */
-export type AdapterName = 'gateway' | 'scripted' | 'devbox';
+ *  in its own dev box (OpenCode), playing through the `orewar` command line. `team`: a person and the agent they
+ *  bring, playing from their own machine through the same command line (`orewar wait`; src/harness/team.ts). */
+export type AdapterName = 'gateway' | 'scripted' | 'devbox' | 'team';
+/** The faction model of a team's side, in the replay and wherever a model is named: a team's model is its own
+ *  business, and the game sees only the team. */
+export const TEAM = 'team';
+/** A team's faction: the token its `orewar` commands reach the door with, as the hosted app passes them on (a hash
+ *  of the team's own token, which never comes here). Filled in by the hosted app, never by a caller. */
+export interface TeamRef { token: string }
 /** Where a dev-box faction's harness is, the token its `orewar` commands carry, and its setup (read from the
  *  player's repository at the commit it starts from). Filled in by the hosted app, never by a caller. */
 export interface DevBoxRef {
@@ -50,6 +57,8 @@ export interface FactionRequest {
   vision?: boolean; effort?: string;
   /** Only for adapter "devbox". */
   box?: DevBoxRef;
+  /** Only for adapter "team". */
+  team?: TeamRef;
 }
 /** The commentator for a match: a model called through the gateway, as a faction's is, with what it may use. */
 export interface CommentaryRequest {

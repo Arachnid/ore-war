@@ -5,12 +5,14 @@
 //                  viewer at `/m/<id>?frame=small` in a frame; with any other query (`?frame=`, `?shots=`, `?cut=`...)
 //                  the viewer itself. A bare `?t=` is the match page, at that moment. Their own files are linked
 //                  relative to them, so `/m/<file>` is `/<file>`;
+//   `/c/<code>`    a challenge between two teams (challenge.html);
 //   `/`            the standings, unless the address names something to view (`?match=`, `?replay=`, `?live=`): then the viewer;
 //   `/index.html`  the viewer, as its links without a match id expect;
 //   `/admin/<page>` the admin page built as `admin-<page>.html` (behind Cloudflare Access with /admin); its own files are
 //                  linked relative to it, so `/admin/<file>` is `/<file>`.
 // Everything else is a file's own path. The old query addresses of pages redirect to these: `movedTo`.
 import { movedPage, tournamentOf } from '../../src/pages';
+import { CHALLENGE_CODE } from '../../src/server/api';
 
 export const MATCH_ID = /^[a-z0-9]{16}$/;
 const ADMIN_PAGE = /^[a-z]+\/?$/;
@@ -42,6 +44,11 @@ export function pagePath(path: string, query: URLSearchParams, viewer: string, h
     if (/^[a-z0-9]{16}\/(code|commit)\//.test(rest)) return '/code';
     if (!MATCH_ID.test(rest.replace(/\/$/, ''))) return `/${rest}`;
     return [...query.keys()].every((k) => k === 't') ? report : viewer;
+  }
+  // `/c/<code>`: a challenge's page (challenge.html), its own files linked relative to it as a match's are.
+  if (path.startsWith('/c/')) {
+    const rest = path.slice('/c/'.length);
+    return CHALLENGE_CODE.test(rest.replace(/\/$/, '')) ? '/challenge' : `/${rest}`;
   }
   if (path.startsWith('/admin/')) {
     const rest = path.slice('/admin/'.length);
