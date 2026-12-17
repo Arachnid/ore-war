@@ -10,6 +10,7 @@
 
 import { Analyst } from '../commentary/analyst';
 import { placesOf, standingsText, type Replay } from '../replay/format';
+import { stopText, trapText } from '../bot/srcmap';
 
 const ID = 0, KIND = 1, FACTION = 2, HP = 5, CHARGE = 6, ORE = 7, LINKED = 11, PROGRAM = 12, PARTS = 13, FIRMWARE = 14;
 /** Rows of a table in the summary, and of the economy curve. */
@@ -148,8 +149,12 @@ export class MatchRecord {
         const r = rowOf.get(id);
         if (r && !r[KIND] && !r[LINKED]) { unlinkedLogs++; if (firstUnlinked.length < 3) firstUnlinked.push(`tick ${t}, ${this.unit(id)}: ${clip(oneLine(text), 100)}`); }
       }
-      for (const [id, why] of rec.traps) if (mine(id)) {
-        const key = clip(oneLine(why), 120), x = traps.get(key) ?? { n: 0, first: t, units: new Set<number>() };
+      for (const [id, why, line, inCall] of rec.traps) if (mine(id)) {
+        // By program and by the line it stopped on, so that the agent knows where to look.
+        const prog = rowOf.get(id)?.[PROGRAM] ?? -1, file = this.replay.designs.find((d) => d.id === prog)?.origin?.path;
+        const at = line ? { line, inCall: !!inCall } : undefined;
+        const said = why === 'budget' ? `ran out of steps in that tick${at ? ` ${stopText(at, file)}` : ''}` : trapText(clip(oneLine(why), 120), at, file);
+        const key = `${prog >= 0 ? `${this.designName(prog)}: ` : ''}${said}`, x = traps.get(key) ?? { n: 0, first: t, units: new Set<number>() };
         x.n++; x.units.add(id); traps.set(key, x);
       }
       if (t) {
@@ -184,8 +189,7 @@ export class MatchRecord {
     // (review of 2026-12-15).
     const tr = [...traps.entries()].sort((a, b) => b[1].n - a[1].n);
     out.push(tr.length ? `Program runs cut short (trapped): ${tr.reduce((a, [, x]) => a + x.n, 0)} times. Each ended only that tick's run, and the program ran again the next tick, unless it says "stopped for good".` : 'None of your programs trapped.');
-    const said = (why: string) => (why === 'budget' ? 'budget: ran out of steps in that tick' : why);
-    for (const [why, x] of tr.slice(0, 5)) out.push(`  ${x.n}x from tick ${x.first} in ${plural(x.units.size, 'unit')}: ${said(why)}`);
+    for (const [why, x] of tr.slice(0, 5)) out.push(`  ${x.n}x from tick ${x.first} in ${plural(x.units.size, 'unit')}, ${why}`);
 
     const wakes = this.replay.wakes.filter((w) => w.faction === me), skipped = wakes.filter((w) => w.skipped);
     out.push('', `Your agent woke ${plural(wakes.length, 'time')}; ${skipped.length} of those failed (no answer, nothing done)${skipped.length ? `: ticks ${skipped.slice(0, 8).map((w) => w.tick).join(', ')}${skipped.length > 8 ? ', …' : ''}` : ''}.`);

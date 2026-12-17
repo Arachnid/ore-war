@@ -1,5 +1,6 @@
 import { PARTS, RULES, designCost, designCrystal, designStats, siegePct, siegeStart, txCost, type PartTable, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
+import { stopKey } from '../bot/srcmap';
 import { Rng } from './rng';
 import { DIRS, DIRS8, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, receiveOpen, type Tx, type Rx } from './radio';
@@ -31,6 +32,10 @@ interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
 /** A match's whole state at the start of a tick, from `Match.snapshot`. Opaque: hand it back to `Match.restore`.
  *  It shares unchanging data (programs, wreck memories) with the match it came from, so it is only good for a
  *  match with the same designs, in the same process. */
+/** A faction's linked bots' program runs of one design: how many ran, how many ran out of steps, and those by the
+ *  line they ran out on (stopKey) where it is known. */
+export interface Thinking { runs: number; out: number; at: Record<string, number> }
+
 export interface MatchSnapshot { readonly tick: number; readonly bytes: number; readonly data: unknown }
 interface SnapshotData {
   designs: number; tick: number; rng: number;
@@ -190,7 +195,7 @@ export class Match {
   /** Each faction's linked bots' program runs, by program name: how many ran, and how many of them ran out of steps.
    *  Running counts, like `combat`. Match jvy5527rkpzdigur: MiMo's army stood at GLM's base for 1,200 ticks without
    *  firing, every fighter out of steps each tick before its fire(), and nothing told the agent. */
-  thinking: Map<string, { runs: number; out: number }>[] = [];
+  thinking: Map<string, Thinking>[] = [];
   private tally(u: Unit, f: (c: Combat) => void): void {
     if (!u.linked) return;
     const by = (this.combat[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
@@ -424,12 +429,13 @@ export class Match {
       if (budget <= 0) { if (u.outOfSteps) u.outOfSteps = 0; continue; }
       const r = inst.runTick(budget);
       rec.steps.push([u.id, r.steps]);
-      if (r.trap) rec.traps.push([u.id, r.trap]);
+      if (r.trap) rec.traps.push(!r.at ? [u.id, r.trap] : r.at.inCall ? [u.id, r.trap, r.at.line, 1] : [u.id, r.trap, r.at.line]);
       if (r.trap === 'budget') u.outOfSteps = (u.outOfSteps ?? 0) + 1; else if (u.outOfSteps) u.outOfSteps = 0;
       if (u.kind === 'bot' && u.linked) {
         const by = (this.thinking[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
-        const c = by.get(name) ?? { runs: 0, out: 0 };
-        c.runs++; if (r.trap === 'budget') c.out++;
+        const c = by.get(name) ?? { runs: 0, out: 0, at: {} };
+        c.runs++;
+        if (r.trap === 'budget') { c.out++; if (r.at) { const k = stopKey(r.at); c.at[k] = (c.at[k] ?? 0) + 1; } }
         by.set(name, c);
       }
       this.draw(u, r.steps);

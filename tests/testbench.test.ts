@@ -55,9 +55,15 @@ describe('test bench', () => {
     expect(r.passed).toBe(true);
   });
   it('cuts off a test that loops forever', async () => {
-    const r = await runTest(`export function run(): void { world(10, 10); while (true) {} }`, await lib());
+    const r = await runTest(`export function run(): void {\n  world(10, 10);\n  while (true) {}\n}`, await lib());
     expect(r.passed).toBe(false);
-    expect(r.error).toMatch(/step budget/);
+    expect(r.error).toMatch(/step budget of [\d,]+ at line 3 /);
+  });
+  it('names the file and line a bot ran out of steps on, by its design', async () => {
+    const spin = `export function tick(): void {\n  let x = 0;\n  while (true) x++;\n}`;
+    const designs: BenchDesign[] = [{ name: 'tug', kind: 'bot', parts: BASIC, source: spin, wasm: await wasmOf(spin), origin: { path: 'bots/tug.ts' } }];
+    const r = await runTest(`export function run(): void { world(10, 10); spawn("tug", 0, 2, 2); step(2); }`, designs);
+    expect(r.output).toContainEqual(expect.stringMatching(/^\[unit \d+ tug t0\] ran out of steps at bots\/tug\.ts:3$/));
   });
   it('refuses to simulate past the tick limit', async () => {
     const r = await runTest(`export function run(): void { world(10, 10); step(100000); }`, await lib());
@@ -76,7 +82,8 @@ describe('test bench', () => {
     const text = r.output.join('\n');
     expect(text).toMatch(/7: 0/);
     expect(text).toMatch(/7: 1/);
-    expect(text).toMatch(/TRAP/);
+    expect(text).toMatch(/^\[unit \d+ talker t0\] 7: 0$/m); // log lines and traps name the design
+    expect(text).toMatch(/^\[unit \d+ crasher t\d\] trapped at line 1: /m);
     expect(text).toMatch(/done/);
     expect(text).toMatch(/5: 2/);
     expect(r.passed).toBe(true);

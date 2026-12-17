@@ -29,9 +29,17 @@ export interface GameMap {
   sites: { x: number; y: number }[];
 }
 
+/** A program run that stopped early: the unit, why ('budget': out of steps; 'trap: …'; 'stopped for good: …'), and,
+ *  when it is known, the line of the agent's source it stopped on and 1 if the steps ran out inside a call made on
+ *  that line (srcmap.ts StopAt). The line is reporting only: a re-run without the program's line table has none. */
+export type TrapRow = [id: number, why: string, line?: number, inCall?: 1];
+
 export interface Design {
   faction: number; name: string; kind: 'bot' | 'base';
   parts: Parts | null; source: string; wasm: Uint8Array;
+  /** The path of the file the source was read from, when it came from a repository (bots/tug.ts): what reports name
+   *  the lines its program stops on by. Reporting only. */
+  file?: string;
 }
 
 export interface Unit {
@@ -149,7 +157,7 @@ export interface TickRecord {
   chops?: number[][];
   ev: SimEvent[];
   logs: [number, string][];
-  traps: [number, string][];
+  traps: TrapRow[];
   steps: number[][];   // [id, steps]
 }
 

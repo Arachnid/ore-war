@@ -165,7 +165,7 @@ describe('test bench: misuse is reported, not crashed on', () => {
   it('reports a test that traps, and keeps the output it wrote first', async () => {
     const r = await test(`world(10, 10); print("before"); const a = new StaticArray<i32>(1); a[tickNow() + 5] = 1;`);
     expect(r.passed).toBe(false);
-    expect(r.error).toMatch(/^the test stopped: /);
+    expect(r.error).toMatch(/^the test stopped at line 1: /);
     expect(r.output).toEqual(['before']);
   });
 });

@@ -309,7 +309,7 @@ export class ToolExecutor {
     const { match, faction, recorder } = this.link!;
     const have = this.registered.get(d.name);
     if (have && have.design === d) return have.id; // a re-saved design is a new object
-    const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
+    const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm, ...(d.origin ? { file: d.origin.path } : {}) });
     recorder?.design(id, d.look, d.origin);
     this.registered.set(d.name, { id, design: d });
     const v = this.versions.get(d.name) ?? [];

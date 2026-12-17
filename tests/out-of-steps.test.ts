@@ -39,7 +39,7 @@ describe('a program that runs out of steps', () => {
     const x = burner.x;
     until(10);
     expect(burner.x).toBeGreaterThan(x);
-    expect(recs[5].traps).toContainEqual([burner.id, 'budget']);
+    expect(recs[5].traps).toContainEqual([burner.id, 'budget', 1]); // with the line it ran out on
   });
 
   it('shows to its base, ticks in a row, and not in the state hash', async () => {
@@ -59,11 +59,23 @@ describe('a program that runs out of steps', () => {
     until(60);
     const parts = observe(m, view, new Library(), { image: false }).parts!;
     const warn = parts.find((p) => p.key === 'warnings')?.text ?? '';
-    expect(warn).toMatch(/bots running \S+ ran out of steps on (\d+) of their \1 program runs since the last wake-up \(100%\); 1 of the 1 in contact did on their last run\. .*a fire\(\) at the end of tick\(\) never runs/);
+    expect(warn).toMatch(/bots running \S+ ran out of steps on (\d+) of their \1 program runs since the last wake-up \(100%\), most often at line 1 \(\1 times\); 1 of the 1 in contact did on their last run\. .*a fire\(\) at the end of tick\(\) never runs/);
     expect(warn.match(/ran out of steps/g)).toHaveLength(1); // the calm bot's program is not named
     // The next report counts only what came after this one.
     until(65);
     const next = observe(m, view, new Library(), { image: false }).parts!.find((p) => p.key === 'warnings')?.text ?? '';
     expect(next).not.toMatch(/ran out of steps/);
+  });
+
+  it('names the file and line its program ran out on most often, for the design and no single bot', async () => {
+    const { m, view, until, burner } = await scene();
+    until(20);
+    m.designs[burner.programDesign].file = 'bots/burner.ts';
+    observe(m, view, new Library(), { image: false });
+    until(40);
+    const warn = observe(m, view, new Library(), { image: false }).parts!.find((p) => p.key === 'warnings')?.text ?? '';
+    // Counted since the last wake-up only: 20 runs, every one on line 1.
+    expect(warn).toMatch(/ran out of steps on 20 of their 20 program runs since the last wake-up \(100%\), most often at bots\/burner\.ts:1 \(20 times\);/);
+    expect(warn).not.toMatch(/unit \d+|steps used/);
   });
 });

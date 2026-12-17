@@ -100,7 +100,18 @@ describe('the match record, read plainly', () => {
     const text = new MatchRecord({ ...replay, designs: [...replay.designs, again], ticks }, 0).summary();
     expect(text).toContain(`"${d.name.slice(0, 39)}${d.name.length > 40 ? '…' : ''}" v1: built`);
     expect(text).toMatch(/Program runs cut short \(trapped\): \d+ times\. Each ended only that tick's run, and the program ran again the next tick, unless it says "stopped for good"\./);
-    expect(text).toMatch(/: budget: ran out of steps in that tick$/m);
+    expect(text).toMatch(/, "[^"]+" v\d: ran out of steps in that tick$/m);
+  });
+
+  it('names the file and line a program stopped on, by the program the unit ran', () => {
+    const [id] = bots(replay, 0)[0];
+    const t = replay.ticks.findIndex((x) => x.units.some((u) => u[ID] === id));
+    const prog = replay.ticks[t].units.find((u) => u[ID] === id)![12];
+    const designs = replay.designs.map((d) => (d.id === prog ? { ...d, origin: { commit: 'abcdef1234', path: 'bots/tug.ts', blob: 'b' } } : d));
+    const ticks = replay.ticks.map((x, i) => (i === t ? { ...x, traps: [...x.traps, [id, 'budget', 84, 1], [id, 'trap: abort', 12]] as typeof x.traps } : x));
+    const text = new MatchRecord({ ...replay, designs, ticks }, 0).summary();
+    expect(text).toMatch(/^  1x from tick \d+ in 1 unit, "[^"]+": ran out of steps in that tick in a call at bots\/tug\.ts:84$/m);
+    expect(text).toMatch(/^  1x from tick \d+ in 1 unit, "[^"]+": trapped at bots\/tug\.ts:12: abort$/m);
   });
 });
 

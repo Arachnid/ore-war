@@ -775,7 +775,9 @@ export class Analyst {
       compare(per(want.tx, 0), per(got.tx, 0), 'radio sent', t);
       compare(per(want.touch, 0), per(got.touch, 0), 'touch packets sent', t);
       compare(per(want.shots, 0), per(got.shots, 0), 'shots fired', t);
-      compare(per([...want.logs, ...want.traps], 0), per([...got.logs, ...got.traps], 0), 'logs', t);
+      // A trap's line is reporting only, and a re-run may have no line table for the program: not a difference.
+      const stops = (r: TickRecord) => r.traps.map(([id, why]): [number, string] => [id, why]);
+      compare(per([...want.logs, ...stops(want)], 0), per([...got.logs, ...stops(got)], 0), 'logs', t);
       const evA = want.ev.map(json), evB = got.ev.map(json);
       want.ev.forEach((e, i) => { if (!evB.includes(evA[i])) { out.onlyRecord.push({ tick: t, ev: e }); if (e.id !== undefined) mark(e.id, 'events', t); } });
       got.ev.forEach((e, i) => { if (!evA.includes(evB[i])) { out.onlyRerun.push({ tick: t, ev: e }); if (e.id !== undefined) mark(e.id, 'events', t); } });

@@ -1,12 +1,14 @@
 import { HARNESS, RULES } from '../config';
 import { compileProgram, type CompileTarget } from '../bot/compile';
 import { BotInstance, type HostCalls } from '../bot/runtime';
+import { stopText, trapText } from '../bot/srcmap';
 import { declarations, type ApiFn } from '../bot/prelude';
 import { Match } from '../sim/sim';
 import type { Parts } from '../config';
 import type { TickRecord } from '../sim/types';
 
-export interface BenchDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array }
+/** `origin.path`: the file the source was read from, which trap lines are named by. */
+export interface BenchDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; origin?: { path: string } }
 export interface TestResult { passed: boolean; failures: string[]; output: string[]; error?: string }
 
 const f = (sig: string, doc: string, legacy = false): ApiFn => {
@@ -101,16 +103,22 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
     const d = designs.find((x) => x.name === name);
     if (!d) { fail(`no design named "${name}" in your library`); return -1; }
     if (d.kind !== kind) { fail(`design "${name}" is a ${d.kind} design`); return -1; }
-    const id = m.registerDesign({ ...d, faction });
+    const id = m.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm, ...(d.origin ? { file: d.origin.path } : {}) });
     registered.set(key, id);
     return id;
   };
   const record = (rec: TickRecord) => {
     for (const t of rec.tx) { let l = sent.get(t[0]); if (!l) sent.set(t[0], (l = [])); l.push(t); }
     for (const e of rec.ev) if (e.type === 'built') { let l = built.get(e.faction!); if (!l) built.set(e.faction!, (l = [])); l.push(e.id!); order.push(e.id!); }
-    for (const [id, text] of rec.logs) say(`[unit ${id} t${rec.t}] ${text}`);
-    for (const [id, why] of rec.traps) say(`[unit ${id} t${rec.t}] TRAP: ${why === 'budget' ? 'ran out of steps' : why}`);
+    // Each line names the unit's design, and a stop the line it stopped on: models could not tell which program a
+    // unit ran, nor where it ran out of steps (MiniMax M4 spent a 20-call wake-up guessing).
+    for (const [id, text] of rec.logs) say(`${label(id, rec.t)} ${text}`);
+    for (const [id, why, line, inCall] of rec.traps) say(`${label(id, rec.t)} ${trapText(why, line ? { line, inCall: !!inCall } : undefined, designOf(id)?.file)}`);
   };
+  /** The program each unit ran when last seen before a tick: one that died in the tick is still named. */
+  const ran = new Map<number, number>();
+  const designOf = (id: number) => { const p = match?.unit(id)?.programDesign ?? ran.get(id); return p === undefined ? undefined : match!.designs[p]; };
+  const label = (id: number, t: number) => { const d = designOf(id); return `[unit ${id}${d ? ` ${d.name}` : ''} t${t}]`; };
 
   const host = (inst: BotInstance): HostCalls => {
     const str = (p: number) => inst.readString(p);
@@ -192,6 +200,7 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         const m = need(); if (!m) return;
         for (let i = 0; i < n; i++) {
           if (++ticks > TEST_TICKS) throw new Error(`a test may simulate at most ${TEST_TICKS} ticks`);
+          for (const u of m.state.units) ran.set(u.id, u.programDesign);
           const rec = m.tick();
           record(rec);
           for (const s of rec.steps) botSteps += s[1];
@@ -219,8 +228,9 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   try {
     const inst = new BotInstance(compiled.wasm, host, 'run');
     const r = inst.runTick(TEST_STEPS);
-    if (r.trap === 'budget') error = `the test ran past its step budget of ${TEST_STEPS} (an endless loop?)`;
-    else if (r.trap) error = `the test stopped: ${r.trap.replace(/^trap: /, '')}`;
+    const where = r.at ? ` ${stopText(r.at)}` : '';
+    if (r.trap === 'budget') error = `the test ran past its step budget of ${TEST_STEPS}${where} (an endless loop?)`;
+    else if (r.trap) error = `the test stopped${where}: ${r.trap.replace(/^trap: /, '')}`;
   } catch (e) {
     error = (e as Error).message;
   }
