@@ -237,8 +237,9 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
       const began = Date.now();
       await page.evaluate('window.__cutStart()');
       await until('done', total + margin, `the cut is ${seconds(total)} long and had not ended ${seconds(margin)} after that; the recording was given up`);
-      await page.screencast.stop();
+      // How long the cut took to play: before the recorder closes its file, which on a busy machine takes seconds more.
       recordMs = Date.now() - began;
+      await page.screencast.stop();
     } else {
       const began = Date.now();
       if (parts > 1) log(`render: ${parts} browsers, each drawing a part of the cut`);

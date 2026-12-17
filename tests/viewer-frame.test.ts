@@ -114,6 +114,9 @@ describe('viewer, frame', () => {
     await page.evaluate(() => { const d = (window as any).__arena.director; d.director.seek(1); d.pass(60_000); });
     await expect.poll(() => page.evaluate(() => (window as any).__arena.director.director.state.done), SLOW).toBe(true);
     await expect.poll(() => page.locator('#cut-outro').isVisible(), SLOW).toBe(true);
+    // The card dims the map, not the captions or the controls: they are drawn over it.
+    expect(await page.evaluate(() => { const r = document.getElementById('cut-bar')!.getBoundingClientRect(); return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('#cut-bar'); })).toBe(true);
+    expect(await page.evaluate(() => { const z = (id: string) => Number(getComputedStyle(document.getElementById(id)!).zIndex); return z('cut-caption') > z('cut-outro'); })).toBe(true);
     await page.locator('#modes [data-mode="timeline"]').click();
     expect(await state(page)).toMatchObject({ mode: 'timeline', playing: false });
     expect(await page.locator('#cut-outro').isVisible()).toBe(false);
