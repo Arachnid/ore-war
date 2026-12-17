@@ -27,6 +27,30 @@ export const compatUrl = (account: string, gateway: string): string => `https://
  */
 export const viaCompat = (model: string): boolean => model.startsWith('custom-') || model.startsWith('anthropic/');
 
+/**
+ * The most output tokens a model may be asked for, where its own ceiling is too high to be safe here. The Worker asks
+ * for each answer whole (not streamed), and the provider gives up on a whole answer at about 600 s: Gemini 4 Neon thinks
+ * at length and then writes tool calls of 12K to 32K tokens at 36-80 a second, so every big call of its first match
+ * (dj46bmgluxaqpn6e, 2026-12-16) failed 500 after 626 s. The same call capped at 8,000 answered in 111 s; 16,000 is
+ * under 450 s at its slowest rate seen. A turn cut off at the cap is resumed by the harness (OpenCodeHarness).
+ */
+export const OUTPUT_CAPS: Readonly<Record<string, number>> = { 'google/gemini-4-neon': 16_000 };
+
+/** The request with its output ceiling held to the model's cap, if it has one (max_tokens or max_completion_tokens; set when neither is). */
+export function withOutputCap(body: Record<string, unknown>): Record<string, unknown> {
+  const cap = typeof body.model === 'string' ? OUTPUT_CAPS[body.model] : undefined;
+  if (cap === undefined) return body;
+  const out = { ...body };
+  let set = false;
+  for (const k of ['max_tokens', 'max_completion_tokens'] as const) {
+    if (out[k] === undefined || out[k] === null) continue;
+    set = true;
+    if (typeof out[k] !== 'number' || (out[k] as number) > cap) out[k] = cap;
+  }
+  if (!set) out.max_tokens = cap;
+  return out;
+}
+
 /** The gateway reads Anthropic's cache marks on a message's content parts, not on the message (where OpenCode puts
  *  them): a marked message's last part carries its mark instead. */
 export function withCacheMarksInParts(body: Record<string, unknown>): Record<string, unknown> {
@@ -149,7 +173,7 @@ async function aiCall(request: Request, env: AiEnv, fetcher: typeof fetch, count
   try { body = await request.json(); } catch { return answer(400, 'the body must be JSON'); }
   if (!isObject(body) || typeof body.model !== 'string' || !body.model) return answer(400, 'the body must name a model');
   // A caller that asks for a stream (a dev box's OpenCode always does) gets the whole answer as one event of one.
-  const { stream, stream_options: _so, ...whole } = body;
+  const { stream, stream_options: _so, ...whole } = withOutputCap(body);
   const metadata = metadataOf(request.headers.get('cf-aig-metadata'));
   if (viaCompat(body.model)) {
     // Asked for whole, like the binding, so a stream can be made of it and its usage read.
