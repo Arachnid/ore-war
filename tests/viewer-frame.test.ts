@@ -179,6 +179,18 @@ describe('viewer, frame', () => {
     await frame.evaluate(() => (window as any).__arena.controller.select(null));
     await page.keyboard.press('Escape');
     await expect.poll(() => page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'shrink').length), SLOW).toBe(2);
+    // In Highlights the cut chooses the bots it follows, so Esc shrinks even with one chosen.
+    await frame.locator('#modes [data-mode="commentary"]').click();
+    await frame.evaluate(() => { const a = (window as any).__arena; a.controller.select(a.model.units(a.controller.state.tick)[0].id); });
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'shrink').length), SLOW).toBe(3);
+    // Space plays and pauses the cut (not the match under it), and so does a toggle from the page around it.
+    const before = (await state(frame)).playing;
+    await page.keyboard.press(' ');
+    await expect.poll(() => state(frame).then((s) => s.playing), SLOW).toBe(!before);
+    expect((await state(frame)).mode).toBe('commentary');
+    await page.evaluate(() => (window as any).tell({ oreWar: 'toggle' }));
+    await expect.poll(() => state(frame).then((s) => s.playing), SLOW).toBe(before);
     // Junk and other shapes are not heard.
     await page.evaluate(() => { const t = (window as any).tell; t(null); t({ oreWar: 'goto', tick: 'x' }); t({ oreWar: 'layout', layout: 'huge' }); });
     await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
@@ -281,6 +293,20 @@ describe('viewer, frame', () => {
     await page.locator('#modes [data-mode="timeline"]').click();
     expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-score')!.parentElement!.id])).toEqual([false, 'stage', 'stage']);
     await page.close();
+  }, 120_000);
+
+  it('in a short narrow window, keeps the caption and the cut\'s controls on the screen: the map gives up the height', async () => {
+    for (const [width, height] of [[600, 520], [360, 520], [390, 844]]) {
+      const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width, height });
+      await ready(page);
+      await page.waitForFunction(() => !document.getElementById('cut-caption')!.hidden, undefined, { timeout: 30_000 });
+      expect(await page.evaluate(() => document.body.classList.contains('stacked'))).toBe(true);
+      const bar = (await page.locator('#cut-bar').boundingBox())!, caption = (await page.locator('#cut-caption').boundingBox())!;
+      expect(bar.y + bar.height, `${width}x${height}`).toBeLessThanOrEqual(height);
+      expect(caption.y + caption.height, `${width}x${height}`).toBeLessThanOrEqual(bar.y);
+      expect(await page.evaluate(() => document.documentElement.scrollHeight), `${width}x${height}`).toBeLessThanOrEqual(height);
+      await page.close();
+    }
   }, 120_000);
 
   it('on a phone, a tap opens the one-line cards and score to a second line with the other numbers, and another tap shuts them', async () => {

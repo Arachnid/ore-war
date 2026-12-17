@@ -16,7 +16,7 @@ import type { Replay } from '../replay/format';
 import { formText, tournamentText, type Form, type TournamentContext } from './form';
 import { arenaText, isEmptyContext, type ArenaContext } from './scouting';
 import type { Note, NotesFile } from './notes';
-import { SPECTATOR_RULE, botTable, engineFault, tally, type Tally } from './spectator';
+import { SPECTATOR_RULE, botTable, engineFault, firstBuilt, notBuiltYet, tally, type Tally } from './spectator';
 import { matchClock, nameBots, type BotNamer } from '../replay/bot-names';
 import { LINE_TIMING, SHOT_LIMITS, cutMs, lineMs, playMs, spoken, type CastMember, type Line, type ShotsFile, type Takeaway } from './shots';
 import { debriefWords, inDebrief } from './quotes';
@@ -264,6 +264,8 @@ export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, 
     takeaways.push({ faction: d.faction!, text });
   });
   const byId = new Map(notes.notes.map((n) => [n.id, n])), cold = coldOpen(shots);
+  // The shot that sets the scene talks about the sides' records and what changed in their code: not checked for bots not built yet.
+  const built = replay ? firstBuilt(replay) : null, setting = settingShot(shots), sides = replay?.header.factions.map((f) => f.name) ?? [];
   const raw = (input as { lines?: unknown })?.lines;
   if (!Array.isArray(raw)) return { lines, faults: [...faults, 'write_script needs "lines": a list of {shot, speaker, text, notes}'], takeaways };
   raw.forEach((l: unknown, i: number) => {
@@ -277,6 +279,8 @@ export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, 
     else if (d.text.length > SHOT_LIMITS.line) why.push(`text is ${d.text.length} characters; at most ${SHOT_LIMITS.line}`);
     else {
       const words = engineFault('text', d.text, units, ticks, counts); if (words) why.push(words);
+      const ahead = built && where >= 0 && where !== setting ? notBuiltYet(d.text, built, reach(shots.shots[where]), sides) : [];
+      if (ahead.length) why.push(ahead.join('; '));
       const stock = stockPhrase(d.text); if (stock) why.push(`"${stock}" is a stock line every broadcast uses (rule 6): say what is particular to this match instead`);
     }
     const ids = Array.isArray(d.notes) ? d.notes : null;

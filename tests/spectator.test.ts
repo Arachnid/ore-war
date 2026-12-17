@@ -1,6 +1,6 @@
 // Spectator words: tick numbers and unit ids are found in text people read; the id-to-name table for prompts.
 import { describe, expect, it } from 'vitest';
-import { botTable, engineFault, engineWords, tally, wrongCounts, type Tally } from '../src/commentary/spectator';
+import { botTable, engineFault, engineWords, firstBuilt, notBuiltYet, tally, wrongCounts, type Tally } from '../src/commentary/spectator';
 import type { Replay } from '../src/replay/format';
 
 const ids = new Set([64857, 5]);
@@ -74,6 +74,30 @@ describe('spectator words', () => {
         { units: [[1, 0, 1], [2, 0, 0], [3, 1, 0], [4, 0, 1]], ev: [{ type: 'flashed', id: 1, faction: 1, from: 0 }, { type: 'flashed', id: 4, faction: 1, from: 1 }] },
       ] } as unknown as Replay;
       expect(tally(replay)).toEqual({ bots: [[2, 1], [1, 2]], flips: [1] });
+    });
+  });
+
+  describe('bots named before any is built', () => {
+    // Side 1's jam bots come on the map at 0:50 (tick 500); its heavy design is never built; "fighter" is a role word.
+    const unit = (id: number, faction: number, design: number) => [id, 0, faction, 1, 1, 10, 0, 0, 0, 0, -1, 0, design, design, design];
+    const replay = {
+      designs: [{ id: 1, name: 'jam', kind: 'bot' }, { id: 2, name: 'heavy', kind: 'bot' }, { id: 3, name: 'Fighter', kind: 'bot' }, { id: 4, name: 'commander', kind: 'base' }],
+      ticks: Array.from({ length: 600 }, (_, t) => ({ t, units: t >= 500 ? [unit(7, 1, 1)] : [] })),
+    } as unknown as Replay;
+    const built = firstBuilt(replay), names = ['Astra', 'GLM'];
+    it('finds when each design\'s first bot came on the map', () => {
+      expect([...built]).toEqual([['jam', { tick: 500, faction: 1 }], ['heavy', { tick: Infinity, faction: -1 }]]);
+    });
+    it('flags bots named over a shot that ends before the first is built', () => {
+      expect(notBuiltYet('Watch those jammers by GLM\'s base.', built, 160, names)).toEqual([expect.stringMatching(/^"jammers": GLM's first jam bot comes on the map at 0:50, after this shot \(which ends at 0:16\)/)]);
+      expect(notBuiltYet('Two jam bots guard the gate.', built, 160, names)).toHaveLength(1);
+      expect(notBuiltYet('The heavies roll in.', built, 590, names)).toEqual([expect.stringMatching(/no heavy bot is ever built/)]);
+    });
+    it('lets them be named once built, as a plan or a design, and leaves plain words and role names alone', () => {
+      expect(notBuiltYet('Watch those jammers by GLM\'s base.', built, 480, names)).toEqual([]); // being built as the shot ends
+      expect(notBuiltYet('Two lines changed in its jammers.', built, 160, names)).toEqual([]);
+      expect(notBuiltYet('GLM will send jammers later.', built, 160, names)).toEqual([]);
+      expect(notBuiltYet('Heavy fire from the base. The jam on the channel. Fighter Charlie falls.', built, 160, names)).toEqual([]);
     });
   });
 });

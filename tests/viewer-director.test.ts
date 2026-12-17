@@ -292,10 +292,17 @@ describe('viewer, director', () => {
     await frames();
     expect(await arena('c.state.camera')).toMatchObject({ x: 3, y: 4, zoom: 5 });
 
-    // The scrubber goes to the start of a shot, paused as it was.
-    const scrubTo = (shot: number) => page.locator('#cut-scrub').evaluate((el: HTMLInputElement, v) => { el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); }, shot);
-    expect(await page.locator('#cut-scrub').evaluate((el: HTMLInputElement) => [el.min, el.max, el.value])).toEqual(['0', '2', '0']);
-    await scrubTo(1);
+    // The scrubber runs over the whole cut in milliseconds, with the shots' starts marked; it goes to any moment, paused as it was.
+    const scrubTo = (ms: number) => page.locator('#cut-scrub').evaluate((el: HTMLInputElement, v) => { el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); }, ms);
+    expect(await page.locator('#cut-scrub').evaluate((el: HTMLInputElement) => [el.min, el.max, Math.round(Number(el.value))])).toEqual(['0', String(total), Math.round(paused.ms)]);
+    expect(await page.locator('#cut-shot-starts option').evaluateAll((os) => os.map((o) => Number((o as HTMLOptionElement).value)))).toEqual(at.starts);
+    // Inside a shot: the moment asked for, not the shot's start.
+    const inside = Math.round((at.starts[1] + at.starts[2]) / 2);
+    await scrubTo(inside);
+    await frames();
+    expect(await arena('({ shot: d.director.state.shot, ms: d.director.state.ms, playing: d.director.playing })')).toEqual({ shot: 1, ms: inside, playing: false });
+    expect(await page.locator('#cut-scrub').evaluate((el: HTMLInputElement) => Number(el.value))).toBe(inside);
+    await scrubTo(at.starts[1]);
     await frames();
     expect(await arena('({ ...d.director.state, camera: 0, notes: 0 })')).toMatchObject({ phase: 'shot', shot: 1, ms: at.starts[1], playing: false, tick: 300 });
     expect(await arena('({ tick: c.state.tick, view: c.state.view, selected: c.state.selected, inspector: c.state.inspector, playing: c.state.playing, zoom: c.state.camera.zoom })'))
@@ -305,11 +312,11 @@ describe('viewer, director', () => {
     // The unit is chosen and its inspector open, for the Timeline view; the Commentary view keeps them off the map.
     expect(await page.locator('#inspector').isVisible()).toBe(false);
     expect(await page.locator('#panel h2').getAttribute('data-unit')).toBe(String(mover.id));
-    await scrubTo(2);
+    await scrubTo(at.starts[2]);
     await frames();
     expect(await arena('({ tick: c.state.tick, view: c.state.view, selected: c.state.selected, inspector: c.state.inspector, camera: c.state.camera })'))
       .toEqual({ tick: 100, view: 'truth', selected: null, inspector: false, camera: { x: 10.5, y: 8.5, zoom: 1.5, yaw: 0, tilt: 58 } });
-    expect(await page.locator('#cut-scrub').evaluate((el: HTMLInputElement) => el.value)).toBe('2');
+    expect(await page.locator('#cut-scrub').evaluate((el: HTMLInputElement) => Number(el.value))).toBe(at.starts[2]);
 
     // Play from there runs the shot's ticks; the scrubber works while playing, too.
     await page.locator('#cut-play').click();
