@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OpenCodeHarness, conversationSize } from '../src/devbox/opencode';
+import { OpenCodeHarness, conversationSize, proxyDropped } from '../src/devbox/opencode';
 
 /** Just enough of `opencode serve` (its v1 session API) to drive: `reply` answers each prompt. */
 function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ parts: unknown[]; error?: object; finish?: string } | 'fail'>) {
@@ -271,7 +271,7 @@ describe('a dropped connection to the box', () => {
    * An OpenCode whose turn request is dropped (the socket destroyed, as a deploy does) while the turn goes on in the box
    * for `workMs`. With `arrives` false the first prompt is dropped before the box records it.
    */
-  function droppingBox(workMs: number, arrives = true) {
+  function droppingBox(workMs: number, arrives = true, proxy = false) {
     const seen: { method: string; path: string; body?: any }[] = [];
     const messages: { info: { id: string; role: string }; parts: unknown[] }[] = [];
     let busyUntil = 0, posts = 0;
@@ -294,6 +294,8 @@ describe('a dropped connection to the box', () => {
               busyUntil = Date.now() + workMs;
               setTimeout(() => messages.push({ info: { id: `a${n}`, role: 'assistant' }, parts: [{ type: 'text', text: 'finished in the box' }] }), workMs);
             }
+            // Cloudflare's Containers proxy answers for the box when its connection closes.
+            if (proxy) { res.writeHead(500, { 'content-type': 'text/plain' }); return res.end('Error proxying request to container: Container port connection closed unexpectedly.'); }
             return req.socket.destroy();
           }
           const m = { info: { id: `a${messages.length}`, role: 'assistant' }, parts: [{ type: 'text', text: 'second try' }] };
@@ -318,6 +320,18 @@ describe('a dropped connection to the box', () => {
     const said = JSON.stringify(r.transcript);
     expect(said).toContain('finished in the box');
     expect(said).toMatch(/connection to the dev box dropped \(.*\); the turn went on in the box and was waited for/);
+  });
+
+  it('waits the same way when the Containers proxy answers 500 for a connection it lost', async () => {
+    const box = droppingBox(150, true, true);
+    const h = new OpenCodeHarness({ url: await box.listen(), directory: '/work', model: 'm', rejoin: quick });
+    const r = await h.turn('wake up', new AbortController().signal);
+    expect(r.error).toBeUndefined();
+    expect(box.seen.filter((x) => x.method === 'POST' && x.path === '/session/ses_1/message')).toHaveLength(1);
+    expect(JSON.stringify(r.transcript)).toContain('finished in the box');
+    expect(proxyDropped(Object.assign(new Error('OpenCode POST /session/x/message answered 500: Error proxying request to container: boom'), { status: 500 }))).toBe(true);
+    expect(proxyDropped(Object.assign(new Error('OpenCode POST /session/x/message answered 500: {"name":"UnknownError"}'), { status: 500 }))).toBe(false);
+    expect(proxyDropped(Object.assign(new Error('OpenCode POST /session/x/message answered 400: Error proxying request to container'), { status: 400 }))).toBe(false);
   });
 
   it('sends the report again when it never reached the box', async () => {
