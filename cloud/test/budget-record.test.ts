@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { E, get, post } from './helpers';
 
 describe('GET /api/matches/:id/budget', () => {
-  it('serves the record beside the replay, 404 when there is none, and refuses other methods', async () => {
+  it('serves the record beside the replay, nothing (204) when there is none, and refuses other methods', async () => {
     const id = 'budgetmatch00001';
-    expect((await get(`/api/matches/${id}/budget`)).status).toBe(404);
+    expect((await get(`/api/matches/${id}/budget`)).status).toBe(204);
     const record = { budget: { tokens: 1_000_000, ms: 3_600_000 }, wakes: [{ faction: 0, tick: 0, ms: 6542 }] };
     await E.REPLAYS.put(`replays/${id}.budget.json`, JSON.stringify(record));
     const r = await get(`/api/matches/${id}/budget`);

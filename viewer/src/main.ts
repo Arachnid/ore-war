@@ -292,7 +292,7 @@ async function watch(id: string): Promise<void> {
   } catch { /* the stream below says so if the server cannot be reached */ }
   if (info?.status === 'done' || info?.status === 'failed') {
     if (info.replayUrl) {
-      budgetAsked = fetch(`${matchPath(encodeURIComponent(id))}/budget`).then((r) => (r.ok ? r.json() : null), () => null).catch(() => null);
+      budgetAsked = fetch(`${matchPath(encodeURIComponent(id))}/budget`).then((r) => (r.status === 200 ? r.json() : null), () => null).catch(() => null);
       // A match with a commentary: its notes are loaded with it, and its cut is one press away (unless it is playing).
       const c = info.commentary;
       if (c?.notesUrl && !params.has('notes')) params.set('notes', notesPath(encodeURIComponent(id)));

@@ -280,10 +280,11 @@ async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Pr
 
 /** `GET /api/matches/:id/budget`: for a match recorded before replays kept each side's budgets (2026-12-17), what a
  *  one-off script rebuilt of them from the gateway's logs (viewer/src/budget.ts BudgetRecord), in R2 beside the
- *  replay. The replay itself is never re-written: its commentary names it by its digest. 404 when there is none. */
+ *  replay. The replay itself is never re-written: its commentary names it by its digest. 204 when there is none (most
+ *  matches: asked for every finished match, and not a broken link). */
 async function budgetRecord(env: Env, id: string): Promise<Response> {
   const object = await env.REPLAYS.get(budgetKeyOf(id));
-  if (!object) return fail(404, 'this match has no budget record');
+  if (!object) return new Response(null, { status: 204, headers: { 'cache-control': 'no-cache' } });
   return new Response(object.body, { headers: { 'content-type': 'application/json', 'content-length': String(object.size), etag: object.httpEtag, 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' } });
 }
 

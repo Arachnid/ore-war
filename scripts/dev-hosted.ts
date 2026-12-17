@@ -490,6 +490,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings().rated, m.info.id));
     // No player repositories here: no side has commits to list.
     if (action === '/agents' && method === 'GET') return json(res, 200, { agents: [] } satisfies AgentsPage);
+    // Matches here record their budgets in their replays: none has a budget record (cloud worker.ts budgetRecord).
+    if (action === '/budget' && method === 'GET') { res.writeHead(204); res.end(); return; }
     if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
     fail(res, action === undefined || ['/live', '/replay', '/notes', '/shots'].includes(action) ? 405 : 404, 'not found');
   }
