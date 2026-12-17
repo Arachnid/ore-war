@@ -118,6 +118,49 @@ describe('a challenge between two teams, on the hosted app', () => {
     const [a2, b2] = await Promise.all([aces.run('wait', '--next_wake', '200'), bees.run('wait', '--next_wake', '200')]);
     expect(a2.out, a2.notes).toMatch(/\(Turn 2\./);
     expect(b2.out, b2.notes).toMatch(/\(Turn 2\./);
+
+    // Aces' own viewer, from the private link: the match so far, only as Aces' side knows it.
+    const viewed = await aces.run('view');
+    const viewLink = /https?:\/\/\S+#[0-9a-f]{64}/.exec(viewed.out)![0];
+    expect(viewLink.startsWith(`${hosted.url}/c/${code}/team#`)).toBe(true);
+    const own = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    const asked: string[] = [];
+    own.on('request', (r) => asked.push(r.url()));
+    await own.goto(viewLink);
+    await own.waitForFunction(() => (window as unknown as { __arena?: { ready?: boolean } }).__arena?.ready === true, null, { timeout: 60_000 });
+    await own.waitForFunction(() => (window as unknown as { __arena: { model: { length: number } } }).__arena.model.length >= 200, null, { timeout: 60_000 });
+    const seen = await own.evaluate(`(() => {
+      const a = window.__arena, m = a.model, r = m.replay;
+      return {
+        view: a.controller.state.view, length: m.length,
+        theirDesigns: r.designs.filter((d) => d.faction === 1).map((d) => ({ name: d.name, source: d.source, wasm: d.wasm })),
+        ourDesigns: r.designs.filter((d) => d.faction === 0).map((d) => d.source.length > 0),
+        wakes: [...new Set(r.wakes.map((w) => w.faction))], cmds: [...new Set(r.cmds.flatMap((c) => c.commands.map((x) => x.faction)))],
+        hashes: r.hashes.length, mems: r.mems.length,
+        theirRows: r.ticks.flatMap((t) => t.units.filter((u) => u[2] === 1)),
+        clock: document.querySelector('.team-clock')?.textContent ?? '',
+        picker: document.getElementById('view').hidden,
+      };
+    })()`) as { view: number; length: number; theirDesigns: { name: string; source: string; wasm: string }[]; ourDesigns: boolean[]; wakes: number[]; cmds: number[]; hashes: number; mems: number; theirRows: number[][]; clock: string; picker: boolean };
+    expect(seen.view).toBe(0);
+    expect(seen.length).toBe(200);
+    expect(seen.picker).toBe(true);
+    expect(seen.ourDesigns.every(Boolean)).toBe(true);
+    for (const d of seen.theirDesigns) expect(d).toEqual({ name: '', source: '', wasm: '' });
+    expect(seen.wakes).toEqual([0]);
+    expect(seen.cmds.every((f) => f === 0)).toBe(true);
+    expect([seen.hashes, seen.mems]).toEqual([0, 0]);
+    for (const u of seen.theirRows) expect([u[6], u[7], u[8], u[11], u[14]]).toEqual([0, 0, 0, 0, 0]);
+    expect(seen.clock).toMatch(/^Turn 2 · your agent is awake · keepalive \d+:\d\d · your clock: \d+:\d\d left$/);
+    // The view switch is gone and stays gone: the key that steps through views does nothing.
+    await own.keyboard.press('v');
+    expect(await own.evaluate('window.__arena.controller.state.view')).toBe(0);
+    // The key never left the page: no request carried it in its address.
+    const key = viewLink.split('#')[1];
+    expect(asked.filter((u) => u.includes(key))).toEqual([]);
+    await own.screenshot({ path: join(work, 'team-view.png') });
+    // Watching is not acting: Aces' turn is still open, and its wait still holds it.
+    expect((await aces.run('ping')).out).toMatch(/^heard: your turn stays open/);
     const [a3, b3] = await Promise.all([aces.run('wait'), bees.run('wait')]);
     expect(a3.out).toMatch(/^The match is over after 250 ticks: (you won|you lost|a draw)\.$/);
     expect(b3.out).toMatch(/^The match is over after 250 ticks: (you won|you lost|a draw)\.$/);
@@ -145,6 +188,10 @@ describe('a challenge between two teams, on the hosted app', () => {
     // Neither team's token went anywhere but its own file: not into the replay, the saved files or the logs.
     const everything = [Buffer.from(bytes).toString('latin1'), JSON.stringify(replay), logs.join('\n'), ...readdirSync(join(work, 'hosted')).map((f) => readFileSync(join(work, 'hosted', f), 'latin1'))].join('\n');
     for (const t of [aces, bees]) expect(everything).not.toContain(t.file().token);
+    // The viewer saw the end too, and says where the whole match is.
+    await own.waitForFunction(() => /The match is over/.test(document.querySelector('.team-clock')?.textContent ?? ''), null, { timeout: 60_000 });
+    expect(await own.getAttribute('.team-clock a', 'href')).toBe(`/m/${id}`);
+    await own.context().close();
     await page.context().close();
     await report.context().close();
   }, 240_000);
