@@ -573,15 +573,41 @@ describe('tournaments', () => {
     expect((await page.locator('#hero').innerText()).replace(/\s+/g, ' ')).toMatch(/round 2 · playing now Kimi K3.1 Pro v GLM 5.3 Watch live/i);
     expect(await page.locator('#hero a').getAttribute('href')).toBe(`/m/${fakeId(200)}`);
     expect(await page.locator('#how').innerText()).toContain('The top 2 by wins meet in the final.');
-    expect((await page.locator('#bracket').innerText()).replace(/\s+/g, ' ')).toMatch(/^Final 1st v 2nd Expected /i);
+    expect((await page.locator('#bracket').innerText()).replace(/\s+/g, ' ')).toMatch(/^Final 1st seed 2nd seed Expected /i);
     expect(await page.locator('#standings-rows tr').count()).toBe(4);
     expect(await page.locator('#standings-rows tr').first().innerText()).not.toContain('entry order');
     const r2 = page.locator('#rounds > div').nth(1);
     expect(await r2.locator('.m').evaluateAll((els) => els.map((e) => e.className))).toEqual(['m live', 'm void', 'm soon']);
     expect(await r2.locator('.m.void').innerText()).toContain('Void: provider outage');
-    expect(await r2.locator('.m.soon').innerText()).toContain('Replay of a void match');
+    expect(await r2.locator('.m.soon').innerText()).toMatch(/Replay of a void match · Expected /);
+    // Every card in the rounds and the bracket is the same height, whether it names its sides or not.
+    expect(new Set(await page.locator('#rounds .m').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).size).toBe(1);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-tournament-open.png'), fullPage: true });
+  });
+
+  it('shows the bye in every Swiss round with an odd number of models, and when each game to come should start', async () => {
+    const [open] = cannedTournaments();
+    const extra = 'acme/odd-one-1';
+    // Five models: round 1 paired with Odd One sitting out, round 2 still to pair.
+    const r1 = open.games.filter((g) => g.stage === 'swiss' && g.round === 1);
+    api.tournaments = [{ ...open, config: { ...open.config, entrants: [...open.config.entrants, extra], rounds: 3 },
+      games: [r1[0], { ...r1[1], status: 'waiting', winner: null, matchId: null, started: null }, { ...r1[0], id: 'gbye', slot: 2, a: extra, b: null, status: 'done', winner: extra, matchId: null, note: 'Bye' }] }];
+    await page.goto(`${api.url}/tournaments/open-weights-cup/2026-12`);
+    await page.waitForSelector('#tournament:not([hidden])');
+    const rounds = page.locator('#rounds > div');
+    expect(await rounds.count()).toBe(3);
+    const text = async (i: number) => (await rounds.nth(i).locator('.m').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+    const [one, two, three] = [await text(0), await text(1), await text(2)];
+    expect(one[1]).toMatch(/^GLM 5.3 .+ Expected /);
+    expect(one[2]).toMatch(/Bye Sits out: counts as a win$/);
+    for (const later of [two, three]) {
+      expect(later).toHaveLength(3);
+      expect(later.at(-1)).toMatch(/^Bye Decided when round \d ends Sits out: counts as a win$/);
+    }
+    expect(new Set(await page.locator('#rounds .m').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))).size).toBe(1);
+    expect(errors).toEqual([]);
+    await page.locator('#rounds').screenshot({ path: join(root, 'out/app-tournament-byes.png') });
   });
 
   it('crowns the winner of a finished one, with the table in final places', async () => {

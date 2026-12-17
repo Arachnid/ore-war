@@ -61,26 +61,42 @@ export function placeText(place: number | null, shared = false): string {
 
 export type Name = (model: string) => string;
 
-/** One game as a card: its two sides, the winner ticked, and a line on what happened. Links to its match when it has one. */
-export function gameCard(g: TournamentGame, name: Name, seeds?: Map<string, number>): HTMLElement {
+/** One game as a card: its two sides, the winner ticked, and a line on what happened. Links to its match when it has one.
+ *  `at` is when a game still to come is expected to start (its slot in `upcoming`). Every card has the same shape, two
+ *  sides and one line, so the cards of a round line up whatever they hold. */
+export function gameCard(g: TournamentGame, name: Name, seeds?: Map<string, number>, at?: number): HTMLElement {
   const seed = (m: string | null) => (seeds && m && seeds.has(m) ? h('span', { class: 'seed' }, ` (${seeds.get(m)})`) : null);
   const side = (m: string | null) => {
     if (m === null) return h('div', { class: 'l' }, 'Bye');
     const done = g.status === 'done' || g.status === 'dropped';
-    const won = done && g.winner === m, lost = done && g.winner !== null && g.winner !== m;
+    const won = done && g.winner === m && g.b !== null, lost = done && g.winner !== null && g.winner !== m;
     return h('div', { class: won ? 'w' : lost ? 'l' : '' }, h('span', {}, won ? `✓ ${name(m)}` : name(m)), seed(m));
   };
   const why = g.note ?? (g.match?.void ? `Void · ${g.match.void}` : null);
-  const line = g.status === 'live' ? 'Playing now' : g.status === 'scheduled' ? g.note ?? 'Starting' : g.status === 'waiting' ? g.note ?? 'To come' : why ?? (g.match?.commentary ? 'Commentary' : g.match?.tagline ?? null);
-  const cls = `m ${g.status === 'void' ? 'void' : g.status === 'live' ? 'live' : g.status === 'waiting' || g.status === 'scheduled' ? 'soon' : ''}`.trim();
-  const body = [side(g.a), side(g.b), line ? h('small', {}, line) : null];
+  const expected = at ? `Expected ${whenText(at)}` : null;
+  const line = g.b === null ? 'Sits out: counts as a win'
+    : g.status === 'live' ? 'Playing now'
+    : g.status === 'scheduled' ? g.note ?? 'Starting'
+    : g.status === 'waiting' ? [g.note, expected].filter(Boolean).join(' · ') || 'To come'
+    : why ?? (g.match?.commentary ? 'Commentary' : g.match?.tagline ?? null);
+  const cls = `m ${g.status === 'void' ? 'void' : g.status === 'live' ? 'live' : g.status === 'waiting' || g.status === 'scheduled' ? 'soon' : ''}${g.b === null ? ' bye' : ''}`.trim();
+  const body = [side(g.a), side(g.b), h('small', { title: line ?? null }, line ?? '')];
   return g.matchId ? h('a', { class: cls, href: ROUTES.report(g.matchId) }, ...body) : h('div', { class: cls }, ...body);
 }
 
 /** A game still to be paired: its round, what decides its sides, and when it should start. */
 export function placeholderCard(s: Slot, name: Name): HTMLElement {
-  const sides = s.a !== null ? [h('div', {}, name(s.a)), h('div', {}, s.b === null ? 'Bye' : name(s.b))] : [h('div', { class: 'l' }, capital(s.pending ?? 'to be paired'))];
+  const vs = s.pending?.split(' v ');
+  const sides = s.a !== null ? [h('div', {}, name(s.a)), h('div', {}, s.b === null ? 'Bye' : name(s.b))]
+    : vs && vs.length === 2 ? vs.map((x) => h('div', { class: 'l' }, `${x} seed`))
+    : [h('div', { class: 'l' }, capital(s.pending ?? 'to be paired')), h('div', { class: 'l' })];
   return h('div', { class: 'm soon' }, ...sides, h('small', {}, `Expected ${whenText(s.at)}`));
+}
+
+/** The bye in a Swiss round not yet paired, when an odd number of models is left: who sits out is decided with the pairings. */
+export function byeCard(round: number): HTMLElement {
+  return h('div', { class: 'm soon bye' }, h('div', { class: 'l' }, 'Bye'), h('div', { class: 'l' }, round === 1 ? 'Decided when it starts' : `Decided when round ${round - 1} ends`),
+    h('small', {}, 'Sits out: counts as a win'));
 }
 
 /** A crown chip for one tournament won, linking to it: "Open Weights Cup Dec 2026". */
