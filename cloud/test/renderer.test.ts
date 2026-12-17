@@ -12,6 +12,8 @@ describe("the render service's way to the site", () => {
     expect((await at(`/api/matches/${made.id}/replay`)).status).toBe(200);
     expect((await at(`/api/matches/${made.id}/shots`)).status).toBe(404); // let through: this match has no cut
     expect((await at(`/api/matches/${made.id}/voice/s01-l01.mp3`)).status).toBe(404);
+    expect((await at(`/api/matches/${made.id}/voice/v1797461564702-s01-l01.mp3`)).status).toBe(404); // a voicing's own clip name
+    expect((await at(`/api/matches/${made.id}/voice/x-s01-l01.mp3`)).status).toBe(403);
     expect((await at('/api/players')).status).toBe(200); // the players' names, for the share card
     expect((await at('/api/players/x')).status).toBe(403);
     expect((await at('/api/ratings')).status).toBe(200); // the standings, for the card's places
