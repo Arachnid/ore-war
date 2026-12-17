@@ -2,7 +2,7 @@
 // them (src/harness/match.ts). One figure: the lower of the two shares, since whichever runs out first ends the
 // agent's turns. Live, the clock of an agent at work runs down while the playhead is at the newest tick.
 import type { AgentActivity } from '../../src/harness/live';
-import type { HeaderLine, WakeLine } from '../../src/replay/format';
+import type { HeaderLine, Replay, WakeLine } from '../../src/replay/format';
 
 /** Under this share left, the agent itself is warned (outside.ts): the card shows it in red too. */
 export const LOW_SHARE = 0.25;
@@ -51,4 +51,25 @@ const mins = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.f
 export function budgetTitle(b: BudgetLeft): string {
   const parts = [b.tokens !== null ? `${k(b.tokens)} tokens` : null, b.ms !== null ? `${mins(b.ms)} of time` : null].filter(Boolean);
   return `Agent budget left: ${parts.join(' and ')}. The figure is the lower share, ${b.limit}; when either runs out the agent is woken no more and its programs play on.`;
+}
+
+/**
+ * What a one-off script rebuilt for a match recorded before replays kept budgets (served at
+ * /api/matches/<id>/budget): the budgets the match had, and the time each wake-up took, measured from the model
+ * calls in the gateway's logs. `ms` 0: the match had no time budget (only tokens counted then).
+ */
+export interface BudgetRecord { budget: { tokens: number; ms: number }; wakes: { faction: number; tick: number; ms: number }[] }
+
+const count = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+
+/** Puts a budget record into a replay that has none of its own; a replay that has one, or a record that is not
+ *  one, is left as it was. */
+export function applyBudgetRecord(replay: Pick<Replay, 'header' | 'wakes'>, record: unknown): void {
+  if (replay.header.budget || !record || typeof record !== 'object') return;
+  const r = record as Partial<BudgetRecord>;
+  if (!r.budget || !count(r.budget.tokens) || !count(r.budget.ms) || !Array.isArray(r.wakes)) return;
+  const took = new Map<string, number>();
+  for (const w of r.wakes) if (w && count(w.faction) && count(w.tick) && count(w.ms)) took.set(`${w.faction}:${w.tick}`, w.ms);
+  replay.header.budget = { tokens: r.budget.tokens, ms: r.budget.ms };
+  for (const w of replay.wakes) { const ms = took.get(`${w.faction}:${w.tick}`); if (ms !== undefined && w.ms === undefined) w.ms = ms; }
 }

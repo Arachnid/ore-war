@@ -12,7 +12,7 @@ import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type Endpoint
 import { limitsOf, type Env, type Limits } from './env';
 import { MAX_SCHEDULED, enqueue, fixturesApi, runDueFixtures, type EarlyStart } from './fixtures';
 import { runTournaments, tournamentContextOf, tournamentsApi } from './tournaments';
-import { beforeMatchMs, commentaryInfo } from './room';
+import { beforeMatchMs, budgetKeyOf, commentaryInfo } from './room';
 import { turnBeforeMatch } from './devbox';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash, queuedAhead } from './busy';
@@ -276,6 +276,15 @@ async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Pr
       'cache-control': row.status === 'done' ? 'no-cache' : 'no-store',
     },
   });
+}
+
+/** `GET /api/matches/:id/budget`: for a match recorded before replays kept each side's budgets (2026-12-17), what a
+ *  one-off script rebuilt of them from the gateway's logs (viewer/src/budget.ts BudgetRecord), in R2 beside the
+ *  replay. The replay itself is never re-written: its commentary names it by its digest. 404 when there is none. */
+async function budgetRecord(env: Env, id: string): Promise<Response> {
+  const object = await env.REPLAYS.get(budgetKeyOf(id));
+  if (!object) return fail(404, 'this match has no budget record');
+  return new Response(object.body, { headers: { 'content-type': 'application/json', 'content-length': String(object.size), etag: object.httpEtag, 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' } });
 }
 
 /** A voiced line's clip (studio.ts). Its folder is stamped with the voicing, so a clip never changes: kept a year. */
@@ -750,7 +759,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/poster' && (method === 'GET' || method === 'HEAD')) return headless(method, await poster(request, env, id));
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
+  if (action === '/budget' && method === 'GET') return budgetRecord(env, id);
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/ratings', '/video', '/subtitles', '/poster', '/agents', '/budget'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 

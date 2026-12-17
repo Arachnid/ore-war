@@ -85,6 +85,8 @@ const FINALIZE_ATTEMPTS = 3;
 const FILE_MAX_CHARS = 4_000_000;   // far more than a notes or shots file within its format's bounds can hold
 
 export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
+/** A budget record rebuilt for a replay from before budgets were recorded (worker.ts budgetRecord) sits beside it. */
+export const budgetKeyOf = (id: string): string => `replays/${id}.budget.json`;
 /** The commentary's files sit beside the replay. */
 export const fileKeyOf = (id: string, what: 'notes' | 'shots'): string => `replays/${id}.${what}.json`;
 

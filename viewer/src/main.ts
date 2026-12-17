@@ -1,4 +1,5 @@
 import { parseReplay } from '../../src/replay/reader';
+import { applyBudgetRecord } from './budget';
 import { AgentPanel } from './agents';
 import { Controller } from './controller';
 import { GameSound } from './sound';
@@ -54,10 +55,18 @@ function askForFile(why: string): void {
   say(`${why} Choose a replay file (match-N.replay.gz) to watch it.`, input);
 }
 
+/** A finished hosted match's budget record, asked for alongside its replay (null: none, or not a hosted match). */
+let budgetAsked: Promise<unknown> | null = null;
+
 async function start(bytes: Uint8Array): Promise<void> {
   await named;
   let model: ReplayModel;
-  try { model = new ReplayModel(parseReplay(bytes)); } catch (e) { askForFile(`That file could not be read: ${(e as Error).message}.`); return; }
+  try {
+    const replay = parseReplay(bytes);
+    // A hosted match from before replays kept budgets: what was rebuilt of them, if anything (budget.ts).
+    if (!replay.header.budget && budgetAsked) applyBudgetRecord(replay, await budgetAsked);
+    model = new ReplayModel(replay);
+  } catch (e) { askForFile(`That file could not be read: ${(e as Error).message}.`); return; }
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
   await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes), undefined, null, bytes);
   // ?shots=<url> plays a cut of the match over the explorer (director-view.ts); scripts find it at __arena.director.
@@ -283,6 +292,7 @@ async function watch(id: string): Promise<void> {
   } catch { /* the stream below says so if the server cannot be reached */ }
   if (info?.status === 'done' || info?.status === 'failed') {
     if (info.replayUrl) {
+      budgetAsked = fetch(`${matchPath(encodeURIComponent(id))}/budget`).then((r) => (r.ok ? r.json() : null), () => null).catch(() => null);
       // A match with a commentary: its notes are loaded with it, and its cut is one press away (unless it is playing).
       const c = info.commentary;
       if (c?.notesUrl && !params.has('notes')) params.set('notes', notesPath(encodeURIComponent(id)));

@@ -7,7 +7,7 @@ import type { Agent } from '../src/harness/agent';
 import type { AgentActivity } from '../src/harness/live';
 import { runMatch } from '../src/harness/match';
 import type { HeaderLine, ReplayLine, WakeLine } from '../src/replay/format';
-import { LOW_SHARE, budgetLeft, budgetTitle, busyNow } from '../viewer/src/budget';
+import { LOW_SHARE, applyBudgetRecord, budgetLeft, budgetTitle, busyNow } from '../viewer/src/budget';
 
 const faultline = () => JSON.parse(readFileSync(join(__dirname, '../maps/faultline.json'), 'utf8'));
 const side = (name: string, make: () => Agent) => ({ name, model: 'test', prep: null, examples: true, makeAgent: make });
@@ -81,5 +81,29 @@ describe('busyNow', () => {
     expect(busyNow(a({ state: 'done' }), [], 11_000)).toBe(0);
     expect(busyNow(a({ paused: 'down' }), [], 11_000)).toBe(0);
     expect(busyNow(undefined, [], 11_000)).toBe(0);
+  });
+});
+
+describe('applyBudgetRecord', () => {
+  const replay = () => ({ header: {} as HeaderLine, wakes: [wake(0, 0, 300), wake(1, 0, 100), wake(0, 100, 300, 7)] });
+  it('puts the budgets and each wake-up\'s time into a replay that has none, keeping times it had', () => {
+    const r = replay();
+    applyBudgetRecord(r, { budget: { tokens: 1000, ms: 100_000 }, wakes: [{ faction: 0, tick: 0, ms: 10_000 }, { faction: 1, tick: 0, ms: 60_000 }, { faction: 0, tick: 100, ms: 9 }, { faction: 5, tick: 9, ms: 1 }] });
+    expect(r.header.budget).toEqual({ tokens: 1000, ms: 100_000 });
+    expect(r.wakes.map((w) => w.ms)).toEqual([10_000, 60_000, 7]);
+    expect(budgetLeft(r.header, r.wakes, 1, 0)).toMatchObject({ limit: 'time', ms: 40_000 });
+  });
+  it('leaves a replay with budgets of its own, and anything that is not a record, alone', () => {
+    const own = replay(); own.header.budget = { tokens: 5, ms: 5 };
+    applyBudgetRecord(own, { budget: { tokens: 1000, ms: 0 }, wakes: [{ faction: 0, tick: 0, ms: 1 }] });
+    expect(own.header.budget).toEqual({ tokens: 5, ms: 5 });
+    expect(own.wakes[0].ms).toBeUndefined();
+    for (const junk of [null, 'x', {}, { budget: { tokens: -1, ms: 0 }, wakes: [] }, { budget: { tokens: 1, ms: 0 } }]) {
+      const r = replay(); applyBudgetRecord(r, junk); expect(r.header.budget).toBeUndefined();
+    }
+  });
+  it('a record with no time budget shows tokens only', () => {
+    const r = replay(); applyBudgetRecord(r, { budget: { tokens: 1000, ms: 0 }, wakes: [] });
+    expect(budgetLeft(r.header, r.wakes, 0, 100)).toEqual({ share: 0.4, limit: 'tokens', tokens: 400, ms: null });
   });
 });
