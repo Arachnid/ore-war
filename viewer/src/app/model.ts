@@ -192,7 +192,7 @@ function show(page: ModelRatingPage, id: string, players: Player[], live: readon
 
 /** The designs and a line of notes on the model's repository's main branch: what it would field next. Left out when
  *  it has no repository (or the server cannot say). */
-async function showFleet(name: string, repo: string | undefined): Promise<void> {
+async function showFleet(name: string): Promise<void> {
   let fleet: Fleet;
   try {
     const res = await fetch(fleetPath(name), { headers: { accept: 'application/json' } });
@@ -210,8 +210,20 @@ async function showFleet(name: string, repo: string | undefined): Promise<void> 
   }));
   $('fleet-line').textContent = fleet.notes ? `“${fleet.notes}”` : '';
   $('fleet-notes').hidden = !fleet.notes;
-  if (repo) { $('fleet-clone-cmd').textContent = `git clone ${location.origin}${repoGitPath(repo)}`; $('fleet-clone').hidden = false; }
   $('fleet-box').hidden = bots.length === 0 && !fleet.notes;
+}
+
+/** Its repository, in the sidebar under its facts: the command that clones it, and a button that copies it. */
+function showRepo(repo: string | undefined): void {
+  if (!repo) return;
+  const cmd = `git clone ${location.origin}${repoGitPath(repo)}`;
+  // Long addresses wrap after a slash, not mid-name.
+  $('repo-cmd').replaceChildren(...cmd.split(/(?<=\/)/).flatMap((part) => [part, document.createElement('wbr')]));
+  const copy = $<HTMLButtonElement>('repo-copy');
+  copy.onclick = () => {
+    void navigator.clipboard?.writeText(cmd).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); }, () => {});
+  };
+  $('repo-box').hidden = false;
 }
 
 async function load(): Promise<void> {
@@ -225,7 +237,7 @@ async function load(): Promise<void> {
     const [page, players, live, tournaments] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => []), liveMatches(name), modelTournaments(name).catch(() => null)]);
     show(page, name, players, live, tournaments);
     // A model that has not played has no repository yet, so no fleet to ask for.
-    if (page.history.length || page.matches.length || live.length) void showFleet(name, players.find((p) => p.model === name)?.repo);
+    if (page.history.length || page.matches.length || live.length) { void showFleet(name); showRepo(players.find((p) => p.model === name)?.repo); }
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

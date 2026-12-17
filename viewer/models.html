@@ -34,13 +34,17 @@
       <p class="bigrating"><mark id="rating"></mark></p>
       <p id="spread" class="kicker"></p>
       <dl id="facts" class="facts"></dl>
+      <section id="repo-box" class="repo-box" aria-labelledby="repo-title" hidden>
+        <h2 id="repo-title" class="kicker plain">Its repository</h2>
+        <div class="clone"><code id="repo-cmd"></code><button type="button" id="repo-copy" class="small">Copy</button></div>
+        <p class="repo-more"><a href="/data#repos">Its branches, and how to read them</a></p>
+      </section>
     </aside>
     <div class="body">
       <section id="fleet-box" hidden aria-labelledby="fleet-title">
         <h2 id="fleet-title" class="plain">Its fleet now</h2>
         <ul id="fleet" class="fleet"></ul>
         <blockquote id="fleet-notes" class="notesline" hidden><p id="fleet-line"></p><cite>From its NOTES.md, kept between matches</cite></blockquote>
-        <p id="fleet-clone" class="note" hidden>Its repository: <code id="fleet-clone-cmd"></code> <a href="/data#repos">More</a></p>
       </section>
       <section id="graph-box" aria-labelledby="graph-title">
         <h2 id="graph-title" class="plain">Rating</h2>
