@@ -159,6 +159,9 @@ export interface TickRecord {
   logs: [number, string][];
   traps: TrapRow[];
   steps: number[][];   // [id, steps]
+  /** What each unit asked for and what came of it: [id, code, arg, detail] (src/sim/acts.ts). Kept only when the
+   *  match is told to (Match.recordActions): never in a live match. Left out when there are none. */
+  acts?: number[][];
 }
 
 /** `message` (build, reflash): bytes the base touch-sends the bot, in its touch inbox on the first tick its

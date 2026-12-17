@@ -64,6 +64,28 @@ function instantiate(wasm: Uint8Array, env: Record<string, unknown>, engine: Was
   return interpret(wasm, env);
 }
 
+/**
+ * A program run with a profiled build of it (src/bot/profile.ts), which charges the same steps at the same places and
+ * also says what they are for, so that steps can be counted by source line. Only the built-in engine runs one.
+ */
+export interface ProfiledRun {
+  /** The profiled build, run in place of the program. */
+  wasm: Uint8Array;
+  /** Its exports, once it has started. */
+  attach(exports: Record<string, unknown>): void;
+  /** `n` steps for what `id` says (meter.ts ProfileBuild), in a run. */
+  count(n: number, id: number): void;
+  /** `n` steps charged by a host call, in a run. */
+  charge(n: number): void;
+  begin(): void;
+  end(steps: number, budget: number, trap?: string): void;
+}
+/** Gives the profiled run of a program, or null to run it as it is. */
+export type Profiler = (wasm: Uint8Array, host: HostCalls) => ProfiledRun | null;
+let profiler: Profiler | null = null;
+/** Profile programs started from now on, as `p` says (null: none); returns the profiler it replaces. */
+export function setProfiler(p: Profiler | null): Profiler | null { const old = profiler; profiler = p; return old; }
+
 export interface InstanceOptions {
   /** Steps one call into the program may spend, counting library code, before it is stopped for good. */
   runawaySteps?: number;
@@ -93,6 +115,7 @@ export class BotInstance {
   private over: Error | number[] | null = null;
   private cap: number;
   private exports: Record<string, any> = {};
+  private prof: ProfiledRun | null = null;
   /** The engine this program runs on: `native` or `interp`. */
   readonly engine: 'native' | 'interp';
 
@@ -101,6 +124,7 @@ export class BotInstance {
     const engine = opts.engine ?? defaultEngine;
     this.engine = engine === 'native' || (engine === 'auto' && canCompileWasm()) ? 'native' : 'interp';
     const host = makeHost(this);
+    const prof = (this.prof = this.engine === 'native' && profiler ? profiler(wasm, host) : null);
     const count = (n: number): number => {
       const k = n > 0 ? n : 1;
       this.all += k;
@@ -109,6 +133,22 @@ export class BotInstance {
     };
     const env = new Proxy({} as Record<string, unknown>, {
       get: (_t, k: string) => {
+        // A profiled build's meters take what the steps are for; a normal run's are left as they were, as fast.
+        if (k === '__meter' && prof) return (n: number, id: number) => {
+          if (n === DEPTH_SIGNAL) throw new DepthExceeded();
+          const c = count(n);
+          if (!this.counting) return;
+          this.steps += c;
+          prof.count(c, id);
+          if (this.steps > this.limit) throw new BudgetExceeded();
+        };
+        if (k === '__meterSoft' && prof) return (n: number, id: number) => {
+          const c = count(n);
+          if (!this.counting) return;
+          this.steps += c;
+          prof.count(c, id);
+          if (this.steps > this.limit && !this.over) this.over = this.here();
+        };
         if (k === '__meter') return (n: number) => {
           if (n === DEPTH_SIGNAL) throw new DepthExceeded();
           const c = count(n);
@@ -129,7 +169,8 @@ export class BotInstance {
     });
     this.limit = START_BUDGET;
     try {
-      this.exports = instantiate(wasm, env, this.engine);
+      this.exports = instantiate(prof ? prof.wasm : wasm, env, this.engine);
+      prof?.attach(this.exports);
     } catch (e) {
       this.dead = `start-up code failed: ${why(e)}`;
       this.deadAt = this.stopAt(e, null);
@@ -156,6 +197,7 @@ export class BotInstance {
   /** Charge extra steps from a host call (for example path-finding). */
   charge(n: number): void {
     this.steps += n;
+    if (this.prof && this.counting) this.prof.charge(n);
     if (this.steps > this.limit && this.counting && !this.over) this.over = this.here();
   }
 
@@ -175,7 +217,7 @@ export class BotInstance {
   /** The agent's line a run stopped on, from where it was when its steps ran out in a call (`over`) or where it
    *  threw; undefined if no line is known. */
   private stopAt(thrown: unknown, over: Error | number[] | null): StopAt | undefined {
-    const t = linesOf(this.wasm);
+    const t = linesOf(this.prof?.wasm ?? this.wasm);
     if (!t) return undefined;
     const line = firstLine(t, Array.isArray(over) ? over : this.places(over ?? thrown));
     return line ? (over ? { line, inCall: true } : { line }) : undefined;
@@ -194,6 +236,7 @@ export class BotInstance {
     this.steps = 0;
     this.over = null;
     this.enter();
+    this.prof?.begin();
     let trap: string | undefined, at: StopAt | undefined;
     try {
       this.exports[this.entry](...args);
@@ -205,6 +248,7 @@ export class BotInstance {
       at = this.stopAt(e, e instanceof BudgetExceeded ? this.over : null);
     }
     const used = this.steps;
+    this.prof?.end(used, budget, trap);
     this.debt = Math.max(0, used - this.limit);
     // Free what the tick left unreachable. Not charged.
     if (!this.dead) this.uncharged(() => { this.exports.__collect?.(); });

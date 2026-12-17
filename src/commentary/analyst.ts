@@ -20,6 +20,7 @@ import { dist2, lineOfSight } from '../sim/geometry';
 import { stateHash } from '../sim/hash';
 import { loadMap } from '../sim/map';
 import { Match } from '../sim/sim';
+import { stopText } from '../bot/srcmap';
 import type { Command, SimEvent, TickRecord } from '../sim/types';
 
 /** Every bound on an answer, in one place. */
@@ -46,7 +47,9 @@ export const LIMITS = {
   rerun: 100, rerunMax: 300, removals: 16,
 } as const;
 
-export const EVENT_TYPES = ['built', 'died', 'eliminated', 'conceded', 'flashed', 'delivered', 'studied', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
+export const EVENT_TYPES = ['built', 'died', 'eliminated', 'conceded', 'flashed', 'delivered', 'studied', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact', 'radio'] as const;
+/** Types left out of a list when none is asked for: there are many of them. */
+const MANY = new Set(['log', 'shot', 'radio']);
 
 type Args = Record<string, unknown>;
 /** A fault in the question: becomes an "error: " answer. */
@@ -79,7 +82,7 @@ interface Info {
   id: number; kind: 'bot' | 'base'; first: number; last: number; faction: number; parts: number;
   built?: number; end?: { tick: number; how: string }; hauled?: { tick: number; by: number };
 }
-interface Ev { t: number; type: string; factions: number[]; units: number[]; text: string }
+export interface Ev { t: number; type: string; factions: number[]; units: number[]; text: string }
 
 /** A transmission or touch packet to leave out of a counterfactual: what unit `sender` sent at `tick`. With a
  *  channel, only its radio word on that channel; with a kind, only that kind; otherwise everything it sent then. */
@@ -370,7 +373,8 @@ export class Analyst {
         out.push({ t, type: e.type, factions, units: e.id === undefined ? [] : [e.id], text });
       }
       for (const [from, to, dmg] of rec.shots) out.push({ t, type: 'shot', factions: [this.factionAt(t, from), this.factionAt(t, to)].filter((x): x is number => x !== undefined), units: [from, to], text: `${this.label(from, t)} shot ${this.label(to, t)} for ${dmg}` });
-      for (const [id, why] of rec.traps) out.push({ t, type: 'trap', factions: [this.factionAt(t, id) ?? -1], units: [id], text: `the program of ${this.label(id, t)} stopped: ${oneLine(why)}` });
+      for (const [id, why, line, inCall] of rec.traps) out.push({ t, type: 'trap', factions: [this.factionAt(t, id) ?? -1], units: [id], text: `the program of ${this.label(id, t)} stopped: ${oneLine(why)}${line ? ` ${stopText({ line, inCall: !!inCall }, this.fileOf(id, t))}` : ''}` });
+      for (const [from, ch, w] of rec.tx) out.push({ t, type: 'radio', factions: [this.factionAt(t, from) ?? -1], units: [from], text: `${this.label(from, t)} sent ${word(w)} on channel ${ch}` });
       for (const [id, text] of rec.logs) out.push({ t, type: 'log', factions: [this.factionAt(t, id) ?? -1], units: [id], text: `${this.label(id, t)} logged: ${oneLine(text)}` });
       for (; ci < contacts.length && contacts[ci].t === t; ci++) out.push(contacts[ci]);
     });
@@ -386,19 +390,35 @@ export class Analyst {
     return e.type === 'wake' || e.type === 'command' || e.type === 'studied' ? e.factions[0] === v : e.factions.includes(v);
   }
 
+  /** The file a unit's program was read from at tick `t`, when it came from a repository. */
+  private fileOf(id: number, t: number): string | undefined {
+    const prog = this.row(t, id)?.[PROGRAM] ?? this.row(t - 1, id)?.[PROGRAM];
+    return prog === undefined ? undefined : this.replay.designs.find((d) => d.id === prog)?.origin?.path;
+  }
+
+  /** The events `events` lists, as data: in a range of ticks, of the types asked for, involving a faction, a unit
+   *  or any of `units`, and with `text` in them (any case). Throws Bad on a bad argument. */
+  eventList(a: Args, units?: ReadonlySet<number>): { rows: Ev[]; from: number; to: number; given?: string[] } {
+    const [from, to] = this.range(a);
+    const given = a.type === undefined || a.type === null ? undefined : (Array.isArray(a.type) ? a.type : [a.type]).map(String);
+    for (const t of given ?? []) if (!(EVENT_TYPES as readonly string[]).includes(t)) throw new Bad(`there is no event type "${clip(t, 40)}". Types: ${EVENT_TYPES.join(', ')}`);
+    const faction = this.factionArg(a), unit = this.unitArg(a, 'unit', false);
+    const text = typeof a.text === 'string' && a.text ? a.text.toLowerCase() : undefined;
+    const types = new Set(given ?? (text ? EVENT_TYPES : EVENT_TYPES.filter((t) => !MANY.has(t))));
+    const rows = this.allEvents().filter((e) => e.t >= from && e.t <= to && types.has(e.type) && this.seen(e) && (faction === undefined || e.factions.includes(faction))
+      && (unit === undefined || e.units.includes(unit)) && (!units || e.units.some((u) => units.has(u))) && (!text || e.text.toLowerCase().includes(text)));
+    return { rows, from, to, given };
+  }
+
   /** What happened in a range of ticks, oldest first. `type`: one of EVENT_TYPES or a list of them (left out:
-   *  all but logs and shots, which are many); `faction`, `unit`: only what involved them. Paged by `from`. */
+   *  all but logs, shots and radio, which are many); `faction`, `unit`: only what involved them; `text`: only those
+   *  that say it (then of every type unless asked). Paged by `from`. */
   events(a: Args = {}): string {
     return this.answer(() => {
-      const [from, to] = this.range(a);
-      const given = a.type === undefined || a.type === null ? undefined : (Array.isArray(a.type) ? a.type : [a.type]).map(String);
-      for (const t of given ?? []) if (!(EVENT_TYPES as readonly string[]).includes(t)) throw new Bad(`there is no event type "${clip(t, 40)}". Types: ${EVENT_TYPES.join(', ')}`);
-      const faction = this.factionArg(a), unit = this.unitArg(a, 'unit', false);
-      const types = new Set(given ?? EVENT_TYPES.filter((t) => t !== 'log' && t !== 'shot'));
-      const rows = this.allEvents().filter((e) => e.t >= from && e.t <= to && types.has(e.type) && this.seen(e) && (faction === undefined || e.factions.includes(faction)) && (unit === undefined || e.units.includes(unit)))
-        .map((e) => `tick ${e.t} [${e.type}] ${e.text}`);
-      const what = [given ? `of type ${given.join(', ')}` : 'of every type but log and shot', ...(faction === undefined ? [] : [`involving ${this.fname(faction)}`]), ...(unit === undefined ? [] : [`involving ${this.label(unit)}`])].join(', ');
-      return this.page(`Events in ticks ${from} to ${to}, ${what}: ${rows.length}.`, rows, a, 'None.');
+      const { rows, from, to, given } = this.eventList(a);
+      const faction = this.factionArg(a), unit = this.unitArg(a, 'unit', false), text = typeof a.text === 'string' && a.text ? a.text : undefined;
+      const what = [given ? `of type ${given.join(', ')}` : text ? 'of every type' : 'of every type but log, shot and radio', ...(faction === undefined ? [] : [`involving ${this.fname(faction)}`]), ...(unit === undefined ? [] : [`involving ${this.label(unit)}`]), ...(text ? [`saying "${clip(text, 40)}"`] : [])].join(', ');
+      return this.page(`Events in ticks ${from} to ${to}, ${what}: ${rows.length}.`, rows.map((e) => `tick ${e.t} [${e.type}] ${e.text}`), a, 'None.');
     });
   }
 
@@ -463,7 +483,7 @@ export class Analyst {
         for (const x of rec.rx) if (x[0] === id) heard++;
         for (const x of rec.touch) { if (x[0] === id) tSent++; if (x[1] === id) tGot++; }
         for (const l of rec.logs) if (l[0] === id) logs++;
-        for (const x of rec.traps) if (x[0] === id) traps.push(`tick ${t}: ${clip(oneLine(x[1]), 100)}`);
+        for (const x of rec.traps) if (x[0] === id) traps.push(`tick ${t}: ${clip(oneLine(x[1]), 100)}${x[2] ? ` ${stopText({ line: x[2], inCall: !!x[3] }, this.fileOf(id, t))}` : ''}`);
       }
       const ids = (s: Set<number>) => clip([...s].map((x) => this.label(x)).join(', '), 160);
       out.push(`Damage: hit points ${a0[HP]} at tick ${from}, ${z[HP]} at tick ${to}. Took ${took} in ${plural(tookN, 'shot')}${tookN ? ` (first at tick ${firstHit}; from ${ids(by)})` : ''}; dealt ${dealt} in ${plural(dealtN, 'shot')}${dealtN ? ` (at ${ids(at)})` : ''}.`);
@@ -881,7 +901,7 @@ function tool(name: string, description: string, schema: ReturnType<typeof obj>,
  *  answer its call with `run(analyst, input)`. */
 export const ANALYST_TOOLS: AnalystTool[] = [
   tool('match_summary', 'The match at a glance: factions and models, result, length, how many of each kind of event, each faction\'s economy over time (bots, ore, crystal, base hit points), first contacts, designs. Start here.', obj({}), (x, a) => x.summary(a)),
-  tool('list_events', `What happened in a range of ticks, oldest first. Types: ${EVENT_TYPES.join(', ')}. Without a type, all but log and shot.`,
+  tool('list_events', `What happened in a range of ticks, oldest first. Types: ${EVENT_TYPES.join(', ')}. Without a type, all but log, shot and radio.`,
     obj({ from_tick: FROM_TICK, to_tick: TO_TICK, type: { type: ['string', 'array'], items: { type: 'string', enum: EVENT_TYPES }, description: 'One type, or a list of types.' }, faction: A_FACTION, unit: A_UNIT, from: FROM }), (x, a) => x.events(a)),
   tool('unit_life', 'One unit from first to last: built when and as what, owner, program, a sampled path, what it carried, damage taken and dealt, signals, how it ended. from_tick and to_tick narrow it to a stretch.',
     obj({ unit: A_UNIT, from_tick: FROM_TICK, to_tick: TO_TICK }, ['unit']), (x, a) => x.unitLife(a)),

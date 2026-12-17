@@ -87,6 +87,14 @@ describe('the match record', () => {
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/^unit \d+ was never yours/);
     expect((await t.call('match_events', { type: 'died' })).text).toMatch(/^Events in ticks/);
+    // The side's own wake-up reports, as it read them.
+    const reports = replay.wakes.filter((w) => w.faction === 0);
+    const shown = await t.call('match_report', {});
+    if (reports.length) expect(shown.text).toContain(reports.at(-1)!.observation.text);
+    else expect(shown).toEqual({ isError: true, text: 'your agent was never woken in this match, so there is no report to show' });
+    const woken = new MatchRecord(studied(replay, 0, 1), 0);
+    expect(woken.report({ at: 50 })).toMatch(/^Your wake-up report at tick 10 \(wake-up \d+ of \d+;/);
+    expect(woken.report({ at: 'x' })).toBe('error: at must be a tick, a whole number');
   });
 });
 

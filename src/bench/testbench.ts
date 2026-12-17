@@ -1,4 +1,4 @@
-import { HARNESS, RULES } from '../config';
+import { HARNESS, RULES, type Rules } from '../config';
 import { compileProgram, type CompileTarget } from '../bot/compile';
 import { BotInstance, type HostCalls } from '../bot/runtime';
 import { stopText, trapText } from '../bot/srcmap';
@@ -6,10 +6,18 @@ import { declarations, type ApiFn } from '../bot/prelude';
 import { Match } from '../sim/sim';
 import type { Parts } from '../config';
 import type { TickRecord } from '../sim/types';
+import { ACT_FIRE, ACT_FLASH, ACT_MINE, ACT_MOVE, ACT_PROGRAM, ACT_TOUCH, ACT_TOW, ACT_TRANSFER, ACT_TX, actTable, actText } from '../sim/acts';
 
 /** `origin.path`: the file the source was read from, which trap lines are named by. */
 export interface BenchDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; origin?: { path: string } }
 export interface TestResult { passed: boolean; failures: string[]; output: string[]; error?: string }
+/** rules: the match's (left out, the standard rules). maxOutput, maxFailures: lines kept (default 200 and 50, what a
+ *  game tool's answer has room for; a dev box prints them all). names: every design's name in the order unitDesign()
+ *  counts them (orewar.json's), where `designs` holds only some (left out: the order of `designs`). */
+export interface TestOptions { rules?: Partial<Rules>; maxOutput?: number; maxFailures?: number; names?: string[] }
+
+/** The kinds unitLastAction() takes, as the test program names them. */
+export const ACT_KINDS: [string, number][] = [['ACT_MOVE', ACT_MOVE], ['ACT_FIRE', ACT_FIRE], ['ACT_MINE', ACT_MINE], ['ACT_TRANSFER', ACT_TRANSFER], ['ACT_TOW', ACT_TOW], ['ACT_FLASH', ACT_FLASH], ['ACT_TX', ACT_TX], ['ACT_TOUCH', ACT_TOUCH], ['ACT_PROGRAM', ACT_PROGRAM]];
 
 const f = (sig: string, doc: string, legacy = false): ApiFn => {
   const m = /^(\w+)\(([^)]*)\): (i32|void)$/.exec(sig)!;
@@ -53,20 +61,33 @@ export const TEST_API: ApiFn[] = [
   f('unitCargoOre(unit: i32): i32', 'Cargo ore (a base: ore store).'),
   f('unitCargoCrystal(unit: i32): i32', 'Cargo crystal.'),
   f('unitFaction(unit: i32): i32', 'The faction it belongs to now, or -1. A bot flashed by another faction changes sides.'),
+  f('unitDesign(unit: i32): i32', 'The design whose program the unit runs, as its place in your list of designs, from 0, or -1. printUnit() prints its name; unitRuns() asks by name.'),
+  f('unitLastAction(unit: i32, kind: i32): i32', `What came of the action of that kind (ACT_MOVE, ACT_FIRE, ACT_MINE, ACT_TRANSFER, ACT_TOW, ACT_FLASH, ACT_TX, ACT_TOUCH, or ACT_PROGRAM for the program itself) that the unit asked for in the last tick its program ran, or 0 if it asked for none. A code: kind * 10 + 0 when it was done, or + why not. ${actTable()}. printActions() prints them in words.`),
+  f('printActions(unit: i32): void', 'Write what the unit asked for in the last tick its program ran, and what came of each, in words.'),
+  f('printUnit(unit: i32): void', 'Write a line on the unit: its design, place, hit points, charge, cargo, link, and what it asked for in its last tick.'),
   f('unitLinked(unit: i32): i32', '1 if the unit is linked (in radio contact): a bot with an antenna while its base stands.'),
   f('sentCount(unit: i32): i32', 'How many words the unit has transmitted so far.'),
   f('sentWord(unit: i32, i: i32): i32', 'The i-th word it sent.'),
   f('sentChannel(unit: i32, i: i32): i32', 'The channel of the i-th word.'),
   f('sentPower(unit: i32, i: i32): i32', 'Always 0: radio has no power.', true),
   f('check(cond: bool, msg: string): void', 'Record a failure with this message if cond is false. The test continues.'),
+  f('expect(actual: i32, expected: i32, msg: string): void', 'Record a failure, "msg: expected <expected>, got <actual>", if the two differ. The test continues.'),
   f('print(msg: string): void', 'Write a line to the test output.'),
   f('printi(tag: i32, value: i32): void', 'Write "tag: value" to the test output.'),
+  // Behind printv(), which is what the documentation shows (marked legacy only to keep it out of the documentation).
+  f('printValues(msg: string, ptr: i32, len: i32): void', 'Write msg and len i32 values from memory. Use printv().', true),
+  f('log(msg: string): void', 'The same as print(), so code shared with your bots compiles in a test.'),
+  f('logi(tag: i32, value: i32): void', 'The same as printi().'),
 ];
 
 const TEST_PRELUDE =
   declarations(TEST_API) +
   ' const ORE: i32 = 4; const CRYSTAL: i32 = 5; const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3;' +
-  ' function sendTouch(from: i32, to: i32, data: StaticArray<u8>): void { touchPacket(from, to, changetype<i32>(data), data.length); }';
+  // The diagonals, which orewar-test.d.ts and the rules have listed for tests all along.
+  ' const NE: i32 = 4; const SE: i32 = 5; const SW: i32 = 6; const NW: i32 = 7;' +
+  ACT_KINDS.map(([k, v]) => ` const ${k}: i32 = ${v};`).join('') +
+  ' function sendTouch(from: i32, to: i32, data: StaticArray<u8>): void { touchPacket(from, to, changetype<i32>(data), data.length); }' +
+  ' function printv(msg: string, values: StaticArray<i32>): void { printValues(msg, changetype<i32>(values), values.length); }';
 
 export const TEST_TARGET: CompileTarget = {
   prelude: TEST_PRELUDE,
@@ -76,17 +97,17 @@ export const TEST_TARGET: CompileTarget = {
 };
 
 const TEST_STEPS = HARNESS.test.steps, TEST_TICKS = HARNESS.test.ticks, TEST_UNITS = HARNESS.test.units, TEST_BOT_STEPS = HARNESS.test.botSteps;
-const MAX_OUTPUT = 200;
 
 /** Run one agent-written test against a small private world. Nothing here touches a real match. */
-export async function runTest(source: string, designs: BenchDesign[]): Promise<TestResult> {
+export async function runTest(source: string, designs: BenchDesign[], opts: TestOptions = {}): Promise<TestResult> {
   const compiled = await compileProgram(source, TEST_TARGET);
   if (!compiled.ok) return { passed: false, failures: [], output: [], error: compiled.errors };
 
   const failures: string[] = [];
   const output: string[] = [];
-  const say = (line: string) => { if (output.length < MAX_OUTPUT) output.push(line); };
-  const fail = (msg: string) => { if (failures.length < 50) failures.push(msg); };
+  const maxOutput = opts.maxOutput ?? 200, maxFailures = opts.maxFailures ?? 50;
+  const say = (line: string) => { if (output.length < maxOutput) output.push(line); };
+  const fail = (msg: string) => { if (failures.length < maxFailures) failures.push(msg); };
   let match: Match | undefined;
   let ticks = 0, placed = 0, botSteps = 0;
   const registered = new Map<string, number>();
@@ -95,6 +116,16 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   const built = new Map<number, number[]>();
   /** Every bot there has been, in the order they appeared (unit ids are not in order). */
   const order: number[] = [];
+  /** Each unit's rows of the last tick its program ran (src/sim/acts.ts), and its design's name, kept past its death. */
+  const lastActs = new Map<number, number[][]>();
+  const names = new Map<number, string>();
+  const nameOf = (id: number): string => {
+    const u = match?.unit(id);
+    if (u) names.set(id, u.kind === 'base' && u.programDesign < 0 ? 'base' : match!.designs[u.programDesign]?.name ?? '?');
+    return names.get(id) ?? '?';
+  };
+  /** A line's label: the unit, its design and the tick. */
+  const label = (id: number, t: number) => `[unit ${id} ${nameOf(id)} t${t}]`;
 
   const need = (): Match | undefined => { if (!match) fail('call world() before anything else'); return match; };
   const designId = (m: Match, name: string, faction: number, kind: 'bot' | 'base'): number => {
@@ -110,15 +141,19 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   const record = (rec: TickRecord) => {
     for (const t of rec.tx) { let l = sent.get(t[0]); if (!l) sent.set(t[0], (l = [])); l.push(t); }
     for (const e of rec.ev) if (e.type === 'built') { let l = built.get(e.faction!); if (!l) built.set(e.faction!, (l = [])); l.push(e.id!); order.push(e.id!); }
+    for (const [id] of rec.steps) lastActs.set(id, []);
+    for (const row of rec.acts ?? []) { let l = lastActs.get(row[0]); if (!l) lastActs.set(row[0], (l = [])); l.push(row); }
     // Each line names the unit's design, and a stop the line it stopped on: models could not tell which program a
     // unit ran, nor where it ran out of steps (MiniMax M4 spent a 20-call wake-up guessing).
     for (const [id, text] of rec.logs) say(`${label(id, rec.t)} ${text}`);
     for (const [id, why, line, inCall] of rec.traps) say(`${label(id, rec.t)} ${trapText(why, line ? { line, inCall: !!inCall } : undefined, designOf(id)?.file)}`);
+    // Named while they stand, for the lines of a unit that dies on a later tick.
+    for (const u of match?.state.units ?? []) nameOf(u.id);
   };
   /** The program each unit ran when last seen before a tick: one that died in the tick is still named. */
   const ran = new Map<number, number>();
   const designOf = (id: number) => { const p = match?.unit(id)?.programDesign ?? ran.get(id); return p === undefined ? undefined : match!.designs[p]; };
-  const label = (id: number, t: number) => { const d = designOf(id); return `[unit ${id}${d ? ` ${d.name}` : ''} t${t}]`; };
+  const actsLine = (id: number): string => { const l = lastActs.get(id); return l?.length ? l.map((r) => actText(r[1], r[2], r[3])).join('; ') : l ? 'asked for nothing' : 'its program has not run'; };
 
   const host = (inst: BotInstance): HostCalls => {
     const str = (p: number) => inst.readString(p);
@@ -138,8 +173,9 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         if (!(w >= 8 && w <= 64 && h >= 8 && h <= 64)) { fail('world size must be 8..64'); return; }
         match = new Match({
           map: { name: 'test', width: w, height: h, walls: new Uint8Array(w * h), water: new Uint8Array(w * h), forest: new Uint8Array(w * h), deposits: [], sites: [] },
-          seed: 1, factions: [0, 1, 2, 3].map((i) => ({ name: 'f' + i, site: null })),
+          seed: 1, factions: [0, 1, 2, 3].map((i) => ({ name: 'f' + i, site: null })), ...(opts.rules ? { rules: opts.rules } : {}),
         });
+        match.recordActions = true;
       },
       wall: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.walls[y * m.map.width + x] = 1; },
       water: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.water[y * m.map.width + x] = 1; },
@@ -214,13 +250,30 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
       unitCargoOre: (id) => unit(id)?.ore ?? 0, unitCargoCrystal: (id) => unit(id)?.cargoCrystal ?? 0,
       unitFaction: (id) => unit(id)?.faction ?? -1,
       unitLinked: (id) => (unit(id)?.linked ? 1 : 0),
+      unitDesign: (id) => { const u = unit(id), name = u && match!.designs[u.programDesign]?.name; return name === undefined ? -1 : (opts.names ?? designs.map((d) => d.name)).indexOf(name); },
+      unitLastAction: (id, kind) => lastActs.get(id)?.find((r) => Math.floor(r[1] / 10) === kind)?.[1] ?? 0,
+      printActions: (id) => say(`${label(id, match?.state.tick ?? 0)} ${actsLine(id)}`),
+      printUnit: (id) => {
+        const u = unit(id), t = match?.state.tick ?? 0;
+        if (!u) { say(`[unit ${id}${names.has(id) ? ` ${names.get(id)}` : ''} t${t}] gone`); return; }
+        const charge = u.kind === 'bot' ? `charge ${match!.chargeOf(u)}, cargo ${u.ore} ore ${u.cargoCrystal} crystal` : `store ${u.ore} ore ${u.crystal} crystal`;
+        say(`${label(id, t)} faction ${u.faction} at ${u.x},${u.y} hp ${u.hp}, ${charge}${u.kind === 'bot' ? `, ${u.linked ? 'linked' : 'not linked'}` : ''}; last tick: ${actsLine(id)}`);
+      },
       sentCount: (id) => sent.get(id)?.length ?? 0,
       sentWord: (id, i) => sent.get(id)?.[i]?.[2] ?? 0,
       sentChannel: (id, i) => sent.get(id)?.[i]?.[1] ?? -1,
       sentPower: (id, i) => sent.get(id)?.[i]?.[3] ?? 0,
       check: (cond, msgPtr) => { if (!cond) fail(str(msgPtr) || 'check failed'); },
+      expect: (actual, expected, msgPtr) => { if (actual !== expected) fail(`${str(msgPtr) || 'expect'}: expected ${expected}, got ${actual}`); },
       print: (p) => say(str(p)),
       printi: (tag, value) => say(`${tag}: ${value}`),
+      printValues: (p, ptr, len) => {
+        if (len < 0 || len > 1000) { fail('printv: at most 1000 values'); return; }
+        const b = inst.readBytes(ptr, len * 4), v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+        say(`${str(p)}: ${Array.from({ length: len }, (_, i) => v.getInt32(i * 4, true)).join(' ')}`);
+      },
+      log: (p) => say(str(p)),
+      logi: (tag, value) => say(`${tag}: ${value}`),
     };
   };
 

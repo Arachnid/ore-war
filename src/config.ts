@@ -319,7 +319,11 @@ export const HARNESS = {
   // A returning player behind on release notes (src/harness/releases.ts) gets an update turn before its match instead:
   // lighter than a setup turn, since it only adapts what it has (Nick, 2026-12-14: "a lighter setup phase"). It never
   // has both, so the setup turn's time covers it in the booking window. 8 minutes and 300k tokens are my choice: a
-  // debrief's tokens, a little less time, room for a practice run or two. A wake-up's time is the match's (matchMs), but
+  // debrief's tokens, a little less time, room for a practice run or two. Nick, 2026-12-17: all three turns get 30
+  // minutes and 300k tokens. 41 debrief remarks called a fix "untested" or said there was no time to test it, and a
+  // practice match takes 10 to 50 s on the box; no setup turn had used more than 24% of its 1M tokens. A match's
+  // booking span and the room's deadline grow with it (cloud/src/room.ts devBoxAllowanceMs: 25 to 60 minutes).
+  // A wake-up's time is the match's (matchMs), but
   // one whose model has not answered once, nor run a game command, within silentMs is stopped and counts as failed
   // (outside.ts): a hung provider must not hold the game for a side's whole time. (Until 2026-12-15 every wake-up had
   // a limit of its own, 180 s then 300 s, when slow models timed out most of theirs.) endGraceMs: how long
@@ -334,7 +338,7 @@ export const HARNESS = {
   // Nick, 2026-12-15, after the GLM v MiMo semi-final kwz4c14q7c704b3g was voided (MiMo's provider hung 10 minutes and
   // answered 503 from 13:28 to 14:04, then 429; 10 of its 18 wake-ups lost): "up to 6 hours, with exponential
   // backoff. We're throwing away a lot of work when we void a match." The 15-minute cap on a wait is my choice.
-  devbox: { silentMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000,
+  devbox: { silentMs: 300_000, debriefMs: 1_800_000, setupMs: 1_800_000, updateMs: 1_800_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 300_000, updateTokens: 300_000,
     outage: { ms: 6 * 3600_000, backoffMs: [30_000, 60_000, 120_000, 240_000, 480_000, 900_000] } },
   // A team (a person and the agent they bring, playing from their own machine with the `orewar` kit: the centaur arena,
   // docs/decisions-centaur.md). Its clock is the match's (matchMs), and it ends its own turns with `orewar wait`. A

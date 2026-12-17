@@ -5,6 +5,11 @@
 //   orewar rules [api]                    the rules of the game, as given at the first wake-up (or only the API part)
 //   orewar check [design|test|file ...]   compile programs as the game does, locally and free (default: all in orewar.json)
 //   orewar simulate_match [--arg ...]     a whole practice match, played here from the working tree (src/devbox/simulate.ts)
+//   orewar sim <query> [--match]          a saved practice match, or the real one in the debrief (src/devbox/sims.ts)
+//   orewar run_test <test|file.ts>        a test program, run here from the working tree (src/devbox/runtest.ts)
+//   orewar status                         your designs in the working tree, the branch, the game's library and in play
+//   orewar hook <pre-commit|pre-push>     what the default git hooks in hooks/ run (src/devbox/hooks.ts)
+//   orewar profile [design] [--test t]    a match or test, with steps counted by source line (src/devbox/profile.ts)
 //   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
 //   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text, and a
 //                                         --source that is the path of a .ts file is read from the file
@@ -29,17 +34,22 @@ import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
 import { setupRulebook } from '../harness/prompt';
 import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadTeam, type KitEnv } from './kit';
-import { localSimulateDef, simulateHere } from './simulate';
+import { PROFILE_HELP, profileHere } from './profile';
+import { localRunTestDef, runTestHere } from './runtest';
+import { localSimulateDef, simulateHere, topOf } from './simulate';
+import { SIM_HELP, simCommand } from './sims';
+import { runHook } from './hooks';
+import { endTurnCheck, localState, statusText, type DoorStatus } from './status';
 
 type Out = (text: string) => void;
 interface Env extends KitEnv { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
 interface SchemaProp { type?: string | string[]; description?: string; enum?: unknown[]; items?: { type?: string } }
 interface Schema { properties?: Record<string, SchemaProp>; required?: string[] }
 
-const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar simulate_match [--arg value ...] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
+const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar status | orewar simulate_match [--arg value ...] | orewar sim <query> | orewar run_test <test|file.ts> | orewar profile [design] [--test <test>] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
-/** `note`: progress while a command holds (`orewar wait`), apart from its answer. */
-export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd(), note: Out = () => {}): Promise<number> {
+/** `note`: progress while a command holds (`orewar wait`), apart from its answer. `stdin`: what a git hook is given. */
+export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd(), note: Out = () => {}, stdin: () => string = () => readFileSync(0, 'utf8')): Promise<number> {
   // In a dev box the game's address is set. Anywhere else this is a team's kit, and its game is its challenge's match.
   const inBox = !!env.OREWAR_GAME_URL || !!env.OREWAR_TOKEN, team = inBox ? null : loadTeam(env);
   const base = (env.OREWAR_GAME_URL || (team ? doorOf(team) : 'http://game.internal')).replace(/\/$/, '');
@@ -54,15 +64,44 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   const LOCAL = inBox ? LOCAL_COMMANDS : `${LOCAL_COMMANDS}\n\n${KIT_HELP}`;
   if (cmd === 'examples') return examples(rest[0], out);
   if (cmd === 'check') return check(rest, cwd, out);
-  // Practice matches are played here, in the box, from the working tree: not a game command.
-  if (cmd === 'simulate_match' || ((cmd === 'help' || cmd === '--help') && rest[0] === 'simulate_match')) {
-    const def = localSimulateDef();
-    if (cmd !== 'simulate_match' || rest.includes('--help')) { out(helpFor(def)); return 0; }
+  if (cmd === 'hook') return runHook(rest, cwd, out, stdin);
+  // What GET /status answers, or undefined when the game does not (not woken, or not reachable). Asked quickly: it
+  // comes before end_turn, which must not wait.
+  const doorStatus = async (): Promise<DoorStatus | undefined> => {
+    try { const r = await request('/status'); return r.status === 200 ? (r.json as unknown as DoorStatus) : undefined; } catch { return undefined; }
+  };
+  if (cmd === 'status') {
+    const door = await doorStatus();
+    const s = localState(cwd, door?.game);
+    if (!s) { out(`${cwd} is not in your repository: cd to it (/work) first`); return 2; }
+    out(statusText(s, door));
+    return 0;
+  }
+  // Saved practice matches, and in the debrief the real one (--match, asked of the game): src/devbox/sims.ts.
+  if ((cmd === 'help' || cmd === '--help') && rest[0] === 'sim') { out(SIM_HELP); return 0; }
+  if (cmd === 'sim') {
+    return simCommand(rest, topOf(cwd), out, async (name, input) => {
+      try { const r = await request('/call', { name, input }); return { text: r.json.text ?? '', isError: !!r.json.isError || r.status !== 200 }; }
+      catch (e) { return { text: `cannot reach the game at ${base}: ${(e as Error).message}`, isError: true }; }
+    });
+  }
+  if (cmd === 'profile' || ((cmd === 'help' || cmd === '--help') && rest[0] === 'profile')) {
+    if (cmd !== 'profile') { out(PROFILE_HELP); return 0; }
+    return profileHere(rest, cwd, out, async () => { try { const r = await request('/practice'); return r.status === 200 ? (r.json as { rules?: Record<string, unknown> }).rules ?? {} : undefined; } catch { return undefined; } }, env.OREWAR_PICTURES);
+  }
+  // Practice matches and tests are played here, in the box, from the working tree: not game commands.
+  const local = localDef(cmd === 'help' || cmd === '--help' ? rest[0] : cmd);
+  if (local) {
+    if (cmd !== local.name || rest.includes('--help')) { out(helpFor(local)); return 0; }
     let input: Record<string, unknown>;
-    try { input = parseArgs(rest, def.schema as Schema); } catch (e) { out(`${(e as Error).message}\n${USAGE}`); return 2; }
+    // run_test takes its test as a bare word first: `orewar run_test hauls` or `orewar run_test test.ts`.
+    const bare = cmd === 'run_test' && rest[0] && !rest[0].startsWith('--') && !rest[0].trimStart().startsWith('{') ? rest[0] : undefined;
+    try { input = parseArgs(bare ? rest.slice(1) : rest, local.schema as Schema); } catch (e) { out(`${(e as Error).message}\n${USAGE}`); return 2; }
+    if (bare) input.name = bare;
+    // By the match's rules where the game can say, as its own practice matches are played.
     let rules: Record<string, unknown> | undefined;
     try { const r = await request('/practice'); if (r.status === 200) rules = (r.json as { rules?: Record<string, unknown> }).rules ?? {}; } catch { /* the game is not there: standard rules */ }
-    return simulateHere(input, cwd, out, rules);
+    return cmd === 'run_test' ? runTestHere(input, cwd, out, rules, env.OREWAR_PICTURES) : simulateHere(input, cwd, out, rules);
   }
   if (cmd === 'rules') {
     // A team has the rules in its kit, before its match and without one: the match's own once it has begun.
@@ -106,7 +145,7 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   let input: Record<string, unknown>;
   try { input = parseArgs(rest, (def?.schema ?? {}) as Schema); } catch (e) { out(`${(e as Error).message}\n${USAGE}`); return 2; }
   // A source given as the path of a .ts file is read from it: models passed `run_test --source test.ts` (MiMo, Kimi,
-  // 2026-12-15), and a test's text is awkward to quote at a shell prompt.
+  // 2026-12-15), and a program's text is awkward to quote at a shell prompt.
   if (typeof input.source === 'string' && /^[^\n]+\.ts$/.test(input.source.trim()) && existsSync(resolve(cwd, input.source.trim()))) {
     try { input.source = readFileSync(resolve(cwd, input.source.trim()), 'utf8'); } catch (e) { out(`not run: ${input.source} could not be read: ${(e as Error).message}`); return 2; }
   }
@@ -115,6 +154,13 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   if ((def?.schema as Schema | undefined)?.properties?.commit && input.commit === undefined) {
     try { input.commit = pushedHead(cwd, typeof input.name === 'string' ? input.name : null, env.OREWAR_BRANCH); }
     catch (e) { out(`not run: ${(e as Error).message}`); return 2; }
+  }
+  // end_turn first checks that what is in play is what the agent meant (src/devbox/status.ts), and refuses once if not.
+  if (cmd === 'end_turn') {
+    const door = await doorStatus();
+    const s = door && localState(cwd, door.game);
+    const stop = s ? endTurnCheck(s, door) : null;
+    if (stop) { out(stop); return 1; }
   }
   let r;
   try { r = await request('/call', { name: cmd, input }); } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
@@ -138,13 +184,20 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   return r.json.isError ? 1 : 0;
 }
 
+/** A command that looks like a game command but runs here, by name. */
+const localDef = (name: string | undefined): ToolDef | undefined => (name === 'simulate_match' ? localSimulateDef() : name === 'run_test' ? localRunTestDef() : undefined);
+
 /** What `orewar help` says of the commands that need no game. */
 const LOCAL_COMMANDS = [
   'Local commands (free, at any time):',
   '  rules [api]        the rules of the game; `rules api` only the bot API, its constants and helpers, and the test API',
   '  examples [name]    the example designs, or one example\'s source',
   '  check [name ...]   compile your programs as the game does (default: every design and test in orewar.json)',
-  '  simulate_match     play a whole practice match here, from your working tree, as often as you like (orewar help simulate_match)',
+  '  simulate_match     play a whole practice match here, from your working tree, as often as you like; --for 3m a batch, --compare <ref> against a commit (orewar help simulate_match)',
+  '  sim <query>        ask a saved practice match more: events, a unit\'s life, a report, the map; in your debrief, --match asks the real match (orewar help sim)',
+  '  run_test <test>    run a test program here, from your working tree, as often as you like (orewar help run_test)',
+  '  status             your branch, and each design: committed, saved, tested since its last change, and the version in play',
+  '  profile [design]   steps per source line of your designs, in a practice match or --test <test> (orewar help profile)',
   'The bot API is declared, with documentation, in orewar.d.ts at the top of your repository; the test API in orewar-test.d.ts.',
 ].join('\n');
 
@@ -204,7 +257,7 @@ export async function check(names: string[], cwd: string, out: Out): Promise<num
     const warn = j.kind === 'base' ? baseChecks(source) : j.kind === 'bot' && j.parts ? botChecks(j.parts, source) : [];
     out(`${j.path} (${what}): compiles, ${r.wasm.length} bytes${warn.length ? `\n${warn.map((w) => `  warning: ${w}`).join('\n')}` : ''}`);
   }
-  out(failed ? `${failed} of ${jobs.length} did not compile.` : `All ${jobs.length} compile. save_design and run_test still check against the match in play.`);
+  out(failed ? `${failed} of ${jobs.length} did not compile.` : `All ${jobs.length} compile. save_design still checks against the match in play.`);
   return failed ? 1 : 0;
 }
 
@@ -281,6 +334,8 @@ export function parseArgs(args: string[], schema: Schema): Record<string, unknow
     if (!(key in props) && key.replace(/-/g, '_') in props) key = key.replace(/-/g, '_');
     let raw: string;
     if (eq >= 0) raw = a.slice(eq + 1);
+    // A switch needs no value: `orewar simulate_match --full`.
+    else if (props[key]?.type === 'boolean' && (i + 1 >= args.length || args[i + 1].startsWith('--'))) raw = 'true';
     else if (i + 1 < args.length) raw = args[++i];
     else throw new Error(`--${key} needs a value`);
     input[key] = value(props[key], raw);

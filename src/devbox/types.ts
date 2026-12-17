@@ -10,7 +10,7 @@ import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BOT_API, type ApiFn } from '../bot/prelude';
-import { TEST_API } from '../bench/testbench';
+import { ACT_KINDS, TEST_API } from '../bench/testbench';
 import { START_BUDGET } from '../bot/runtime';
 import { HARNESS, RULES } from '../config';
 
@@ -28,7 +28,7 @@ export const BOT_SECTIONS: Record<string, [string, string?]> = {
 };
 
 export const TEST_SECTIONS: Record<string, [string, string?]> = {
-  world: ['Building the test world', 'Start with world(w, h), then place ground, deposits, bases and bots. Your designs are used as saved (or as in the call that runs the test).'],
+  world: ['Building the test world', 'Start with world(w, h), then place ground, deposits, bases and bots. Your designs are used as your working tree has them.'],
   step: ['Running it and looking at it'],
   check: ['Results'],
 };
@@ -63,6 +63,7 @@ const HELPERS: { sig: string; doc: string }[] = [
 ];
 
 const TEST_HELPERS: { sig: string; doc: string }[] = [
+  { sig: 'printv(msg: string, values: StaticArray<i32>): void', doc: 'Write msg and several values on one line: printv("pos", [unitX(b), unitY(b), unitHp(b)]) writes "pos: 3 7 40".' },
   { sig: 'sendTouch(from: i32, to: i32, data: StaticArray<u8>): void', doc: 'Hand unit "to" a touch packet as from unit "from" (its true id and faction): use your test base\'s id for orders, another faction\'s unit to test that your program refuses a stranger\'s.' },
 ];
 
@@ -126,10 +127,12 @@ export function testDeclarations(): string {
   return [
     ...HEADER('The Ore Wars test API: what a run_test program can call. Export `function run(): void`.'),
     `// A test may simulate up to ${HARNESS.test.ticks.toLocaleString('en-GB')} ticks and place up to ${HARNESS.test.units} units. It runs in a private world`,
-    '// with your saved designs, costs no ore and does not touch the match.',
+    '// with your designs as your working tree has them (`orewar run_test <test>`), costs no ore and does not touch the match.',
     '',
     '// ---- Constants ----',
     ...constants(['N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW', 'ORE', 'CRYSTAL']),
+    '', '/** The kinds of action unitLastAction() asks about. */',
+    ...ACT_KINDS.map(([k, v]) => `declare const ${k}: i32; // = ${v}`),
     ...functions(TEST_API, TEST_SECTIONS),
     '',
     '// ---- Helpers ----',

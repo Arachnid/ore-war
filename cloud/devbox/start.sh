@@ -2,7 +2,7 @@
 # Starts a player's dev box for one match. The box is the player's for good: its disk from the last match is put
 # back first (/home/node and /work, saved to http://store.internal when it last stopped). Then the repository: a new
 # player's empty one gets the starter setup on main; work left uncommitted last time is committed on the branch it
-# was on; and this match's branch ($OREWAR_BRANCH) is made from main. Then OpenCode's server, which the game drives
+# was on; and this match's branch ($OREWAR_BRANCH) is made from main, with the default git hooks if it never had any. Then OpenCode's server, which the game drives
 # one wake-up at a time. On SIGTERM (the match is over, or the box is out of time) the disk is saved again.
 set -eu
 # Overridable for tests (tests/devbox-start.test.ts); a real box uses the defaults.
@@ -65,12 +65,14 @@ git config --global user.name "Ore Wars agent"
 git config --global user.email "agent@ore-war.invalid"
 git config --global init.defaultBranch main
 # git.internal is the player's repository; the Worker adds the credentials on the way out.
-if [ ! -d "$WORK/.git" ]; then git clone -q "$REPO" "$WORK"; fi
+CLONED=
+if [ ! -d "$WORK/.git" ]; then git clone -q "$REPO" "$WORK"; CLONED=--cloned; fi
 cd "$WORK"
 git fetch -q --prune origin
 if [ -n "$(git status --porcelain)" ]; then
   was=$(git branch --show-current)
-  git add -A && git commit -qm "Left uncommitted when the box last stopped"
+  # --no-verify: the player's own hooks (hooks/) must not stop the box starting.
+  git add -A && git commit -qm "Left uncommitted when the box last stopped" --no-verify
   case "$was" in match/*) git push -q origin "$was" || true ;; esac
 fi
 if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
@@ -90,13 +92,15 @@ else
   git checkout -q -B "$BRANCH" refs/remotes/origin/main
   git push -q -u origin HEAD
 fi
+# The default git hooks (hooks/, src/devbox/hooks.ts), committed on this branch, for a repository that never had them.
+game init "$WORK" --hooks $CLONED || true
 # The box's instructions and the API declarations (orewar.d.ts, orewar-test.d.ts), fresh from this image every start,
 # and kept out of git.
 cp "$GAME_SRC/AGENTS.md" AGENTS.md
 # A player whose model returns none of its reasoning is asked to summarise it in plain text (players.narrate).
 if [ "${OREWAR_NARRATE:-}" = 1 ] && [ -f "$GAME_SRC/NARRATE.md" ]; then cat "$GAME_SRC/NARRATE.md" >> AGENTS.md; fi
 game types "$WORK" >/dev/null
-for f in AGENTS.md orewar.d.ts orewar-test.d.ts; do grep -qx "$f" .git/info/exclude 2>/dev/null || echo "$f" >> .git/info/exclude; done
+for f in AGENTS.md orewar.d.ts orewar-test.d.ts .orewar/; do grep -qx "$f" .git/info/exclude 2>/dev/null || echo "$f" >> .git/info/exclude; done
 
 ${OREWAR_SERVE:-opencode serve --hostname 0.0.0.0 --port $PORT} &
 PID=$!

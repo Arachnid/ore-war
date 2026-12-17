@@ -371,8 +371,8 @@ describe('the debrief', () => {
     expect(lost).toContain('NOTES.md');
     expect(debriefPrompt({ result, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/You won\..*\n[\s\S]*branch you have checked out/);
     // The match record, when it is offered; and "lost" said once.
-    expect(lost).not.toContain('match_record');
-    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 5, record: true })).toContain('`orewar match_record`');
+    expect(lost).not.toContain('--match');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 5, record: true })).toContain('`orewar sim unit <id> --match`');
     expect(lost).not.toMatch(/minutes.*Anything not pushed/);
     expect(debriefPrompt({ result: { ...result, places: [0, 0] }, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/It was a draw\./);
     expect(debriefPrompt({ result: { ...result, places: [0, 0, 2], ranking: [0, 1, 2] }, me: 1, names: ['a', 'b', 'c'], minutes: 5 })).toMatch(/You shared first place\./);
@@ -389,6 +389,11 @@ describe('the debrief', () => {
     expect(capped).toContain('You have about 10 minutes and 200,000 tokens (prompt tokens not read from the cache, plus output, as the match counts them, but apart from the match\'s budget); the turn stops when either runs out.');
     expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toMatch(/You have about 10 minutes\.$/);
     expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40, tokens: 200_000 })).toContain('You have about 10 minutes and 200,000 tokens');
+  });
+
+  it('asks for each fix to be tried in a practice match in the debrief itself, where practice is open', () => {
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 30, practice: 40 })).toContain('Try each fix in a practice match before you merge it or note it as untested: this turn is the time to test it, not a later one.');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 30 })).not.toContain('Try each fix');
   });
 });
 
@@ -619,11 +624,11 @@ describe('the orewar command line', () => {
   it('reads a --source that is the path of a .ts file from the file, and says so in help', async () => {
     const slot = door.slot();
     const got: unknown[] = [];
-    slot.open({ ended: false, defs: () => [{ name: 'run_test', description: 'Run a test.', schema: { type: 'object', properties: { name: { type: 'string' }, source: { type: 'string' } }, required: ['name', 'source'] } }],
-      call: async (_n: string, input: unknown) => { got.push(input); return { text: 'PASSED' }; } }, 9);
+    slot.open({ ended: false, defs: () => [{ name: 'save_design', description: 'Save a design.', schema: { type: 'object', properties: { name: { type: 'string' }, source: { type: 'string' } }, required: ['name', 'source'] } }],
+      call: async (_n: string, input: unknown) => { got.push(input); return { text: 'saved' }; } }, 9);
     const dir = mkdtempSync(join(tmpdir(), 'orewar-src-'));
     writeFileSync(join(dir, 'test.ts'), 'export function run(): void {}\n');
-    const run = (...a: string[]) => orewar(['run_test', ...a], { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token }, () => {}, dir);
+    const run = (...a: string[]) => orewar(['save_design', ...a], { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token }, () => {}, dir);
     expect(await run('--name', 't', '--source', 'test.ts')).toBe(0);
     expect(await run('--name', 't', '--source', 'missing.ts')).toBe(0); // no such file: sent as written
     expect(await run('--name', 't', '--source', 'export function run(): void {}')).toBe(0);
@@ -633,7 +638,7 @@ describe('the orewar command line', () => {
       { name: 't', source: 'export function run(): void {}' },
     ]);
     slot.close();
-    expect((await sh(slot, 'help', 'run_test')).out).toContain('--source <string> (required)\n      or the path of a .ts file, which orewar reads');
+    expect((await sh(slot, 'help', 'save_design')).out).toContain('--source <string> (required)\n      or the path of a .ts file, which orewar reads');
   });
 
   it('prints where a picture went before the answer, so that the answer\'s result is its last line', async () => {
