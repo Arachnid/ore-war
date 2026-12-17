@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advance, bracketOrder, commentaryFor, gamesToPlay, inWindow, matchContext, monthOf, nextOpen, pairUp, places, SEAM_INTEREST, slugOf, standings, startable,
+  advance, bracketOrder, commentaryFor, gamesToPlay, inWindow, matchContext, monthOf, nextOpen, nextStart, pairUp, places, SEAM_INTEREST, slugOf, standings, startable,
   suggestedRounds, tournamentName, upcoming, type Game, type Tournament, type TournamentConfig,
 } from '../src/server/tournament';
 import { RICHNESS } from '../viewer/src/app/format';
@@ -169,6 +169,21 @@ describe('the schedule', () => {
     t.games[1].status = 'live'; t.games[1].started = T0 + 30 * 60_000;
     expect(startable(t, T0 + 5 * HOUR)).toEqual([]); // two at once
     expect(startable({ ...t, status: 'paused' }, T0 + 5 * HOUR)).toEqual([]);
+  });
+
+  it('finds the next game to queue ahead, at the first time the gap and the window allow, within the lead', () => {
+    const t = make(M(6), { schedule: { ...london, concurrent: 1, gapMinutes: 120 } });
+    t.games.push(...advance(t, new Map(), nextId).add);
+    const at = Date.UTC(2026, 11, 15, 12, 0);
+    t.games[0].status = 'done'; t.games[0].started = at;
+    expect(nextStart(t, at + 60 * 60_000, 30 * 60_000)).toBeNull(); // due in an hour: too far off
+    expect(nextStart(t, at + 95 * 60_000, 30 * 60_000)).toEqual({ at: at + 120 * 60_000, game: t.games[1] });
+    expect(nextStart(t, at + 150 * 60_000, 0)).toEqual({ at: at + 150 * 60_000, game: t.games[1] }); // already due
+    // The window closes at 23:00 London: a game due after that waits for 08:00, out of reach.
+    t.games[0].started = Date.UTC(2026, 11, 15, 21, 30);
+    expect(nextStart(t, Date.UTC(2026, 11, 15, 22, 45), 30 * 60_000)).toBeNull();
+    t.games[1].status = 'live';
+    expect(nextStart(t, at + 150 * 60_000, 30 * 60_000)).toBeNull(); // one at a time
   });
 
   it('lists what is to come with placeholders and expected times', () => {

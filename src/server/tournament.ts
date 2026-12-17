@@ -328,6 +328,18 @@ export function startable(t: Tournament, now: number): Game[] {
   return [];
 }
 
+/** The next game to start within `lead` of `now`, and when: the first time the schedule (start, gap, window) allows
+ *  it, if that is no later than `now + lead`. So a game can be queued ahead as a fixture for that time, whose players'
+ *  setup or update turns then start early (Nick, 2026-12-17). Null when none can start by then. */
+export function nextStart(t: Tournament, now: number, lead: number): { at: number; game: Game } | null {
+  const s = t.config.schedule;
+  const lastStart = t.games.reduce((x, g) => Math.max(x, g.started ?? 0), 0);
+  const at = nextOpen(Math.max(now, t.startAt, lastStart + s.gapMinutes * 60_000), s);
+  if (at > now + lead) return null;
+  const [game] = startable(t, at);
+  return game ? { at, game } : null;
+}
+
 /** A game still to come, known or not: for the schedule and the pages. `at`: when it is expected to start. */
 export interface Slot {
   stage: 'swiss' | 'playoff';
