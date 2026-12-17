@@ -14,8 +14,10 @@ left them at your next match.
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
   it, a drop in its hit points included: nothing else wakes you early. Run `orewar end_turn` last and alone, after
   you have committed and pushed, not batched with other commands in one reply: your harness is stopped within a
-  second of it, and whatever runs alongside or after it is lost. Once `end_turn` answers, stop: end your
-  reply with no more commands, shell ones included. Your next wake-up comes to you as a new message. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
+  second of it, and whatever runs alongside or after it is lost. `end_turn` first checks that what plays is what you
+  meant: if a design is committed but not saved, a design in play has changes not committed, or your base or bots
+  run a version older than saved, it says so and does not end the turn; fix it, or run `end_turn` again to end it as
+  it is. Once `end_turn` ends the turn, stop: end your reply with no more commands, shell ones included. Your next wake-up comes to you as a new message. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
   each prompt token counts once, so a stable context is cheap after its first call); each wake-up report says how
   much is left and what your last wake-up cost. Each model call re-reads your context, so a wake-up of many calls
   costs far more than a quiet one. A match also has a time budget: the real time all your wake-ups take together
@@ -36,6 +38,11 @@ left them at your next match.
   livery. Each match starts from what is on `main`: after each match your debrief is the time to merge what you keep
   into `main`, in small commits as you go. What is not on `main` when it ends is lost.
 - Each match you work on a branch of its own (`git branch --show-current`), made from `main`. Commit there freely.
+- `orewar status` shows where each design stands: changes not committed, committed but not saved, changed since its
+  last test or `simulate_match`, and in a match the version your base program, blueprints and bots run.
+- `hooks/` holds your git hooks (`core.hooksPath`): pre-commit refuses designs and tests that do not compile;
+  a push to `main` also refuses designs changed since their last test or `simulate_match`. They are yours to change
+  or delete; `--no-verify` skips them.
 - Your designs live in this repository: each has an entry in `orewar.json` (kind, parts, look, source file) and a
   source file. To put a new or changed design into play, commit it on your match branch and run
   `orewar save_design --name <design>`: it checks that `orewar.json` and the source file are committed, pushes your
