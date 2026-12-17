@@ -222,6 +222,16 @@ export function applyEdits(source: string, edits: unknown[], name: string): { so
   return { source, count };
 }
 
+/** A design as GameStatus gives it in play: its name, which version (programLabel's "@commit" or "v2"; "" while it has
+ *  had only one), and whether a newer version has been saved since. */
+export interface HeldDesign { design: string; version: string; older: boolean }
+/** What ToolExecutor.status() answers. `match` false: a turn outside a match (setup, update, debrief), with no play. */
+export interface GameStatus {
+  match: boolean; tick?: number;
+  saved: { name: string; kind: 'bot' | 'base'; origin?: DesignOrigin }[];
+  base?: HeldDesign | null; blueprints: HeldDesign[]; field: (HeldDesign & { count: number })[];
+}
+
 /** A delivered wreck an agent read with read_capture: its memory, variables and program (where keys hide). */
 export interface WreckStudy { id: number; from: number; design: string }
 
@@ -322,14 +332,49 @@ export class ToolExecutor {
    *  it is when there has been more than one (its commit, for a design from a repository), and whether a newer
    *  version of it has been saved since. */
   programLabel(id: number): string {
+    const v = this.versionOf(id);
+    return v ? `${v.design}${v.which}${v.older ? ' (older than saved)' : ''}` : '?';
+  }
+
+  /** A design id's name, which version it is (as programLabel says it), and whether a newer one has been saved since.
+   *  Another side's design (a flashed bot) is its name alone. Undefined outside a match or for no design. */
+  private versionOf(id: number): { design: string; which: string; older: boolean } | undefined {
     const d = this.link?.match.designs[id];
-    if (!d) return '?';
+    if (!d) return undefined;
     const all = this.versions.get(d.name);
-    if (!all || d.faction !== this.link!.faction) return d.name;
+    if (!all || d.faction !== this.link!.faction) return { design: d.name, which: '', older: false };
     const commit = this.commitOf.get(id), latest = this.registered.get(d.name), saved = this.lib.designs.get(d.name);
     const older = latest?.id !== id || (saved !== undefined && saved !== latest.design);
-    const which = commit ? `@${commit}` : all.length > 1 || older ? ` v${all.indexOf(id) + 1}` : '';
-    return `${d.name}${which}${older ? ' (older than saved)' : ''}`;
+    return { design: d.name, which: commit ? `@${commit}` : all.length > 1 || older ? ` v${all.indexOf(id) + 1}` : '', older };
+  }
+
+  /**
+   * What is saved and what is in play, for `orewar status` and its end_turn check (GET /status on the door): the
+   * saved designs with the commit each was read from, and in a match the base program and blueprints the base holds
+   * and the bots on the field, by the version each runs. Read only.
+   */
+  status(): GameStatus {
+    const saved = [...this.lib.designs.values()].map((d) => ({ name: d.name, kind: d.kind, ...(d.origin ? { origin: { ...d.origin } } : {}) }));
+    if (!this.link) return { match: false, saved, blueprints: [], field: [] };
+    const { match, faction } = this.link;
+    const held = (id: number) => { const v = this.versionOf(id); return v ? { design: v.design, version: v.which.trim(), older: v.older } : undefined; };
+    const fs = match.state.factions[faction];
+    const base = match.state.units.find((u) => u.id === fs.baseId && u.hp > 0);
+    const field = new Map<string, { design: string; version: string; older: boolean; count: number }>();
+    for (const u of match.state.units) {
+      if (u.faction !== faction || u.kind !== 'bot' || u.hp <= 0) continue;
+      const v = held(u.programDesign);
+      if (!v) continue;
+      const key = `${v.design}\0${v.version}`;
+      const have = field.get(key);
+      if (have) have.count++; else field.set(key, { ...v, count: 1 });
+    }
+    return {
+      match: true, tick: match.state.tick, saved,
+      base: base && base.programDesign >= 0 ? held(base.programDesign) ?? null : null,
+      blueprints: fs.blueprints.map((id) => held(id)).filter((v) => v !== undefined),
+      field: [...field.values()],
+    };
   }
 
   private send(c: Command): ToolResult | null {
