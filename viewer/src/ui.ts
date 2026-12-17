@@ -171,9 +171,18 @@ export class Ui {
     return places[faction] === undefined ? null : placeLabel(places, faction);
   }
 
+  /** A team's own viewer: the map only as `faction` knew it, and of the other sides no figures (it has not seen them). */
+  forSide(faction: number): void {
+    this.side = faction;
+    $('view').hidden = true;
+    this.dirty = true;
+  }
+  private side: number | null = null;
+
   private factions(): void {
     const tick = this.ctl.state.tick, baseHp = this.model.replay.header.rules.base.hp;
     const chips = this.model.standing(tick).map((f, i) => {
+      if (this.side !== null && i !== this.side) return h('div', { class: 'faction', style: `--c:${css(f.colour)}`, title: `${f.name}: only what your side has seen of it is on the map` }, h('div', { class: 'row' }, h('span', { class: 'name' }, f.name)), h('div', { class: 'row stats' }, 'what your side has seen of it is on the map'));
       const kills = h('span', { class: 'kills', title: `Enemy bots ${f.name} has shot down, and the ore they had cost: the tiebreak at the tick cap` }, statItem('kills', 'kills', f.kills), statItem('destroyed', 'ore value destroyed', f.destroyed), ...(f.taken ? [statItem('taken', 'bots taken over', f.taken)] : []));
       const chip = h('button', { class: 'faction' + (f.alive ? '' : ' out'), style: `--c:${css(f.colour)}`, title: `Go to ${f.name}'s base` },
         h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), kills,
