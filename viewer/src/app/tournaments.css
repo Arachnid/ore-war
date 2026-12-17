@@ -51,14 +51,17 @@ table.t-list { border-collapse: collapse; width: 100%; min-width: 720px; }
 .rounds { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; align-items: start; }
 .rd { font: 600 13px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); margin: 0 0 8px; padding-bottom: 6px; border-bottom: 3px solid var(--text); }
 .rd ~ .rd { margin-top: 18px; }
-.m { display: block; text-decoration: none; background: var(--well); border: 1px solid var(--text); border-left: 6px solid var(--text); padding: 8px 10px; margin-bottom: 8px; font-size: 15px; color: var(--text); }
+/* Every card the same shape: two sides of one line each, then one line (cut short, in full on hover), so cards line up. */
+.m { display: flex; flex-direction: column; text-decoration: none; background: var(--well); border: 1px solid var(--text); border-left: 6px solid var(--text); padding: 8px 10px; margin-bottom: 8px; font-size: 15px; line-height: 1.4; color: var(--text); }
+.m > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.4em; }
 a.m:hover { background: var(--card); color: var(--text); }
 .m .w { font-weight: 600; }
 .m .l { color: var(--dim); }
 .m .seed { font: 12px var(--mono); }
-.m small { display: block; font: 12px var(--mono); color: var(--dim); margin-top: 2px; }
+.m small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 12px/1.4 var(--mono); min-height: 1.4em; color: var(--dim); margin-top: 2px; }
 .m.void { border-left-color: #a89d94; background: transparent; color: #7a6f66; }
 .m.void span { text-decoration: line-through; }
+.m.bye { border-left-color: var(--edge); }
 .m.live { border-left-color: var(--good); }
 .m.live small { color: var(--good); font-weight: 600; }
 .m.soon { border-style: dashed; border-left-style: solid; border-left-color: var(--edge); background: transparent; }

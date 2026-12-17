@@ -7,7 +7,7 @@ import { ApiError, ROUTES, getTournament, modelName, type Slot, type TournamentG
 import { $, h } from './dom';
 import { ordinal } from './format';
 import { tournamentOf } from '../../../src/pages';
-import { capital, crown, datesText, tableOrder, gameCard, placeText, placeholderCard, statusTag, whenText, type Name } from './tourney';
+import { byeCard, capital, crown, datesText, tableOrder, gameCard, placeText, placeholderCard, statusTag, whenText, type Name } from './tourney';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -88,6 +88,7 @@ function standings(t: TournamentView, name: Name): HTMLElement[] {
 
 /** The playoff rounds side by side: each round's games, and placeholders for those not yet paired. */
 function bracket(t: TournamentView, name: Name, seeds: Map<string, number>): HTMLElement[] {
+  const at = expectedAt(t);
   const rounds = Math.log2(t.playoff);
   const cols: HTMLElement[] = [];
   for (let r = 1; r <= rounds; r++) {
@@ -100,7 +101,7 @@ function bracket(t: TournamentView, name: Name, seeds: Map<string, number>): HTM
     for (const slot of [...slots].sort((x, y) => x - y)) {
       const label = games.find((g) => g.slot === slot)?.label ?? later.find((s) => s.slot === slot)?.label ?? '';
       col.append(h('div', { class: 'rd' }, letters ? `${label} ${String.fromCharCode(65 + slot)}` : label));
-      for (const g of games.filter((x) => x.slot === slot)) { const c = gameCard(g, name, seeds); if (final) c.classList.add('final'); col.append(c); }
+      for (const g of games.filter((x) => x.slot === slot)) { const c = gameCard(g, name, seeds, at.get(g.id)); if (final) c.classList.add('final'); col.append(c); }
       for (const s of later.filter((x) => x.slot === slot)) { const c = placeholderCard(s, name); if (final) c.classList.add('final'); col.append(c); }
     }
     cols.push(col);
@@ -108,16 +109,24 @@ function bracket(t: TournamentView, name: Name, seeds: Map<string, number>): HTM
   return cols;
 }
 
+/** When each game still waiting to be played is expected to start, by game id. */
+const expectedAt = (t: TournamentView): Map<string, number> =>
+  new Map(t.upcoming.filter((s) => s.gameId && s.status === 'waiting' && s.at).map((s) => [s.gameId!, s.at]));
+
 function swissRounds(t: TournamentView, name: Name): HTMLElement[] {
   const cols: HTMLElement[] = [];
-  const column = (label: string, games: TournamentGame[], later: Slot[]) => {
-    if (!games.length && !later.length) return;
-    cols.push(h('div', {}, h('div', { class: 'rd' }, label), ...games.map((g) => gameCard(g, name)), ...later.map((s) => placeholderCard(s, name))));
-  };
-  column('Counted from before', t.games.filter((g) => g.stage === 'prior'), []);
+  const at = expectedAt(t);
+  const column = (label: string, cards: HTMLElement[]) => { if (cards.length) cols.push(h('div', {}, h('div', { class: 'rd' }, label), ...cards)); };
+  column('Counted from before', t.games.filter((g) => g.stage === 'prior').map((g) => gameCard(g, name)));
+  // With an odd number of models left, a round not yet paired has a bye as well as its games.
+  const gone = new Set(t.withdrawn.map((w) => w.model));
+  const odd = t.entrants.filter((m) => !gone.has(m)).length % 2 === 1;
   for (let r = 1; r <= t.rounds; r++) {
-    column(`Round ${r}`, t.games.filter((g) => g.stage === 'swiss' && g.round === r).sort((x, y) => x.slot - y.slot),
-      t.upcoming.filter((s) => s.stage === 'swiss' && s.round === r && !s.gameId));
+    const games = t.games.filter((g) => g.stage === 'swiss' && g.round === r).sort((x, y) => x.slot - y.slot);
+    const later = t.upcoming.filter((s) => s.stage === 'swiss' && s.round === r && !s.gameId);
+    const cards = [...games.map((g) => gameCard(g, name, undefined, at.get(g.id))), ...later.map((s) => placeholderCard(s, name))];
+    if (!games.length && later.length && odd) cards.push(byeCard(r));
+    column(`Round ${r}`, cards);
   }
   return cols;
 }
