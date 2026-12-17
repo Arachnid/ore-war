@@ -224,10 +224,12 @@ describe('in a match', () => {
     expect(statusText(s, { turn: 1, game: { match: true, tick: 5, saved: [], base: null, blueprints: [], field: [] } })).toContain('base program: none\n  blueprints: none\n  bots: none');
   });
 
-  it('records a test that ran on designs saved as the working tree has them', async () => {
+  it('records the designs a test ran, as the working tree has them', async () => {
     const { work, slot } = await match();
     writeFileSync(join(work, 'base/b.ts'), BASE + '// changed\n');
-    const r = await sh(slot, work, 'run_test', '--name', 't', '--source', 'tests/t.ts');
+    // A local test compiles the designs it names: here "w", not the changed "b".
+    writeFileSync(join(work, 'tests/t.ts'), 'export function run(): void { print("w"); }\n');
+    const r = await sh(slot, work, 'run_test', 't');
     expect(r.code).toBe(0);
     expect(localState(work)!.designs.map((d) => [d.name, d.tested])).toEqual([['b', false], ['w', true]]);
   });
