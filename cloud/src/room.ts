@@ -19,7 +19,7 @@ import { queueOverview } from './renders';
 import { scoreMatch } from './interest';
 import { startAfterword } from './afterword';
 import { taglineOf } from '../../src/commentary/tagline';
-import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
+import { notesPath, replayPath, shotsPath, videoUrlOf, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryRequest, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
 import { bootBox, releaseBox, repoName } from './devbox';
@@ -95,7 +95,7 @@ export function commentaryInfo(id: string, c: { state: MatchCommentary['state'];
   video?: MatchCommentary['video']; videoError?: string | null; videoKey?: string | null }): MatchCommentary {
   return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey && c.production !== 'voicing' ? shotsPath(id) : null, tagline: c.tagline ?? null,
     ...(c.production !== undefined ? { production: c.production, productionError: c.productionError ?? null, voiceUrl: c.voicePrefix ? voicePath(id) : null } : {}),
-    ...(c.video !== undefined ? { video: c.video, videoError: c.videoError ?? null, videoUrl: c.videoKey ? videoPath(id) : null } : {}) };
+    ...(c.video !== undefined ? { video: c.video, videoError: c.videoError ?? null, videoUrl: c.videoKey ? videoUrlOf(id, c.videoKey) : null } : {}) };
 }
 
 function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {

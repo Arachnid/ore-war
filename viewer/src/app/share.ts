@@ -65,7 +65,7 @@ export function shareButton(what: () => ShareWhat): HTMLElement {
     panel.replaceChildren(
       h('div', { class: 'row' }, link, copyLink),
       h('p', { class: 'to' }, 'Post to ', ...shareLinks(w).flatMap((s, i) => [i ? ' · ' : '', h('a', { href: s.href, target: '_blank', rel: 'noopener' }, s.name)])),
-      h('div', { class: 'row' }, copyEmbed, w.video ? h('a', { href: `${w.video}?download=1`, download: '' }, 'Download the video (MP4)') : null),
+      h('div', { class: 'row' }, copyEmbed, w.video ? h('a', { href: `${w.video}${w.video.includes('?') ? '&' : '?'}download=1`, download: '' }, 'Download the video (MP4)') : null),
     );
   };
   button.addEventListener('click', () => {

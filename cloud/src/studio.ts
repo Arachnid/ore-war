@@ -49,7 +49,12 @@ export interface RenderTarget {
 
 /** Clips: R2 keys under this, and their names on the API. */
 export const voicePrefixOf = (id: string, stamp: number): string => `voice/${id}/${stamp}`;
-export const CLIP = /^s\d{2}-l\d{2}\.mp3$/;
+/** A clip's name on the API. Since 2026-12-17 it carries its voicing's stamp ("v1797000000000-s03-l01.mp3"), so a
+ *  later voicing of the match never shares an address with an earlier one: a browser that kept the old clip a year
+ *  played it under the new words. The clip is stored under the plain name ("s03-l01.mp3") in the voicing's folder.
+ *  Older voiced files use the plain name, served from the match's current voicing. */
+export const CLIP = /^(?:v(\d{1,16})-)?(s\d{2}-l\d{2}\.mp3)$/;
+export const stampedClip = (stamp: number, shot: number, line: number): string => `v${stamp}-${clipName(shot, line)}`;
 export const voicedKeyOf = (id: string, stamp: number): string => `replays/${id}.shots.voiced.${stamp}.json`;
 
 /** Something that speaks: text in a voice, MP3 out. */
@@ -114,11 +119,12 @@ export function linesOf(file: ShotsFile): [number, number, string, string][] {
   return out;
 }
 
-/** The cut with every line given its clip and length. (A shot whose lines run long is slowed as it plays: shots.ts playSpeed.) */
-export function voicedFile(file: ShotsFile, voiced: Production['voiced']): ShotsFile {
+/** The cut with every line given its clip (named for voicing `stamp`) and length. (A shot whose lines run long is
+ *  slowed as it plays: shots.ts playSpeed.) */
+export function voicedFile(file: ShotsFile, voiced: Production['voiced'], stamp: number): ShotsFile {
   const ms = new Map(voiced.map(([s, l, m]) => [`${s}:${l}`, m]));
   return { ...file, shots: file.shots.map((shot, i) => !shot.lines?.length ? shot : {
-    ...shot, lines: shot.lines.map((l, j) => ({ ...l, ms: ms.get(`${i}:${j}`)!, audio: clipName(i, j) })),
+    ...shot, lines: shot.lines.map((l, j) => ({ ...l, ms: ms.get(`${i}:${j}`)!, audio: stampedClip(stamp, i, j) })),
   }) };
 }
 
@@ -151,7 +157,7 @@ export async function voiceStep(env: Pick<Env, 'DB' | 'REPLAYS'>, p: Production,
   }
   if (p.voiced.length < lines.length) return 'more';
   const key = voicedKeyOf(p.id, p.stamp);
-  await env.REPLAYS.put(key, JSON.stringify(voicedFile(file, p.voiced)), { httpMetadata: { contentType: 'application/json' }, customMetadata: { match: p.id } });
+  await env.REPLAYS.put(key, JSON.stringify(voicedFile(file, p.voiced, p.stamp)), { httpMetadata: { contentType: 'application/json' }, customMetadata: { match: p.id } });
   // Only if the row still points at the file voiced: a newer commentary may have replaced it meanwhile.
   await env.DB.prepare(`UPDATE matches SET shots_key = ?, voice_prefix = ?, production = 'done', production_error = NULL, production_spend = ? WHERE id = ? AND shots_key = ?`)
     .bind(key, prefix, JSON.stringify({ model: SPEECH.model, characters: p.characters, usd: Math.round(p.characters * SPEECH.usdPerChar * 100) / 100 }), p.id, p.shotsKey).run();
