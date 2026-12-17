@@ -57,6 +57,13 @@ const RESTART_WAIT_MS = 6 * 60_000;
  * answered for `giveUpMs` (health checks, when on, restart a box long before that). Match r42o9ylvv7w5zu1b lost Grok
  * 4.7's wake-up at tick 868 this way, to deploy a32e20b.
  */
+/**
+ * A connection dropped on the way to the box, as Cloudflare's Containers proxy reports it: an HTTP 500 that is its own
+ * words, not OpenCode's ("Error proxying request to container: Container port connection closed unexpectedly"). Match
+ * ht2vzvzx1x4fuz9l (2026-12-17) lost Gemini 4 Neon's first wake-up to one while the box went on working, and was void.
+ */
+export const proxyDropped = (e: Error & { status?: number }): boolean => (e.status ?? 0) >= 500 && /answered \d+: Error proxying request to container/.test(e.message);
+
 export const REJOIN = { pollMs: 2000, giveUpMs: 5 * 60_000, resends: 2 };
 
 /** Told to the agent when its box was restarted in the middle of its turn. `lost`: its conversation did not survive. */
@@ -134,7 +141,7 @@ export class OpenCodeHarness implements OutsideHarness {
         catch (e) {
           if (health.down()) { /* restarted below */ }
           // OpenCode's own answer (an HTTP error) is the turn's answer; only a dropped connection is waited out.
-          else if (cut.signal.aborted || signal.aborted || spent || (e as { status?: number }).status) throw e;
+          else if (cut.signal.aborted || signal.aborted || spent || ((e as { status?: number }).status && !proxyDropped(e as Error))) throw e;
           else {
             // The request dropped, but the box may well still be at work on it: wait for that instead (REJOIN).
             const began = Date.now();
