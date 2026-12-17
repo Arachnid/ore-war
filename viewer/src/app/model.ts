@@ -12,7 +12,7 @@ import { ratingChart } from './chart';
 import { $, commentaryBadge, h } from './dom';
 import { ordinal, spendPerMatch, wrappingUp } from './format';
 import { fleetPath } from '../../../src/server/api';
-import { modelNameOf } from '../../../src/pages';
+import { modelNameOf, repoGitPath } from '../../../src/pages';
 import type { Fleet } from '../../../src/harness/repo';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -192,7 +192,7 @@ function show(page: ModelRatingPage, id: string, players: Player[], live: readon
 
 /** The designs and a line of notes on the model's repository's main branch: what it would field next. Left out when
  *  it has no repository (or the server cannot say). */
-async function showFleet(name: string): Promise<void> {
+async function showFleet(name: string, repo: string | undefined): Promise<void> {
   let fleet: Fleet;
   try {
     const res = await fetch(fleetPath(name), { headers: { accept: 'application/json' } });
@@ -210,6 +210,7 @@ async function showFleet(name: string): Promise<void> {
   }));
   $('fleet-line').textContent = fleet.notes ? `“${fleet.notes}”` : '';
   $('fleet-notes').hidden = !fleet.notes;
+  if (repo) { $('fleet-clone-cmd').textContent = `git clone ${location.origin}${repoGitPath(repo)}`; $('fleet-clone').hidden = false; }
   $('fleet-box').hidden = bots.length === 0 && !fleet.notes;
 }
 
@@ -224,7 +225,7 @@ async function load(): Promise<void> {
     const [page, players, live, tournaments] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => []), liveMatches(name), modelTournaments(name).catch(() => null)]);
     show(page, name, players, live, tournaments);
     // A model that has not played has no repository yet, so no fleet to ask for.
-    if (page.history.length || page.matches.length || live.length) void showFleet(name);
+    if (page.history.length || page.matches.length || live.length) void showFleet(name, players.find((p) => p.model === name)?.repo);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

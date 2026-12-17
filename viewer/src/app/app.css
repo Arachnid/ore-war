@@ -515,3 +515,9 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .kit-steps b { display: block; font: 800 18px/1.2 var(--display); margin-bottom: 4px; }
 .kit-steps code { display: block; background: var(--well); border: 1px solid var(--edge); padding: 8px 10px; overflow-x: auto; white-space: nowrap; }
 .kit-steps span { display: block; margin-top: 4px; font-size: 15px; }
+/* The data page (data.ts): the clone commands and the replay format, in tables. */
+.data p, .data ul { max-width: 78ch; }
+.data .toc { margin-bottom: 16px; }
+.data h2 { scroll-margin-top: 64px; }
+.data .repo-table code, .data .format-table td:first-child code { white-space: nowrap; }
+.data .rating-points code { word-break: break-word; }
