@@ -4,7 +4,7 @@ import { baseChecks, botChecks } from './lint';
 import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, powerBudget, RULES, type Rules, type Stats } from '../config';
 import { practiceMapFor } from './practice';
-import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
+import { describeSimulation, exampleSide, simulateMatch, type SimReport, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
 import type { Command, MapFile, Unit } from '../sim/types';
@@ -59,7 +59,7 @@ interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Offe
  * `orewar simulate_match` in a dev box, on the box's own CPU (src/devbox/orewar.ts). Answers what it was played
  * against and the report, or what is wrong with the request.
  */
-export async function playPractice(a: Args, lib: Library, practice: Practice, examples: () => Promise<Library>): Promise<{ against: string; text: string } | { error: string }> {
+export async function playPractice(a: Args, lib: Library, practice: Practice, examples: () => Promise<Library>, keep = false): Promise<{ against: string; text: string; report: SimReport } | { error: string }> {
   const fail = (error: string) => ({ error });
   for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return fail(`${k} must be a whole number, 0 or more`);
   const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
@@ -102,9 +102,9 @@ export async function playPractice(a: Args, lib: Library, practice: Practice, ex
     if (!rival) return fail(`opponent must be ${['examples', 'rush', ...(practice.rivals ?? []).map((r) => r.name)].map((n) => `"${n}"`).join(', ')} or "mirror"`);
     them = { name: rival.name, ...rival.side(map, 1 - site) };
   }
-  const r = simulateMatch([me, them], { map, rules: practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
+  const r = simulateMatch([me, them], { map, rules: practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site, keep });
   if ('error' in r) return fail(`not played. ${r.error}`);
-  return { against: `against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}`, text: describeSimulation(r, { every: a.updates_every as number | undefined }) };
+  return { against: `against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}`, text: describeSimulation(r, { every: a.updates_every as number | undefined }), report: r };
 }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
@@ -724,9 +724,15 @@ export class ToolExecutor {
       },
       {
         record: true,
-        def: { name: 'match_events', description: 'What happened to your side in a range of ticks, oldest first, from the match record: built, died, eliminated, flashed, delivered, studied, scrapped, shot, trap, log, command (yours), wake (yours), contact. Without a type, all but log and shot. unit: only what involved it. A long list comes a page at a time: pass from for the next.',
-          schema: obj({ from_tick: INT, to_tick: INT, type: { type: ['string', 'array'], items: { type: 'string' } }, unit: INT, from: INT }) },
+        def: { name: 'match_events', description: 'What happened to your side in a range of ticks, oldest first, from the match record: built, died, eliminated, flashed, delivered, studied, scrapped, shot, trap, log, command (yours), wake (yours), contact, radio. Without a type, all but log, shot and radio. unit: only what involved it. text: only events that say it (of every type, unless type is given). A long list comes a page at a time: pass from for the next.',
+          schema: obj({ from_tick: INT, to_tick: INT, type: { type: ['string', 'array'], items: { type: 'string' } }, unit: INT, text: STR, from: INT }) },
         run: (a) => answer(this.practice.record!.events(a)),
+      },
+      {
+        // A whole report, as long as the agent read it then.
+        record: true, maxChars: 40_000,
+        def: { name: 'match_report', description: 'One of your wake-up reports in the match just played, as you read it then: the last at or before tick at (left out: your last).', schema: obj({ at: INT }) },
+        run: (a) => answer(this.practice.record!.report(a)),
       },
       {
         matchOnly: true,

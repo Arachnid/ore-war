@@ -27,6 +27,12 @@ const IN_THE_BOX: Record<string, string> = {
   run_test: 'run_test is not a game command here: `orewar run_test <test>` runs it in your dev box, from your working tree',
 };
 
+/** The debrief's questions about the match just played: `orewar sim <query> --match` asks them, so that one set of
+ *  commands reads practice matches and the real one alike (agents rarely found unit_history and match_events: 2 and
+ *  13 uses in 32 debriefs). Not listed to a faction that plays from its repository, and not counted: they change
+ *  nothing. */
+export const RECORD_QUERIES = new Set(['match_record', 'unit_history', 'match_events', 'match_report']);
+
 /** save_design for a faction whose designs come from its repository. */
 const SAVE_FROM_REPO: ToolDef = {
   name: 'save_design',
@@ -79,7 +85,7 @@ export class DoorSlot {
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name) && !RECORD_QUERIES.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -89,6 +95,8 @@ export class DoorSlot {
     if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over: stop now, with no more commands of any kind. Your next wake-up comes to you as a new message.' };
     if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
+    // Questions about the match just played (`orewar sim ... --match`): answered whatever the turn has left, uncounted.
+    if (this.repo && RECORD_QUERIES.has(name)) { const r = await tools.call(name, input ?? {}); return { status: 200, text: r.text + footerText(this.footer), ...(r.isError ? { isError: true } : {}) }; }
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
     // Arguments that do not fit the command are refused before it is counted, saying what it takes: a wrong guess at
     // an argument's name must not cost a command (Muse spent all 12 of its first wake-up's on them, 2026-12-15).
