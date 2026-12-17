@@ -404,7 +404,7 @@ export async function runTournaments(env: Env, now: number, lead = 0): Promise<{
       const m = matches.get(g.matchId!);
       if (!m || m.status === 'running') continue;
       if (m.status === 'failed') set(g, { status: 'void', note: 'Void: the match failed' });
-      else if (m.void_reason) set(g, { status: 'void', note: `Void: ${m.void_reason.slice(0, 120)}` });
+      else if (m.void_reason) set(g, { status: 'void', note: (/^void:/i.test(m.void_reason) ? m.void_reason : `Void: ${m.void_reason}`).slice(0, 126) }); // reasons say "Void: ..." already (voidReason)
       else set(g, { status: 'done', winner: winnerOf(m) });
     }
     if (updates.length) await env.DB.batch(updates.splice(0));
