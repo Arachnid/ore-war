@@ -87,7 +87,7 @@ describe('viewer, live', () => {
     expect(await page.locator('#live').innerText()).toMatch(/LIVE\s+running · tick 200 \/ \d+/);
     expect(await page.locator('#live').getAttribute('data-phase')).toBe('running');
     expect(await page.locator('#follow').getAttribute('aria-pressed')).toBe('true');
-    expect(await page.locator('#play').innerText()).toBe('Pause');
+    expect(await page.locator('#play').getAttribute('aria-label')).toBe('Pause');
     await page.waitForFunction(() => /^199\s*\/\s*199$/.test(document.getElementById('tick')!.innerText));
     expect(await page.locator('#scrub').evaluate((el: HTMLInputElement) => [el.max, el.value])).toEqual(['199', '199']);
     expect(await page.locator('#banner').innerText()).toBe('');
@@ -141,7 +141,7 @@ describe('viewer, live', () => {
     expect(await arena('a.controller.live.following')).toBe(true);
     expect(await playUntil('a.controller.state.tick === 259')).toBe(true);
     expect(await arena('a.controller.state.playing')).toBe(true); // waiting at the newest tick for the next
-    await page.locator('#back').click();
+    await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '200'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     expect(await arena('a.controller.live.following')).toBe(false);
     await page.locator('#follow').click();
     expect(await arena('a.controller.live.following')).toBe(true);
@@ -153,7 +153,7 @@ describe('viewer, live', () => {
     expect(await page.locator('#banner').innerText()).toMatch(/^Match over: 1st/);
     expect(await page.locator('#live').innerText()).toMatch(/ENDED\s+tick 400/);
     expect(await page.locator('#follow').isVisible()).toBe(false);
-    expect(await page.locator('#play').innerText()).toBe('Play');
+    expect(await page.locator('#play').getAttribute('aria-label')).toBe('Play');
     await page.waitForFunction(() => /^399\s*\/\s*399$/.test(document.getElementById('tick')!.innerText));
     expect(await page.locator('#factions .place').allInnerTexts()).toEqual(expect.arrayContaining([expect.stringMatching(/^1st/)]));
   });

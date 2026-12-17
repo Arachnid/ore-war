@@ -140,6 +140,12 @@ describe('viewer', () => {
     const held = await tick();
     await page.waitForTimeout(300);
     expect(await tick()).toBe(held);
+    // Back to the start, and the button faces say what they do.
+    expect(await page.locator('#play').getAttribute('aria-label')).toBe('Play');
+    expect(await page.locator('#back, #fwd').count()).toBe(0);
+    await page.locator('#restart').click();
+    expect(await tick()).toBe(0);
+    await page.evaluate((t) => (window as any).__arena.controller.goTo(t), held);
   });
 
   it('the space bar and arrow keys work', async () => {
@@ -330,7 +336,8 @@ describe('viewer', () => {
     expect(await page.evaluate(() => (window as any).__arena.controller.events().some((e: any) => e.faction === 0 && e.kind !== 'contact'))).toBe(false);
     for (const box of await page.locator('#tl-menu input[data-kind]').all()) await box.uncheck();
     await expect.poll(marks, { timeout: 30_000 }).toBe(0);
-    await expect.poll(() => page.locator('#tl-filter').innerText(), { timeout: 30_000 }).toMatch(/filtered/);
+    await expect.poll(() => page.locator('#tl-filter').getAttribute('aria-label'), { timeout: 30_000 }).toMatch(/filtered/);
+    expect(await page.locator('#tl-filter').getAttribute('class')).toMatch(/filtered/);
     // A script can set the filter too, and the menu follows.
     await page.evaluate(() => (window as any).__arena.controller.setTimelineFilter({ hideKinds: [], hideFactions: [] }));
     await expect.poll(marks, { timeout: 30_000 }).toBe(all);

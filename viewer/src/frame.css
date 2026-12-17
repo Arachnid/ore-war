@@ -12,14 +12,13 @@ body.layout-full #bar { display: flex; align-items: center; gap: 14px; min-heigh
 #modes button { min-height: 36px; padding: 4px 16px; border: 0; border-radius: 0; background: transparent; color: #fff; font: 500 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
 #modes button.on { background: var(--accent); color: #1a1410; font-weight: 600; }
 #modes button:disabled { color: #6b7280; cursor: default; }
-#shrink { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 14px; border: 1px solid #fff; border-radius: 0; background: #fff; color: #1a1410; font: 600 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; flex: none; }
+#shrink { display: grid; place-items: center; min-width: 40px; min-height: 36px; padding: 4px 10px; border: 1px solid #fff; border-radius: 0; background: #fff; color: #1a1410; font: 600 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; flex: none; }
 #shrink[hidden] { display: none; }
 /* One Mute for all the sound; the game's and the commentators' own buttons go. */
 #mute { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 12px; border: 1px solid #fff; border-radius: 0; background: transparent; color: #fff; font: 500 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; flex: none; }
 #mute[aria-pressed="true"] { color: #d9d2ca; border-color: #6e655c; }
 #mute.blocked, #small-mute.blocked { background: var(--accent); color: #1a1410; border-color: var(--accent); }
 body.has-bar #sound, body.has-bar #cut-sound { display: none !important; }
-#shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #6e655c; }
 /* The bar has the site's name: the old one in the faction row goes. */
 body.has-bar #brand { display: none; }
 #below { display: none; }
@@ -34,7 +33,8 @@ body.mode-commentary #cut-caption { bottom: 64px; }
 body.mode-commentary #cut-notes { bottom: 124px; }
 /* Timeline: the explorer. The cut's own pictures and words stay off the map. */
 body.mode-timeline #cut-title, body.mode-timeline #cut-caption, body.mode-timeline #cut-bar, body.mode-timeline #cut-score, body.mode-timeline #cut-eyes,
-body.mode-timeline #cut-lower, body.mode-timeline #cut-quote, body.mode-timeline #cut-callouts, body.mode-timeline #cut-notes { display: none !important; }
+body.mode-timeline #cut-lower, body.mode-timeline #cut-quote, body.mode-timeline #cut-callouts, body.mode-timeline #cut-notes,
+body.mode-timeline #cut-outro { display: none !important; }
 
 /* On a narrow or upright screen the caption and the cut's controls go under the map, not over it. */
 body.stacked #below { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #1a1410; border-top: 1px solid var(--edge); }
@@ -60,7 +60,7 @@ body.stacked #cut-quote .from { font-size: 13px; margin-top: 6px; }
 body.stacked #cut-title h1 { font-size: 24px; }
 @media (max-width: 700px) {
   body.layout-full #bar { gap: 8px; padding: 6px 8px; }
-  #bar-title, #shrink kbd { display: none; }
+  #bar-title { display: none; }
   #home img { height: 20px; }
   #modes { margin-left: auto; margin-right: 0; }
   #modes button { padding: 4px 10px; min-height: 42px; }

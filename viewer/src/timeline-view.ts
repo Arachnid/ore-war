@@ -5,6 +5,7 @@
 import type { Controller } from './controller';
 import type { ReplayModel } from './model';
 import { bucket, eventsNear, frameToX, KIND_LABELS, LANES, TIMELINE_KINDS, xToFrame, type Bucket, type TimelineKind } from './timeline';
+import { ICONS } from './icons';
 
 /** The range input's thumb keeps its centre this far in from each end. */
 export const PAD = 8;
@@ -137,6 +138,10 @@ export class TimelineView {
       else if (b.dataset.faction) b.checked = !hideFactions.includes(Number(b.dataset.faction)); // other boxes (notes-view.ts) keep themselves
     }
     const off = hideKinds.filter((k) => TIMELINE_KINDS.includes(k)).length + hideFactions.length;
-    $('tl-filter').textContent = off ? 'Events (filtered)' : 'Events';
+    const button = $('tl-filter');
+    button.innerHTML = off ? ICONS.filtered : ICONS.filter;
+    button.classList.toggle('filtered', off > 0);
+    button.setAttribute('aria-label', off ? 'Events (filtered)' : 'Events');
+    button.title = off ? 'Choose which events the timeline marks (some are hidden now)' : 'Choose which events the timeline marks';
   }
 }

@@ -37,6 +37,7 @@ beforeAll(async () => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
     if (path === '/cut.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cut)); return; }
+    if (path === '/outro.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...cut, shots: [cut.shots[0], { ...cut.shots[1], outro: { takeaways: [{ faction: 0, text: 'Mine sooner.' }] } }] })); return; }
     if (path === '/titled.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...cut, title: 'A titled cut' })); return; }
     if (path === '/host.html') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HOST); return; }
     const file = resolve(dist, '.' + path);
@@ -104,6 +105,23 @@ describe('viewer, frame', () => {
     await page.locator('#modes [data-mode="commentary"]').click();
     await expect.poll(() => page.evaluate(() => (window as any).__arena.director.director.state.shot), SLOW).toBe(1);
     expect(await state(page)).toMatchObject({ mode: 'commentary', playing: true });
+    await page.close();
+  }, 120_000);
+
+  it('takes the closing card off the map when Full match is chosen at the end of the highlights', async () => {
+    const page = await open('/index.html?replay=/replay.gz&shots=/outro.json&play=1');
+    await ready(page);
+    await page.evaluate(() => { const d = (window as any).__arena.director; d.director.seek(1); d.pass(60_000); });
+    await expect.poll(() => page.evaluate(() => (window as any).__arena.director.director.state.done), SLOW).toBe(true);
+    await expect.poll(() => page.locator('#cut-outro').isVisible(), SLOW).toBe(true);
+    await page.locator('#modes [data-mode="timeline"]').click();
+    expect(await state(page)).toMatchObject({ mode: 'timeline', playing: false });
+    expect(await page.locator('#cut-outro').isVisible()).toBe(false);
+    expect(await page.locator('#transport').isVisible()).toBe(true);
+    // And it is back with the highlights.
+    await page.locator('#modes [data-mode="commentary"]').click();
+    await page.evaluate(() => (window as any).__arena.director.pass(60_000));
+    await expect.poll(() => page.locator('#cut-outro').isVisible(), SLOW).toBe(true);
     await page.close();
   }, 120_000);
 
