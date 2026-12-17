@@ -31,10 +31,11 @@ export const viaCompat = (model: string): boolean => model.startsWith('custom-')
  * The most output tokens a model may be asked for, where its own ceiling is too high to be safe here. The Worker asks
  * for each answer whole (not streamed), and the provider gives up on a whole answer at about 600 s: Gemini 4 Neon thinks
  * at length and then writes tool calls of 12K to 32K tokens at 36-80 a second, so every big call of its first match
- * (dj46bmgluxaqpn6e, 2026-12-16) failed 500 after 626 s. The same call capped at 8,000 answered in 111 s; 16,000 is
- * under 450 s at its slowest rate seen. A turn cut off at the cap is resumed by the harness (OpenCodeHarness).
+ * (dj46bmgluxaqpn6e, 2026-12-16) failed 500 after 626 s. The same call capped at 8,000 answered in 111 s. Capped at
+ * 16,000 (ht2vzvzx1x4fuz9l, 2026-12-17) one call still took 617 s for 12,359 tokens (20 a second), a whisker under the
+ * limit, so 8,000. A turn cut off at the cap is resumed by the harness (OpenCodeHarness).
  */
-export const OUTPUT_CAPS: Readonly<Record<string, number>> = { 'google/gemini-4-neon': 16_000 };
+export const OUTPUT_CAPS: Readonly<Record<string, number>> = { 'google/gemini-4-neon': 8_000 };
 
 /** The request with its output ceiling held to the model's cap, if it has one (max_tokens or max_completion_tokens; set when neither is). */
 export function withOutputCap(body: Record<string, unknown>): Record<string, unknown> {
