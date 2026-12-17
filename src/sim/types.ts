@@ -63,6 +63,9 @@ export interface Unit {
   reflashUntil: number;
   /** Ticks until this bot blows up (rules.blast), 0 when it is not armed. Absent in older states. */
   arming?: number;
+  /** A number the unit's own program chose with setTag(), readable only by its own faction (seenTag, seenTagged).
+   *  Absent while 0, so states from before tags hash as they did; cleared when the unit gets a new program. */
+  tag?: number;
   linked: boolean;
   lastLinked: { tick: number; x: number; y: number } | null;
 }
