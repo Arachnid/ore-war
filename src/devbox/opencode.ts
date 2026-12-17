@@ -22,7 +22,8 @@ export interface OpenCodeOptions {
    *  it, a turn's usage is what that count grew by. Without it, or when it does not answer, the usage is what OpenCode
    *  recorded, which leaves out a call that was stopped half way (as when the game ends the turn during a tool). */
   meter?: string;
-  /** How often the meter is read while a turn with a token limit runs, default 2 s. For tests. */
+  /** How often the meter is read while a turn with a token limit runs, default 2 s. For tests. A turn with a token
+   *  limit also POSTs `{ cap }` to the meter first: the count at which the Worker refuses the box's model calls. */
   pollMs?: number;
   /** How often the session is read while a turn runs, for those watching (`live`), default LIVE.pollMs. For tests. */
   livePollMs?: number;
@@ -104,6 +105,8 @@ export const CUT_RETRIES = 2;
 export class OpenCodeHarness implements OutsideHarness {
   private session: string | null = null;
   private metered: Usage = noUsage();
+  /** A cap is set on the meter (setCap), to be lifted before a turn with no token limit. */
+  private capped = false;
   private readonly http: typeof fetch;
   constructor(private o: OpenCodeOptions) { this.http = o.fetch ?? patientFetch; }
 
@@ -125,6 +128,7 @@ export class OpenCodeHarness implements OutsideHarness {
     if (signal.aborted) return {};
     signal.addEventListener('abort', stop, { once: true });
     let failed: string | undefined, spent = false;
+    await this.setCap(tokens);
     const watch = this.watchTokens(tokens, () => { spent = true; stop(); }, onSpent);
     const follow = this.follow(before, live);
     // The turn's request is let go here when the box is to be restarted (it may never answer), or a while after the
@@ -181,8 +185,10 @@ export class OpenCodeHarness implements OutsideHarness {
     const fresh = (await this.call<Message[]>('GET', `/session/${this.session}/message`)).filter((m) => this.session !== first || !before.has(m.info.id));
     const recorded = noUsage();
     const transcript = fresh.flatMap((m) => forReplay(m, recorded));
-    if (spent) transcript.push({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the token budget is spent' }] });
     const usage = (await this.meterSince()) ?? recorded;
+    // The Worker refuses a model call at the cap (setCap) before the meter's watch sees it: that too is the budget spent.
+    if (tokens !== undefined && budgetTokens(usage) >= tokens) spent = true;
+    if (spent) transcript.push({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the token budget is spent' }] });
     const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
     const error = failed ?? (last?.info.error && !signal.aborted && !spent ? errorText(last.info.error) : undefined);
     // OpenCode compacts a long conversation into a summary (a "compaction" part, then a summary message): what the
@@ -266,6 +272,20 @@ export class OpenCodeHarness implements OutsideHarness {
     return { lost };
   }
 
+
+  /**
+   * Tells the meter the most this turn's model calls may spend (`limit`, past what it had counted when last read), so
+   * the Worker refuses any call begun after that (cloud/src/devbox.ts DevBox.setCap); lifts it for a turn with none.
+   * The meter's watch below stops the turn only once the call that crossed the limit is counted, and by then OpenCode
+   * may have begun the next one (Gemini 4 Carbon's debrief in match onjo spent 492K of its 300K). Nothing without a
+   * meter; a meter that does not take it leaves the watch alone to stop the turn.
+   */
+  private async setCap(limit: number | undefined): Promise<void> {
+    if (!this.o.meter || (limit === undefined && !this.capped)) return;
+    this.capped = limit !== undefined;
+    try { await this.http(this.o.meter, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cap: limit === undefined ? null : budgetTokens(this.metered) + limit }), signal: AbortSignal.timeout(HEALTH.timeoutMs) }); }
+    catch { /* the watch still stops the turn */ }
+  }
 
   /**
    * While a turn with a token limit runs, reads the meter every pollMs and calls `over` once the turn has spent its

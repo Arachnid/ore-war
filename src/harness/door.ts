@@ -7,7 +7,7 @@ import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
 import type { Rules } from '../config';
-import { argProblem, unknownTool, type ToolResult } from './tools';
+import { argProblem, unknownTool, type GameStatus, type ToolResult } from './tools';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, type RepoSnapshot } from './repo';
 import { STOP_NOW, STOP_NOW_BOX } from './wakes';
@@ -75,12 +75,20 @@ export class DoorSlot {
   /** The rules the faction's practice matches are played by, as its last turn's tools had them: `orewar
    *  simulate_match` plays in the box by them (GET /practice). */
   practiceRules: Partial<Rules> | undefined;
+  /** Turns opened so far: one turn's number, so the box can tell a second end_turn in the same turn (GET /status). */
+  turns = 0;
   open(tools: Toolbox, limit: number, onOver?: () => void): void {
+    this.turns++;
     if (tools.practiceRules) this.practiceRules = tools.practiceRules;
     this.tools = tools; this.limit = limit; this.calls = 0; this.onOver = onOver ?? null;
     this.lastDefs = tools.defs();
   }
   close(): void { this.tools = null; this.onOver = null; }
+  /** GET /status: what is saved and in play, while a turn is open (src/devbox/status.ts). Counts as no command. */
+  status(): { code: number; body: { turn: number; game?: GameStatus } | { text: string; isError: true } } {
+    if (!this.tools) return { code: 409, body: { text: 'not your turn: the game answers status only while you are woken', isError: true } };
+    return { code: 200, body: { turn: this.turns, ...(this.tools.status ? { game: this.tools.status() } : {}) } };
+  }
   get isOpen(): boolean { return this.tools !== null; }
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
@@ -161,8 +169,8 @@ export class TurnDoor {
 
   /**
    * POST /call {name, input} -> the tool's text. GET /tools -> the definitions of the latest turn. GET /rules -> the
-   * rulebook. For a team's slot also POST /wait (a WaitRequest -> a WaitReply, held until there is something to say)
-   * and POST /ping. All need
+   * rulebook. GET /status -> { turn, game } (DoorSlot.status) while a turn is open. For a team's slot also POST /wait (a
+   * WaitRequest -> a WaitReply, held until there is something to say) and POST /ping. All need
    * `Authorization: Bearer <slot token>`. Answers JSON: { text, isError? } or { tools }.
    */
   handler(): (req: http.IncomingMessage, res: http.ServerResponse) => void {
@@ -185,6 +193,7 @@ export class TurnDoor {
       }
       if (req.method === 'GET' && path === '/tools') { req.resume(); send(200, { tools: slot.defs() }); return; }
       if (req.method === 'GET' && path === '/practice') { req.resume(); send(200, { rules: slot.practiceRules ?? {} }); return; }
+      if (req.method === 'GET' && path === '/status') { req.resume(); const r = slot.status(); send(r.code, r.body); return; }
       if (req.method === 'GET' && path === '/rules') { req.resume(); send(200, { text: slot.rulebook || 'The rules arrive with your first wake-up.' }); return; }
       if (req.method !== 'POST' || path !== '/call') { req.resume(); send(404, { text: 'POST /call or GET /tools', isError: true }); return; }
       const chunks: Buffer[] = [];

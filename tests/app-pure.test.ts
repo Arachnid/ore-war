@@ -719,8 +719,9 @@ describe('how it works and the rulebook', () => {
   it('publishes the rules every player reads, word for word, and the example miner', () => {
     const file = JSON.parse(rulesFile()) as { rules: string; example: { name: string; source: string; parts: Record<string, number> } };
     // The whole of it, as a player's setup turn is sent it: the game, then tests, examples, looks, the turn, practice.
+    // The rules as a dev-box player gets them (orewar profile and the like are named only there).
     expect(file.rules).toBe(setupRulebook());
-    expect(file.rules).toContain(gameRules(RULES));
+    expect(file.rules).toContain(gameRules(RULES, false, true));
     expect(file.rules.startsWith('You are playing Ore Wars')).toBe(true);
     for (const head of ['# Tests', '# Example designs', '# Looks', '# Your turn', '# Practice matches']) expect(file.rules).toContain(`\n${head}\n`);
     expect(file.example.name).toBe('miner');

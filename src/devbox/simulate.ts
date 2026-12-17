@@ -16,6 +16,7 @@ import { batchHere, PER_MINUTE } from './batch';
 import type { ToolDef } from '../harness/adapters/types';
 import type { SimReport } from '../harness/simulate';
 import { boxText, saveSim, simSummary, type SavedSim, type SimSetup } from './sims';
+import { recordTested, treeHashes } from './status';
 
 type Out = (text: string) => void;
 
@@ -63,6 +64,8 @@ export const tree = (msg: string): string => msg.replace(/(?:in|at) commit worki
 export async function simulateHere(input: Record<string, unknown>, cwd: string, out: Out, rules: Partial<Rules> | undefined): Promise<number> {
   const began = Date.now();
   const top = topOf(cwd);
+  // The designs as they are when the run begins: an edit made while it plays was not tried.
+  const hashes = treeHashes(top);
   let lib: Library;
   try { lib = await Library.fromFile(await prepFromRepo(workingTree(top), 'practice')); } catch (e) {
     out(`not played: your setup cannot be used: ${tree((e as Error).message.replace(/^prep file: /, ''))}`);
@@ -70,9 +73,14 @@ export async function simulateHere(input: Record<string, unknown>, cwd: string, 
   }
   const { commit: _commit, full, for: span, compare, ...a } = input;
   const practice: Practice = { ...(rules ? { rules } : {}), rivals: namedSetups(top, lib) };
-  if (span !== undefined || compare !== undefined || (typeof a.opponent === 'string' && a.opponent.includes(','))) return batchHere(a, { span, compare }, top, lib, practice, out);
+  if (span !== undefined || compare !== undefined || (typeof a.opponent === 'string' && a.opponent.includes(','))) {
+    const code = await batchHere(a, { span, compare }, top, lib, practice, out);
+    if (code === 0) recordTested(top, played(a, lib), hashes);
+    return code;
+  }
   const p = await playSaved(a, lib, practice, top);
   if ('error' in p) { out(p.error); return 1; }
+  recordTested(top, played(a, lib), hashes);
   const head = `Practice match ${p.against}, played here from your working tree in ${((Date.now() - began) / 1000).toFixed(1)} s${rules ? '' : ' (the game could not be asked for this match\'s rules: standard rules)'}.`;
   if (full || !p.name) out(`${head}\n${boxText(p.text)}${p.name ? `\nSaved as sim ${p.name}: \`orewar sim\` asks it more (orewar help sim).` : `\n(not saved: ${p.saveError})`}`);
   else out(`${head}\n${simSummary(p.sim as SavedSim)}`);
@@ -119,4 +127,12 @@ export function setupOf(top: string, lib: Library): SimSetup {
     ...(head ? { head, dirty } : {}), base: lib.baseProgram, blueprints: [...lib.blueprints],
     designs: [...lib.designs.values()].map((d) => ({ name: d.name, kind: d.kind, ...(d.origin ? { file: d.origin.path, blob: d.origin.blob } : {}) })),
   };
+}
+
+/** The designs a practice match played: both sides' base programs and blueprints, and the opening's builds. */
+function played(a: Record<string, unknown>, lib: Library): string[] {
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []);
+  const mine = [typeof a.base === 'string' ? a.base : lib.baseProgram, ...(a.blueprints === undefined ? lib.blueprints : names(a.blueprints))];
+  const opening = Array.isArray(a.opening) ? a.opening.map((o) => (o as { design?: unknown })?.design) : [];
+  return [...mine, a.opponent_base, ...names(a.opponent_blueprints), ...opening].filter((n): n is string => typeof n === 'string');
 }
