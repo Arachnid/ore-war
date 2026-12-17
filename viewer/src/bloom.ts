@@ -8,6 +8,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { HalfAoPass, depthFor } from './effects';
 
 /** How bright what shines is drawn with bloom on: over 1, so that it alone passes the threshold, not sunlit ground. */
 export const SHINE = 1.8;
@@ -44,17 +45,27 @@ export class FrameWatch {
   }
 }
 
-/** Draws the picture through a bloom pass. */
+/** Draws the picture through passes over the whole of it: the shade in screen space (effects.ts) when `ao`, the glow
+ *  when `glow`, and then its tone mapping. */
 export class Bloom {
   private composer: EffectComposer;
-  constructor(renderer: WebGLRenderer, world: Scene, eye: Camera) {
+  private ao: HalfAoPass | null = null;
+  constructor(renderer: WebGLRenderer, world: Scene, eye: Camera, o: { glow?: boolean; ao?: boolean } = {}) {
     // Its own target with a stencil: the see-through shapes of hidden units (scene.ts) are drawn by the stencil.
-    const size = renderer.getDrawingBufferSize(new Vector2());
-    this.composer = new EffectComposer(renderer, new WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), { type: HalfFloatType, stencilBuffer: true, samples: 4 }));
+    const size = renderer.getDrawingBufferSize(new Vector2()), w = Math.max(1, size.x), h = Math.max(1, size.y);
+    const target = new WebGLRenderTarget(w, h, { type: HalfFloatType, stencilBuffer: true, samples: 4 });
+    // The shade reads the depth the scene was drawn with: kept in a texture, rather than thrown away.
+    if (o.ao) depthFor(target);
+    this.composer = new EffectComposer(renderer, target);
     this.composer.addPass(new RenderPass(world, eye));
-    this.composer.addPass(new UnrealBloomPass(new Vector2(256, 256), STRENGTH, RADIUS, THRESHOLD));
+    if (o.ao) this.composer.addPass(this.ao = new HalfAoPass(world, eye, w, h));
+    if (o.glow ?? true) this.composer.addPass(new UnrealBloomPass(new Vector2(256, 256), STRENGTH, RADIUS, THRESHOLD));
     this.composer.addPass(new OutputPass());
   }
+  /** Whether the shade in screen space is drawn. */
+  get shading(): boolean { return !!this.ao?.enabled; }
+  /** Stop drawing the shade in screen space: the first thing given up when frames are too slow. */
+  dropAo(): void { if (this.ao) this.ao.enabled = false; }
   setSize(width: number, height: number, ratio: number): void { this.composer.setPixelRatio(ratio); this.composer.setSize(width, height); }
   render(): void { this.composer.render(); }
   dispose(): void { this.composer.dispose(); }
