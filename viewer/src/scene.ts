@@ -90,6 +90,8 @@ export class Scene {
   private lit = new MeshLambertMaterial({ vertexColors: true });
   private waterTop = waterMaterial(TSUB);
   private water = new WaterClock();
+  /** Whether the glow was left to the page (no `?bloom=`): only then may slow frames take it away. */
+  private glowAuto = true;
   private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f, ...SEEN });
   /** Live units: as `lit`, and marking where they are seen, so that their see-through shapes are not drawn over them. */
   private unitLit = new MeshLambertMaterial({ vertexColors: true, ...SEEN });
@@ -184,6 +186,7 @@ export class Scene {
     this.renderer.toneMappingExposure = TONE.exposure;
     const glow = bloomAtStart(mode, gpu), ao = aoAtStart(aoAsked, glow, software(gpu));
     if (glow || ao) this.bloom = new Bloom(this.renderer, this.world, this.eye, { glow, ao });
+    this.glowAuto = mode === 'auto';
     if ((mode === 'auto' && glow) || (aoAsked === 'auto' && ao)) this.bloomWatch = new FrameWatch();
     this.water = new WaterClock(page.get('water') === '0' || matchMedia?.('(prefers-reduced-motion: reduce)').matches);
     const over = document.createElement('canvas');
@@ -252,7 +255,7 @@ export class Scene {
       }
       // Frames too slow while the match plays: the shade in screen space goes first, then the glow, for good.
       if (s.playing && this.bloomWatch?.note(this.deltaMS)) {
-        if (this.bloom?.shading) this.bloom.dropAo();
+        if (this.bloom?.shading) { this.bloom.dropAo(); if (!this.glowAuto) this.bloomWatch = null; } // a glow asked for (?bloom=1) stays
         else { this.bloom?.dispose(); this.bloom = this.bloomWatch = null; }
       }
       this.lastKey = key;
