@@ -216,6 +216,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   scene.onFrame(() => {
     const s = controller.state, cut = (window as unknown as { __cut?: { ms?: number } }).__cut;
     sound.frame(s.playing ? controller.time : s.tick, s.playing, s.speed, scene.ear(), (x, y) => scene.audible(x, y), cut?.ms);
+    sound.aftermath(controller.aftermath, scene.ear(), (x, y) => scene.audible(x, y), cut?.ms);
   });
   // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
   const notes = new NotesView(model, controller, scene, bytes ?? null);

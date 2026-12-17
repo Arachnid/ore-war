@@ -87,3 +87,23 @@ describe('what is heard', () => {
     expect(choose([cue({ x: 500 })], ear, 1)).toEqual([]);
   });
 });
+
+describe('a base falling', () => {
+  let won: ReplayModel;
+  beforeAll(async () => {
+    const out = mkdtempSync(join(tmpdir(), 'arena-sound-won-'));
+    expect(await main(['run', join(__dirname, '../examples/duel.json'), '--out', out, '--ticks', '1500'], () => {})).toBe(0);
+    won = new ReplayModel(parseReplay(new Uint8Array(readFileSync(join(out, 'match-1.replay.gz')))));
+  }, 120_000);
+
+  it('is heard where the base stood, on the tick it fell (its faction eliminated)', () => {
+    const end = won.length - 1, fell = won.eventsAt(end).find((e) => e.type === 'eliminated');
+    expect(fell).toBeDefined();
+    const base = won.unit(end - 1, fell!.id!)!;
+    const falls = cuesBetween(won, end - 1, end).filter((c) => c.kind === 'fall');
+    expect(falls).toEqual([{ at: end, kind: 'fall', x: base.x, y: base.y, faction: base.faction, seed: base.id }]);
+    expect(clipOf(falls[0])).toBe('explode_base');
+    // However fast it is played, the fall is heard.
+    expect(choose(falls, { x: base.x, y: base.y, across: 30 }, 400).map((c) => c.cue.kind)).toEqual(['fall']);
+  });
+});

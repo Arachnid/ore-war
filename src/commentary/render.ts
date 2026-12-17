@@ -16,7 +16,7 @@ import { parseReplay } from '../replay/reader';
 import { replayNames } from './digest';
 import { parseNotes } from './notes';
 import { muxAudio, soundtrack } from './voice';
-import { cutMs, validateShots, type ShotsFile } from './shots';
+import { cutMs, finaleOf, validateShots, type Finale, type ShotsFile } from './shots';
 import { srt, vtt } from './subtitles';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -133,8 +133,8 @@ const faults = (head: string, errors: string[]) => new RenderError([head, ...err
  */
 export async function checkCut(o: Pick<RenderOptions, 'replay' | 'shots' | 'notes'>, log: (line: string) => void = () => {}): Promise<{ file: ShotsFile; files: CutFiles }> {
   const bytes = new Uint8Array(read(o.replay, 'replay'));
-  let length: number, factions: number;
-  try { const r = parseReplay(bytes); length = r.ticks.length; factions = r.header.factions.length; }
+  let length: number, factions: number, finale: Finale | null;
+  try { const r = parseReplay(bytes); length = r.ticks.length; factions = r.header.factions.length; finale = finaleOf(r.ticks); }
   catch (e) { throw new RenderError(`${o.replay} is not a replay: ${(e as Error).message}`); }
   if (!length) throw new RenderError(`${o.replay} has no ticks in it`);
   const names = await replayNames(bytes), digest = names[0]!, other = (what: string, path: string, names: string) =>
@@ -147,7 +147,7 @@ export async function checkCut(o: Pick<RenderOptions, 'replay' | 'shots' | 'note
   const loose = validateShots(json);
   if (!loose.ok) throw faults(`${o.shots}: this shots file cannot be played:`, loose.errors);
   if (!names.includes(loose.file.replay)) throw other('shots', o.shots, loose.file.replay);
-  const strict = validateShots(json, { length, factions });
+  const strict = validateShots(json, { length, factions, finale });
   if (!strict.ok) throw faults(`${o.shots}: this shots file cannot be played:`, strict.errors);
   for (const w of strict.warnings) log(`render: ${o.shots}: ${w}`);
 

@@ -27,7 +27,7 @@ import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, splitWater, type CellM
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
 import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName, software } from './bloom';
 import { TONE, WaterClock, aoAtStart, aoMode, toneOf, waterMaterial } from './effects';
-import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, armingLight, blast, chips, detonation, scorch, shake as blastShake, shot } from './fx';
+import { BOLT_TICKS, CHIP_TICKS, FALL_RATE, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, armingLight, baseFall, blast, chips, detonation, fallLight, fallShake, scorch, shake as blastShake, shot } from './fx';
 /** A facing (the game's direction numbers) as eighths of a turn clockwise from north. */
 const EIGHTHS = [0, 2, 4, 6, 1, 3, 5, 7];
 import { placeTags, type Tag } from './tags';
@@ -148,6 +148,8 @@ export class Scene {
   private host!: HTMLElement;
   private frames: (() => void)[] = [];
   private befores: (() => void)[] = [];
+  /** The aftermath the shadows were last drawn for. */
+  private shadowAfter = 0;
   /** How long the frame being drawn follows the one before it, in milliseconds. */
   deltaMS = 0;
   /** What the last frame drawn showed (see init's frame loop), and a number for each sight it has shown. */
@@ -241,7 +243,7 @@ export class Scene {
       const inked = [this.under.flush(), this.air.flush(), this.over.flush()].some(Boolean);
       // A frame that would look the same as the last is not drawn again: a paused map costs next to nothing, which
       // matters on machines that draw in software. Everything the 3D picture shows follows from these.
-      const s = this.ctl.state, seen = this.seen, key = JSON.stringify([s, this.ctl.time, this.sized, this.model.length, seen.faction, seen.lag, seen.waiting, this.sightId(seen.sight)]);
+      const s = this.ctl.state, seen = this.seen, key = JSON.stringify([s, this.ctl.time, this.ctl.aftermath, this.sized, this.model.length, seen.faction, seen.lag, seen.waiting, this.sightId(seen.sight)]);
       // While the match plays every frame is drawn, as time moves with each one. With the clock in hand (?clock=hand,
       // as the video render steps the cut) time moves only when it is passed, so a frame with the same key would draw
       // the same picture again: the render's screenshots make frames of their own, and drawing those made each video
@@ -814,12 +816,17 @@ export class Scene {
     if (reshow) this.apply(now);
     // The sun does not move and nor does the ground: shadows change only as units do, which is while the match
     // plays or when it is put at another tick or seen through other eyes. Drawing them is half the cost of a frame.
-    if (reshow || playing) this.renderer.shadowMap.needsUpdate = true;
+    // So do they in the aftermath of a finished match, while what the last tick set going plays on.
+    if (reshow || playing || this.ctl.aftermath !== this.shadowAfter) this.renderer.shadowMap.needsUpdate = true;
+    this.shadowAfter = this.ctl.aftermath;
     const mine = now.faction, inView = now.sight && new Set(now.sight.units);
     /** Is this unit drawn in the view shown? (In the truth, every unit is.) */
     const shows = (id: number) => mine === null || !!inView?.has(id);
 
     const time = playing ? this.ctl.time : tick, frac = Math.max(0, Math.min(1, time - tick));
+    // Past the end of a finished match the units stand still, but what the last tick set going (a base blowing up,
+    // shots in the air) plays on in the aftermath (Controller.aftermath): `fxTime` is the time the effects are at.
+    const after = tick === this.model.length - 1 ? this.ctl.aftermath / 1000 : 0, fxTime = time + after * TICKS_PER_SECOND;
     const px = 1 / (CELL * camera.zoom); // one screen pixel at the middle of the view, in cells
     const mp = 1 / CELL;                 // one screen pixel at zoom 1
     const big = Math.max(1, Math.min(2, 0.62 / camera.zoom)); // zoomed far out, units are drawn larger than life
@@ -880,7 +887,7 @@ export class Scene {
       if (e.type !== 'died' || e.id === undefined || e.x === undefined || e.y === undefined) continue;
       if (mine !== null && !now.sight?.visible[e.y * this.model.map.width + e.x]) continue; // out of its sight
       for (let k = 0; k < DEBRIS_PIECES && n < this.pieces.instanceMatrix.count; k++) {
-        const p = debris(e.id, k, time - f);
+        const p = debris(e.id, k, fxTime - f);
         if (!p) continue;
         m4.compose(new Vector3(e.x + 0.5 + p.x, p.up + p.size / 2, e.y + 0.5 + p.y), q.setFromAxisAngle(axis, p.spin), new Vector3(p.size, p.size, p.size));
         this.pieces.setMatrixAt(n, m4);
@@ -945,6 +952,7 @@ export class Scene {
     const seenCell = (x: number, y: number) => mine === null || !!now.sight?.visible[y * this.model.map.width + x];
     this.fx.begin();
     const jolts: number[] = [], bigJolts: number[] = [];
+    let fallen = 0;
     // A self-destruct (rules.blast) is far bigger than a death: a fireball over its whole reach, a ring of fire along
     // the ground, a wider scorch and a harder jolt. Its 'blast' event comes with its 'died' one, on the same tick.
     const rules = this.model.blastRules(), reach = rules?.radius ?? 1;
@@ -952,8 +960,22 @@ export class Scene {
       const evs = this.model.eventsAt(f);
       const blew = new Set(evs.filter((e) => e.type === 'blast' && e.id !== undefined).map((e) => e.id));
       for (const e of evs) {
+        // A base: its own fall (fx.ts baseFall), timed in its own ticks, on burnt ground three cells across. A base
+        // falls with its faction ('eliminated', with no place: where it stood the tick before).
+        const was = e.type === 'eliminated' && e.id !== undefined ? this.model.unit(Math.max(0, f - 1), e.id) : undefined;
+        if (was?.kind === 'base' && seenCell(was.x, was.y)) {
+          const age = fxTime - f, id = was.id, fall = (time - f) * (FALL_RATE / TICKS_PER_SECOND) + after * FALL_RATE;
+          for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [1, -1], [-1, 1]]) for (const q of scorch(id + dx * 7 + dy * 13, was.x + dx * 0.9, was.y + dy * 0.9, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha * (dx || dy ? 0.75 : 1));
+          const light = fallLight(fall);
+          if (light > 0) for (const r of [4, 2.6, 1.5]) under.disc(was.x + 0.5, was.y + 0.5, r, 0xffb050, 0.12 * light);
+          const b = baseFall(id, was.x + 0.5, was.y + 0.5, fall, this.model.factions[was.faction]?.colour ?? 0x8a929c);
+          this.fx.add(b.hot, true);
+          this.fx.add(b.lit, false);
+          fallen = Math.max(fallen, fallShake(fall));
+          continue;
+        }
         if (e.type !== 'died' || e.x === undefined || e.y === undefined || !seenCell(e.x, e.y)) continue;
-        const age = time - f, id = e.id ?? f, big = blew.has(e.id);
+        const age = fxTime - f, id = e.id ?? f, big = blew.has(e.id);
         for (const q of scorch(id, e.x, e.y, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha);
         if (big) for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) for (const q of scorch(id + dx * 7 + dy * 13, e.x + dx * 0.6 * reach, e.y + dy * 0.6 * reach, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha * 0.8);
         if (age >= SMOKE_START + SMOKE_TICKS) continue;
@@ -975,12 +997,12 @@ export class Scene {
       under.disc(p.x, p.y, reach + 0.5, 0xff3020, 0.08 + 0.14 * pulse);
       under.ring(p.x, p.y, reach + 0.5, 3 * px + 2.5 * mp, 0xff3020, 0.55 + 0.4 * pulse);
     }
-    this.shaken = blastShake(jolts, bigJolts);
+    this.shaken = Math.max(blastShake(jolts, bigJolts), fallen);
     if (this.shaken > 0) { const k = time * 37; this.eye.position.x += Math.sin(k) * this.shaken; this.eye.position.y += Math.cos(k * 1.3) * this.shaken; }
     // Shots: a bolt and its sparks, and chips off the trees they hit; chips off the deposits being mined.
     const v3 = new Vector3();
     for (let f = Math.max(0, tick - Math.ceil(BOLT_TICKS + Math.max(SPARK_TICKS, CHIP_TICKS))); f <= tick; f++) {
-      const fr = this.model.frame(f), age = time - f;
+      const fr = this.model.frame(f), age = fxTime - f;
       const hits: { from: number; x: number; y: number; tree: number | null; seen: boolean }[] = [];
       const blasted = new Set(this.model.eventsAt(f).filter((e) => e.type === 'blast').map((e) => e.id));
       for (const [from, to] of fr.shots) { if (blasted.has(from)) continue; const b = this.where(to, f); if (b) hits.push({ from, x: b.x, y: b.y, tree: null, seen: shows(to) }); }
@@ -1004,7 +1026,7 @@ export class Scene {
     }
     this.fx.end();
     for (let f = Math.max(0, tick - 1); f <= tick; f++) {
-      const age = time - f;
+      const age = fxTime - f;
       if (age > SHOT_TICKS) continue;
       const fade = 1 - age / SHOT_TICKS;
       // Shots at units, then shots at trees: a tree's cell shows when the faction sees it.

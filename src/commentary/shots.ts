@@ -138,6 +138,73 @@ export function shotAtTick(file: ShotsFile, tick: number): number {
 }
 export function cutMs(file: ShotsFile): number { return file.shots.reduce((sum, s) => sum + shotMs(s), titleMs(file)); }
 
+// ---- the finale ----
+
+/** Where and when a base fell on the last tick of a match: what a cut must end on, and give time to blow up. */
+export interface Finale { tick: number; x: number; y: number }
+/** The base that fell on the last tick of these ticks (as a replay has them), if one did: a match won by
+ *  destroying a base ends on the tick the base falls. */
+export function finaleOf(ticks: readonly { units: readonly (readonly number[])[]; ev: readonly { type: string; id?: number; x?: number; y?: number }[] }[]): Finale | null {
+  const end = ticks.length - 1;
+  if (end < 1) return null;
+  // A base that falls is 'eliminated' (its faction with it), where it stood the tick before.
+  for (const e of ticks[end].ev) {
+    if ((e.type !== 'eliminated' && e.type !== 'died') || e.id === undefined) continue;
+    const row = ticks[end - 1].units.find((r) => r[0] === e.id);
+    if (row && row[1] === 1) return { tick: end, x: row[3], y: row[4] };
+  }
+  return null;
+}
+/** How long a cut stays on a fallen base once its last tick is reached, at the least, before the closing card or
+ *  the end: long enough for the base to blow up and burn (viewer/src/fx.ts baseFall) and its sound to be heard. */
+export const FINALE_MS = 4500;
+/** How close the base sits to the finale's camera when the cut does not choose one. */
+export const FINALE_CAMERA = { zoom: 2.2, tilt: 46 };
+/** A camera that has the base at (x, y) well in the picture, not lost in the whole map. */
+function near(camera: ShotCamera, x: number, y: number): boolean {
+  if ('fit' in camera) {
+    if (camera.fit === 'map') return false;
+    const f = camera.fit;
+    return Math.max(f.width, f.height) <= 26 && x >= f.x && y >= f.y && x < f.x + f.width && y < f.y + f.height;
+  }
+  return 'x' in camera && camera.zoom >= 1.2 && Math.hypot(camera.x - x, camera.y - y) <= 6 / Math.min(2, camera.zoom);
+}
+
+/**
+ * The shots of a cut with time made, if it has too little, to watch the base fall: from the moment the cut reaches
+ * the last tick, FINALE_MS on the base, before any closing card. Where the shots that reach it do not look at the
+ * base for that long, a still of the last tick is put in after them (in their camera, if they were looking at it,
+ * so that it runs on unbroken; else close on the base). A cut that never reaches the last tick gets the still at its end.
+ */
+export function withFinale(shots: readonly Shot[], finale: Finale): Shot[] {
+  const end = finale.tick, out = [...shots];
+  const still = (s: Shot) => s.from === end && (s.speed === 0 || s.to === end);
+  let k = out.length;
+  while (k > 0 && still(out[k - 1])) k--;
+  const arrival = k > 0 && out[k - 1].to === end && out[k - 1].speed > 0 ? k - 1 : k;
+  let watched = 0, i = arrival;
+  for (; i < out.length; i++) {
+    const s = out[i];
+    if (s.outro || !near(s.camera, finale.x, finale.y)) break;
+    const speed = playSpeed(s);
+    watched += shotMs(s) - (i === arrival && speed > 0 ? ((end - s.from) / speed) * 1000 : 0);
+  }
+  if (watched >= FINALE_MS) return out;
+  const before = i > arrival ? out[i - 1] : null, a = before?.angle;
+  // After the shot that plays into the fall, whatever it looked at.
+  if (i === arrival && arrival === k - 1) i++;
+  const angle: ShotAngle = before ? { ...(a?.yaw !== undefined || a?.turn ? { yaw: (a?.yaw ?? SHOT_ANGLE.yaw) + (a?.turn ?? 0) } : {}), ...(a?.tilt !== undefined ? { tilt: a.tilt } : {}) } : { tilt: FINALE_CAMERA.tilt };
+  const yaw = angle.yaw === undefined ? undefined : ((angle.yaw % 360) + 540) % 360 - 180;
+  out.splice(i, 0, {
+    from: end, to: end, speed: 0, holdMs: Math.round(FINALE_MS - watched),
+    camera: before ? before.camera : { x: finale.x, y: finale.y, zoom: FINALE_CAMERA.zoom },
+    ...(Object.keys(angle).length ? { angle: { ...angle, ...(yaw !== undefined ? { yaw } : {}) } } : {}),
+    ...(before?.view !== undefined ? { view: before.view } : {}), ...(before?.hud === false ? { hud: false } : {}),
+    narration: '',
+  });
+  return out;
+}
+
 // ---- validation ----
 
 export type ShotsResult = { ok: true; file: ShotsFile; warnings: string[] } | { ok: false; errors: string[] };
@@ -151,9 +218,10 @@ const minutes = (ms: number) => `${Math.floor(ms / 60000)} min ${Math.round((ms 
  * Check a shots file that has been parsed from JSON, and give back a clean copy: only the fields of the format,
  * every one within its bounds. One message for each fault, saying where it is. Fields that are not in the format
  * are dropped, with a warning each. `replay`: how many ticks and factions the replay has, when it is to hand, so
- * that ticks and views that are not in it are faults too.
+ * that ticks and views that are not in it are faults too; with its `finale` (`finaleOf`), the cut is given the time to
+ * watch the base fall that it needs (`withFinale`), so that the cut played is the same wherever it is checked.
  */
-export function validateShots(input: unknown, replay?: { length: number; factions: number }): ShotsResult {
+export function validateShots(input: unknown, replay?: { length: number; factions: number; finale?: Finale | null }): ShotsResult {
   const errors: string[] = [], warnings: string[] = [];
   /** Warn of the fields of `o` that are not in `known`. */
   const extras = (o: Fields, known: string[], where: string) => {
@@ -294,7 +362,9 @@ export function validateShots(input: unknown, replay?: { length: number; faction
     });
   });
   if (errors.length) return { ok: false, errors };
-  const file: ShotsFile = { version: 1, replay: replayName, author, title, shots, ...(cast ? { cast } : {}) };
+  // The base that fell at the end is given its time to blow up, whatever the cut's own shots did (`withFinale`).
+  const played = replay?.finale ? withFinale(shots, replay.finale) : shots;
+  const file: ShotsFile = { version: 1, replay: replayName, author, title, shots: played, ...(cast ? { cast } : {}) };
   const total = cutMs(file);
   if (total > SHOT_LIMITS.cutMs) return { ok: false, errors: [`the cut is ${minutes(total)} long; at most ${minutes(SHOT_LIMITS.cutMs)}`] };
   return { ok: true, file, warnings };
@@ -467,6 +537,9 @@ export interface DirectorState {
   shotMs: number; shotLength: number;
   /** The tick to show; `time` is the same with the fraction of the way to the next, for smooth movement. */
   tick: number; time: number;
+  /** On the match's last tick (the director's `end`): for how many milliseconds the cut has stood on it without a
+   *  break, so that what happens then (a base blowing up) plays on while the match itself is over. 0 elsewhere. */
+  after: number;
   /** The shot's ticks are running: false on a still, during a hold, on the title card and at the end. */
   moving: boolean;
   /** The shot's ticks per second as it plays: its speed, or slower where its lines run long (see `playSpeed`); 0 for a still. */
@@ -506,8 +579,12 @@ export class Director {
   private ms = 0;
   private running = false;
 
-  /** `file`: a validated shots file (see `validateShots`). */
-  constructor(readonly file: ShotsFile) {
+  /** The match's last tick, where the cut keeps time after the ticks stop (`after`); null when not told. */
+  readonly end: number | null;
+
+  /** `file`: a validated shots file (see `validateShots`). `end`: the match's last tick. */
+  constructor(readonly file: ShotsFile, opts: { end?: number } = {}) {
+    this.end = opts.end ?? null;
     this.starts = shotStarts(file);
     this.scripted = file.shots.some((sh) => !!sh.lines?.length);
     this.total = cutMs(file);
@@ -558,7 +635,7 @@ export class Director {
     return {
       yaw: ((yaw % 360) + 540) % 360 - 180, tilt: a.tilt ?? SHOT_ANGLE.tilt,
       phase: done ? 'done' : onTitle ? 'title' : 'shot', shot: i, ms: now, total, shotMs: into, shotLength: length,
-      tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed,
+      tick: Math.floor(time + 1e-9), time, after: onTitle ? 0 : this.after(i, now, time), moving: !onTitle && !done && time < shot.to, speed,
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
       card: onTitle || done ? null : shot.card ?? null, quote: onTitle || done ? null : shot.quote ?? null, callouts: onTitle || done ? [] : shot.callouts ?? [],
       hud: !onTitle && shot.hud !== false,
@@ -566,5 +643,27 @@ export class Director {
       title: onTitle ? title : '', caption, line, notes: shot.notes && !this.scripted ? [...shot.notes] : [],
       playing: false, done,
     };
+  }
+
+  /** For how long the cut has been on the last tick, at `now` in shot `i` showing `time`: back to the moment it
+   *  got there, through the shots before that were on it too. */
+  private after(i: number, now: number, time: number): number {
+    const end = this.end, shots = this.file.shots;
+    if (end === null || time < end) return 0;
+    /** When shot `k` gets to the last tick, from the start of the cut; null if it never shows it. */
+    const reaches = (k: number): number | null => {
+      const s = shots[k], speed = playSpeed(s);
+      if (s.to !== end && !(speed === 0 && s.from === end)) return null;
+      return this.starts[k] + (speed > 0 ? ((end - s.from) / speed) * 1000 : 0);
+    };
+    let at = reaches(i);
+    if (at === null) return 0;
+    for (let k = i - 1; k >= 0 && at === this.starts[k + 1]; k--) {
+      const s = shots[k], from = reaches(k);
+      // The shot before ended on the last tick too: it was on it from when it got there to its end.
+      if (from === null || s.to !== end) break;
+      at = from;
+    }
+    return Math.max(0, now - at);
   }
 }

@@ -7,6 +7,8 @@ import type { FactionSight, Inspection, ResimSource } from './resim-client';
 import type { AgentActivity } from '../../src/harness/live';
 import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
 export const TICKS_PER_SECOND = 10;
+/** How long the aftermath of a finished match keeps counting (`Controller.aftermath`): past the end of the longest of it. */
+export const AFTERMATH_MS = 12_000;
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
 /** The camera's height above the ground, in degrees: from skimming it to straight down; and where it starts. */
 export const TILT_MIN = 20, TILT_MAX = 89, TILT_DEFAULT = 58;
@@ -71,6 +73,12 @@ export class Controller {
   readonly state: ViewState;
   /** Playback position in ticks, with the fraction of the way to the next one while playing. */
   time = 0;
+  /** Milliseconds since playback reached the end of a finished match (or, in a cut, since the cut got to its last
+   *  tick: `setAftermath`), up to AFTERMATH_MS: what happened on the last tick, a base blowing up, plays on through
+   *  it. 0 anywhere else. */
+  aftermath = 0;
+  /** Playback reached the end of the match by playing, and the aftermath is counting. */
+  private ending = false;
   private listeners = new Set<Listener>();
   private resim: ResimSource | null = null;
   private timeline: readonly TimelineEvent[] = [];
@@ -96,6 +104,7 @@ export class Controller {
     if (this.live?.following) { this.live = { ...this.live, following: false }; this.state.playing = false; }
     this.state.tick = Math.max(0, Math.min(this.last(), Math.round(tick)));
     this.time = this.state.tick;
+    this.ending = false; this.aftermath = 0;
     this.changed();
   }
   step(by: number): void { this.pause(); this.goTo(this.state.tick + by); }
@@ -103,6 +112,7 @@ export class Controller {
     // At the newest tick of a match still running there is nothing to play but what comes next.
     if (this.live && this.liveOpen() && this.state.tick >= this.last()) { this.follow(true); return; }
     if (this.state.tick >= this.last()) { this.state.tick = 0; this.time = 0; }
+    this.ending = false; this.aftermath = 0;
     this.state.playing = true;
     this.changed();
   }
@@ -236,9 +246,14 @@ export class Controller {
   handClock = false;
   /** Called once per drawn frame with the milliseconds since the last one. */
   advance(ms: number): void { if (!this.handClock) this.pass(ms); }
+  /** The aftermath as a cut's clock says it is (the director keeps its own): the controller stops counting its own. */
+  setAftermath(ms: number): void { this.ending = false; this.aftermath = Math.max(0, Math.min(AFTERMATH_MS, ms)); }
   /** Let this many milliseconds of playback pass. */
   pass(ms: number): void {
-    if (!this.state.playing) return;
+    if (!this.state.playing) {
+      if (this.ending && ms > 0) this.aftermath = Math.min(AFTERMATH_MS, this.aftermath + ms);
+      return;
+    }
     const live = this.live, last = this.last(), before = this.state.tick;
     if (live?.following) {
       // Play towards the newest tick: at least at normal speed, faster the further behind, and wait there.
@@ -250,6 +265,7 @@ export class Controller {
       if (this.time >= last && !this.liveOpen()) { // the match ended and playback has reached its end
         this.live = { ...live, following: false };
         this.state.playing = false;
+        this.ending = true; this.aftermath = 0;
         this.changed();
       } else if (this.state.tick !== before) this.changed();
       return;
@@ -258,7 +274,7 @@ export class Controller {
     if (this.time >= last) {
       this.time = last; this.state.tick = last;
       // Playing into the newest tick of a match still running: stay with it.
-      if (live && this.liveOpen()) this.live = { ...live, following: true }; else this.state.playing = false;
+      if (live && this.liveOpen()) this.live = { ...live, following: true }; else { this.state.playing = false; this.ending = true; this.aftermath = 0; }
       this.changed();
       return;
     }

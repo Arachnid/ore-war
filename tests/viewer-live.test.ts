@@ -10,7 +10,7 @@ import { PARTS, RULES } from '../src/config';
 import { REPLAY_VERSION, type HeaderLine, type ReplayLine, type TickLine, type WakeLine } from '../src/replay/format';
 import { addLine, emptyReplay, parseReplayLines, replayFromLines } from '../src/replay/reader';
 import { Resim, resimPart } from '../src/replay/resim';
-import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
+import { AFTERMATH_MS, Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
 import { AgentFeed } from '../viewer/src/feed';
 import { DevSource, LiveSession, SocketSource, replayEvents, type RunnerEvent, type SocketLike } from '../viewer/src/live';
 import { liveText } from '../viewer/src/live-view';
@@ -753,5 +753,36 @@ describe('following', () => {
     expect(resim!.status()!.length).toBe(400);
     expect((await ctl!.inspect(unit.id, 399))!.frame).toBe(399);
     expect(resim!.engine.verifyAll()).toMatchObject({ mismatches: [], checked: resim!.status()!.hashes });
+  });
+});
+
+describe('the aftermath of a finished match', () => {
+  it('counts on from when playback reaches the end, and stops counting anywhere else', () => {
+    const c = new Controller(50, { x: 0, y: 0, zoom: 1 }, 2);
+    c.handClock = true;
+    c.goTo(40); c.setSpeed(1); c.play();
+    c.pass(500); // five ticks
+    expect([c.state.tick, c.aftermath]).toEqual([45, 0]);
+    c.pass(1000); // reaches tick 49 and stops there
+    expect([c.state.tick, c.state.playing, c.aftermath]).toEqual([49, false, 0]);
+    c.pass(300); c.pass(200);
+    expect(c.aftermath).toBe(500);
+    c.pass(AFTERMATH_MS * 2);
+    expect(c.aftermath).toBe(AFTERMATH_MS);
+    c.goTo(49);
+    expect(c.aftermath).toBe(0);
+    c.pass(300); // put at the end, not played into it: nothing to play on
+    expect(c.aftermath).toBe(0);
+  });
+
+  it('is what a cut says it is, when a cut sets it', () => {
+    const c = new Controller(50, { x: 0, y: 0, zoom: 1 }, 2);
+    c.handClock = true;
+    c.goTo(45); c.play(); c.pass(1000);
+    c.pass(200);
+    expect(c.aftermath).toBe(200);
+    c.setAftermath(1234);
+    c.pass(500);
+    expect(c.aftermath).toBe(1234);
   });
 });

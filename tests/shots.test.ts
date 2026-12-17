@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { CameraSpring, Director, FOLLOW_JUMP_MS, FOLLOW_LAG_MS, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, UPRIGHT_KEEP, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { CameraSpring, Director, FINALE_CAMERA, FINALE_MS, FOLLOW_JUMP_MS, FOLLOW_LAG_MS, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, UPRIGHT_KEEP, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, finaleOf, withFinale, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -344,7 +344,7 @@ describe('Director', () => {
     const d = new Director(cut);
     expect(d.playing).toBe(false);
     expect(d.state).toEqual({
-      phase: 'title', shot: 0, ms: 0, total: 11_000, shotMs: 0, shotLength: 3000, tick: 0, time: 0, moving: false, speed: 50,
+      phase: 'title', shot: 0, ms: 0, total: 11_000, shotMs: 0, shotLength: 3000, tick: 0, time: 0, after: 0, moving: false, speed: 50,
       camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', line: null, notes: [1, 2], card: null, quote: null, callouts: [], hud: false, outro: null, playing: false, done: false,
     });
     // paused, time does not pass
@@ -604,5 +604,80 @@ describe('slowing a shot to fill its time', () => {
     expect(long.at(0).speed).toBeCloseTo(slowest, 9);
     expect(long.at(2999)).toMatchObject({ tick: 99, moving: false }); // 3 s of ticks at two thirds speed
     expect(long.at(5000)).toMatchObject({ tick: 99, moving: false, shot: 0 });
+  });
+});
+
+describe('the finale: time to watch the base fall', () => {
+  const base = { tick: 300, x: 20, y: 10 };
+  const near = { x: 20, y: 10, zoom: 2.5 };
+  const tick = (units: number[][], ev: { type: string; id?: number; x?: number; y?: number }[] = []) => ({ units, ev });
+  /** How long a cut stands on the last tick, close on the base, from when it gets there to the closing card. */
+  const onBase = (shots: Shot[]) => {
+    const f: ShotsFile = { version: 1, replay: SHA, author: 'hand', title: '', shots };
+    const d = new Director(f, { end: base.tick }), out = shots.findIndex((s) => s.outro), stop = out < 0 ? d.total : d.starts[out];
+    let ms = 0;
+    for (let t = 0; t < stop; t += 10) { const s = d.at(t); if (s.tick === base.tick && s.after > 0 && !('fit' in s.camera && s.camera.fit === 'map')) ms += 10; }
+    return ms;
+  };
+
+  it('finds the base that fell on the last tick, and nothing when a bot or nothing died then', () => {
+    const ticks = [tick([[1, 1, 0, 20, 10], [2, 0, 1, 5, 5]]), tick([[2, 0, 1, 5, 5]], [{ type: 'died', id: 1, x: 20, y: 10 }])];
+    expect(finaleOf(ticks)).toEqual({ tick: 1, x: 20, y: 10 });
+    // As the game has it: the base falls with its faction, and the event says no more than which unit.
+    expect(finaleOf([ticks[0], tick([[2, 0, 1, 5, 5]], [{ type: 'eliminated', id: 1 }])])).toEqual({ tick: 1, x: 20, y: 10 });
+    expect(finaleOf([ticks[0], tick([[1, 1, 0, 20, 10]], [{ type: 'died', id: 2, x: 5, y: 5 }])])).toBeNull();
+    expect(finaleOf([ticks[0], tick(ticks[0].units)])).toBeNull();
+    expect(finaleOf([ticks[0]])).toBeNull();
+  });
+
+  it('puts a still on the base after a shot that plays into the fall and cuts straight to the closing card', () => {
+    const shots = [shot({ from: 200, to: 300, speed: 20, camera: near, angle: { yaw: 10, tilt: 35, turn: 20 }, narration: '' }), shot({ from: 300, to: 300, speed: 0, holdMs: 4000, camera: { fit: 'map' }, narration: '', outro: { takeaways: [] } })];
+    expect(onBase(shots)).toBeLessThan(100);
+    const out = withFinale(shots, base);
+    expect(out).toHaveLength(3);
+    // It runs on from the shot before, in its camera and where its turn left it.
+    expect(out[1]).toEqual({ from: 300, to: 300, speed: 0, holdMs: expect.any(Number), camera: near, angle: { yaw: 30, tilt: 35 }, narration: '' });
+    expect(onBase(out)).toBeGreaterThanOrEqual(FINALE_MS - 20);
+    expect(out[2]).toBe(shots[1]);
+  });
+
+  it('counts the time a shot already spends on the last tick, and leaves a cut that gives enough alone', () => {
+    const long = [shot({ from: 250, to: 300, speed: 25, holdMs: 5000, camera: near, narration: '' })];
+    expect(withFinale(long, base)).toEqual(long);
+    const short = [shot({ from: 250, to: 300, speed: 25, holdMs: 1000, camera: near, narration: '' })];
+    const out = withFinale(short, base);
+    expect(out).toHaveLength(2);
+    expect(out[1].holdMs).toBeCloseTo(FINALE_MS - (shotMs(short[0]) - 2000), -1);
+  });
+
+  it('goes close on the base when the cut was looking elsewhere, or never reached the end', () => {
+    for (const shots of [
+      [shot({ from: 250, to: 300, speed: 25, camera: { fit: 'map' }, narration: '' })],
+      [shot({ from: 250, to: 300, speed: 25, camera: { x: 2, y: 30, zoom: 3 }, narration: '' })],
+      [shot({ from: 0, to: 120, speed: 40, narration: '' })],
+    ]) {
+      const out = withFinale(shots, base);
+      expect(out.at(-1)).toEqual({ from: 300, to: 300, speed: 0, holdMs: FINALE_MS, camera: { x: 20, y: 10, zoom: FINALE_CAMERA.zoom }, angle: { tilt: FINALE_CAMERA.tilt }, narration: '' });
+    }
+  });
+
+  it('is given by validateShots when told the finale, and the cut grows by it', () => {
+    const input = file([shot({ from: 250, to: 300, speed: 25, camera: near, narration: '' })]);
+    const plain = good(input, { length: 301, factions: 2 }).file, given = (validateShots(input, { length: 301, factions: 2, finale: base }) as { file: ShotsFile }).file;
+    expect(given.shots).toHaveLength(2);
+    expect(cutMs(given)).toBeGreaterThan(cutMs(plain));
+  });
+
+  it('keeps the time on the last tick through the shots that stand on it, and none elsewhere', () => {
+    const shots = [shot({ from: 0, to: 100, speed: 50, narration: '' }), shot({ from: 250, to: 300, speed: 25, camera: near, narration: '' }), shot({ from: 300, to: 300, speed: 0, holdMs: 3000, camera: { fit: 'map' }, narration: '' })];
+    const d = new Director({ version: 1, replay: SHA, author: 'hand', title: '', shots }, { end: 300 });
+    const reach = d.starts[1] + 2000; // 50 ticks at 25 a second
+    expect(d.at(d.starts[0] + 500).after).toBe(0);
+    expect(d.at(reach - 100).after).toBe(0);
+    expect(d.at(reach + 400).after).toBeCloseTo(400);
+    expect(d.at(d.starts[2] + 1000).after).toBeCloseTo(d.starts[2] + 1000 - reach);
+    expect(d.at(d.total).after).toBeCloseTo(d.total - reach);
+    // Without being told the end, there is no aftermath.
+    expect(new Director(d.file).at(d.total).after).toBe(0);
   });
 });

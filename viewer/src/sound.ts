@@ -25,7 +25,7 @@ export const CLIPS: Record<CueKind, { clip: string; level: number; vary: boolean
   shot: { clip: 'gun_laser', level: 0.42, vary: true }, // the clip is chosen by faction: see gunOf
   hit: { clip: 'impact', level: 0.3, vary: true },
   blast: { clip: 'explode_bot', level: 0.85, vary: true },
-  fall: { clip: 'explode_base', level: 1, vary: false },
+  fall: { clip: 'explode_base', level: 1.4, vary: false }, // a base: over the gunfire round it
   detonate: { clip: 'self_destruct', level: 1, vary: true }, // a bomber's self-destruct (rules.blast)
   arming: { clip: 'arm_beep', level: 0.55, vary: false },
   chop: { clip: 'chop', level: 0.5, vary: true },
@@ -75,8 +75,11 @@ export function cuesBetween(model: ReplayModel, from: number, to: number, heard:
     for (const [x, y, hp] of fr.trees ?? []) if (hp === 0) add({ at: f + LANDS, kind: 'felled', x, y, faction: -1, seed: y * width + x });
     for (const e of model.eventsAt(f)) {
       if (e.type === 'died' && e.x !== undefined && e.y !== undefined) {
-        const was = e.id === undefined ? undefined : model.unit(Math.max(0, f - 1), e.id);
-        add({ at: f, kind: was?.kind === 'base' ? 'fall' : blasted.has(e.id) ? 'detonate' : 'blast', x: e.x, y: e.y, faction: e.faction ?? -1, seed: e.id ?? f });
+        add({ at: f, kind: blasted.has(e.id) ? 'detonate' : 'blast', x: e.x, y: e.y, faction: e.faction ?? -1, seed: e.id ?? f });
+      } else if (e.type === 'eliminated' && e.id !== undefined) {
+        // A base falls with its faction ('eliminated', without a place: where it stood the tick before).
+        const was = model.unit(Math.max(0, f - 1), e.id);
+        if (was?.kind === 'base') add({ at: f, kind: 'fall', x: was.x, y: was.y, faction: e.faction ?? was.faction, seed: e.id });
       } else if (e.type === 'arming' && e.x !== undefined && e.y !== undefined) {
         add({ at: f, kind: 'arming', x: e.x, y: e.y, faction: e.faction ?? -1, seed: e.id ?? f });
       } else if (e.type === 'built' && e.id !== undefined) {
@@ -146,6 +149,9 @@ export class GameSound {
   private loading = false;
   private bed: AudioBufferSourceNode | null = null;
   private last: number | null = null;
+  /** The last frame was playing: the frame that stops at the end (of a cut's shot, or of the match) still sounds
+   *  what it passed on the way there, a base that fell on the last tick above all. */
+  private wasPlaying = false;
   private on: boolean;
   /** For a video: what each frame passed, against the cut's clock (milliseconds). */
   private log: Note[] | null = null;
@@ -180,8 +186,9 @@ export class GameSound {
    * playback, `ear` the camera, `heard` whether the view shown hears a cell, `ms` the cut's clock when recording.
    */
   frame(time: number, playing: boolean, speed: number, ear: Ear, heard: (x: number, y: number) => boolean, ms?: number): void {
-    const last = this.last;
+    const last = this.last, was = this.wasPlaying;
     this.last = time;
+    this.wasPlaying = playing;
     const live = !this.log;
     if (live) {
       // The clips are fetched the first time there is something to hear: not for a page only looked at, or left at once.
@@ -194,11 +201,34 @@ export class GameSound {
       if (this.bed && !playing) this.quiet();
       if (!ready) return;
     }
-    if (!playing || last === null || time <= last || time - last > JUMP_TICKS) return;
-    const due = choose(cuesBetween(this.model, last, time, heard), ear, speed);
+    if (time < this.model.length - 1) this.fell = false;
+    if (!(playing || was) || last === null || time <= last || time - last > JUMP_TICKS) return;
+    this.sound(choose(cuesBetween(this.model, last, time, heard), ear, speed), ms);
+  }
+
+  /**
+   * Called for each frame drawn with the aftermath of the match (Controller.aftermath, ms): a cut that comes to the
+   * last tick by a cut rather than by playing into it still hears the base fall, once, as its aftermath begins. A
+   * page that opens in the middle of the aftermath (a part of a video drawn in parts) hears nothing new.
+   */
+  aftermath(ms: number, ear: Ear, heard: (x: number, y: number) => boolean, cutMs?: number): void {
+    const before = this.afterBefore;
+    this.afterBefore = ms;
+    if (this.fell || before !== 0 || ms <= 0) return;
+    const end = this.model.length - 1;
+    this.sound(choose(cuesBetween(this.model, end - 1, end, heard).filter((c) => c.kind === 'fall'), ear, 1), cutMs);
+  }
+  /** The aftermath the last frame had; null before the first. */
+  private afterBefore: number | null = null;
+  /** The base's fall on the last tick has been heard since the last tick was reached. */
+  private fell = false;
+
+  private sound(due: { cue: Cue; gain: number; pan: number }[], ms: number | undefined): void {
+    if (due.some((d) => d.cue.kind === 'fall')) this.fell = true;
     if (this.log) { if (ms !== undefined) for (const d of due) this.log.push({ ms, ...d }); return; }
-    const now = this.ctx!.currentTime;
-    for (const d of due) start(this.ctx!, this.out!, this.clips!.get(clipOf(d.cue)), now, d.gain, d.pan, rateOf(d.cue));
+    if (!this.on || this.ctx?.state !== 'running' || !this.out || !this.clips) return;
+    const now = this.ctx.currentTime;
+    for (const d of due) start(this.ctx, this.out, this.clips.get(clipOf(d.cue)), now, d.gain, d.pan, rateOf(d.cue));
   }
 
   /** How many sounds have been noted for the video: for tests. */

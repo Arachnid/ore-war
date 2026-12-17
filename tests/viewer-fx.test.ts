@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BOLT_TICKS, CHIP_TICKS, FIRE_CUBES, FIRE_TICKS, SCORCH_TICKS, SHAKE_MAX, SHAKE_TICKS, SMOKE_CUBES, SMOKE_START, SMOKE_TICKS, SPARKS, SPARK_TICKS, blast, chips, fireColour, scorch, shake, shot } from '../viewer/src/fx';
+import { FALL_RATE, FALL_SMOKE, FALL_TICKS, baseFall, fallLight, fallShake, BOLT_TICKS, CHIP_TICKS, FIRE_CUBES, FIRE_TICKS, SCORCH_TICKS, SHAKE_MAX, SHAKE_TICKS, SMOKE_CUBES, SMOKE_START, SMOKE_TICKS, SPARKS, SPARK_TICKS, blast, chips, fireColour, scorch, shake, shot } from '../viewer/src/fx';
 
 describe('blasts', () => {
   it('flash and burn at once, smoke after, and are gone once the smoke has climbed away', () => {
@@ -96,5 +96,37 @@ describe('chips', () => {
     expect(chips(4, 6.5, 6.5, CHIP_TICKS, [0x111111], 5)).toEqual([]);
     expect(chips(4, 6.5, 6.5, -0.1, [0x111111], 5)).toEqual([]);
     expect(chips(4, 6.5, 6.5, 2, [1], 3)).toEqual(chips(4, 6.5, 6.5, 2, [1], 3));
+  });
+});
+
+describe('a base blowing up', () => {
+  const at = (age: number) => baseFall(5, 20.5, 10.5, age, 0xd4651d);
+  it('is a far bigger fire than a bot\'s death, and plays the same every time', () => {
+    const big = at(8), small = blast(5, 20.5, 10.5, 4);
+    expect(big.hot.length).toBeGreaterThan(small.hot.length * 4);
+    expect(Math.max(...big.hot.map((c) => c.y))).toBeGreaterThan(Math.max(...small.hot.map((c) => c.y)));
+    expect(at(13.5)).toEqual(at(13.5));
+    expect(baseFall(6, 20.5, 10.5, 13.5, 0xd4651d)).not.toEqual(at(13.5));
+    expect(at(-1)).toEqual({ hot: [], lit: [] });
+  });
+
+  it('leaves its pieces lying in the base\'s colour, burning out, then smoke alone, then the ruin', () => {
+    const late = at(FALL_TICKS + 5);
+    expect(late.hot).toEqual([]);
+    const ruin = at(FALL_SMOKE + 50).lit;
+    expect(ruin.filter((c) => c.colour === 0xd4651d).length).toBeGreaterThan(5);
+    for (const c of ruin) { expect(c.y).toBeCloseTo(c.size / 2); expect(Math.hypot(c.x - 20.5, c.z - 10.5)).toBeLessThan(4.5); }
+    expect(at(FALL_SMOKE + 50)).toEqual(at(FALL_SMOKE + 500));
+  });
+
+  it('lights the ground and shakes the camera hardest at the big blast, then settles', () => {
+    expect(fallLight(6)).toBe(1);
+    expect(fallLight(FALL_TICKS)).toBeLessThan(0.1);
+    expect(fallLight(-1)).toBe(0);
+    expect(fallShake(5)).toBeGreaterThan(SHAKE_MAX * 3);
+    expect(fallShake(40)).toBeLessThan(SHAKE_MAX);
+    expect(fallShake(FALL_TICKS)).toBe(0);
+    // It all plays within a few seconds of standing on the end.
+    expect(FALL_SMOKE / FALL_RATE).toBeLessThan(10);
   });
 });
