@@ -7,15 +7,17 @@
 //                                         end your turn (if one is open) and hold until your next wake-up, then
 //                                         print its report; before the match, hold until both teams are waiting
 //   orewar ping                           say you are still there: keeps a turn open while you think
+//   orewar view                           the link to your own viewer of the match, as your side knows it
 //   orewar leave                          forget the challenge on this machine
 //
 // What it remembers is one small file: the site, the challenge's code, the team's token and the newest turn it has
 // read. OREWAR_CONFIG names the file (default: orewar/team.json in the user's config folder), so two teams can be
 // played from one machine. A dev box sets OREWAR_GAME_URL instead, and none of this is used there.
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { CHALLENGES_PATH, CHALLENGE_CODE, challengeApiPath, challengeDoorPath, type AcceptChallengeResponse, type CreateChallengeResponse } from '../server/api';
+import { CHALLENGES_PATH, CHALLENGE_CODE, challengeApiPath, challengeDoorPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse } from '../server/api';
 import type { WaitReply } from '../harness/team';
 
 type Out = (text: string) => void;
@@ -24,13 +26,14 @@ export interface KitEnv { OREWAR_SITE?: string; OREWAR_CONFIG?: string; XDG_CONF
 export interface TeamFile { site: string; code: string; token: string; name: string; seen: number }
 
 export const DEFAULT_SITE = 'https://orewars.ai';
-export const KIT_COMMANDS = new Set(['challenge', 'accept', 'wait', 'ping', 'leave']);
+export const KIT_COMMANDS = new Set(['challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
 export const KIT_HELP = [
   'Team commands (playing from your own machine):',
   '  challenge          make a challenge and print the link to send the other team (--name <team>, --site <url>)',
   '  accept <code>      take up a challenge you were sent (--name <team>)',
   '  wait               end your turn and hold until your next wake-up, then print its report (--next_wake <ticks>, --keepalive <minutes>, --out <file>)',
   '  ping               say you are still there: keeps your turn open while you think',
+  '  view               print the private link to your own viewer of the match: what your side knows, live',
   '  leave              forget the challenge on this machine',
 ].join('\n');
 
@@ -50,6 +53,13 @@ function saveTeam(env: KitEnv, team: TeamFile): void {
   // The token is the team's way into its match: the file is the owner's alone.
   writeFileSync(file, JSON.stringify(team, null, 2) + '\n', { mode: 0o600 });
 }
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+/** The team's key to its own viewer: the site keeps only its token's hash, and works the key out from that
+ *  (cloud/src/challenge.ts viewKeyOf). It opens the view and takes no command. */
+export const viewKey = (token: string): string => sha256(`view:${sha256(token)}`);
+/** The link to the team's own viewer. The key is after the `#`: a browser never sends that part to a server. */
+export const viewLink = (team: TeamFile): string => team.site + teamViewPath(team.code, viewKey(team.token));
+
 /** Where a team's game commands go: the door of its challenge's match. */
 export const doorOf = (team: TeamFile): string => team.site + challengeDoorPath(team.code);
 
@@ -116,14 +126,22 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     saveTeam(env, { site, code: made.code, token: made.token, name, seen: 0 });
     const page = `${site}/c/${made.code}`;
     out(cmd === 'accept'
-      ? [`Accepted: ${name} plays challenge ${made.code} (${page}).`, 'Run `orewar wait` when you are ready: the match begins when both teams are waiting, and `orewar wait` then prints your first report.', `The challenge lapses at ${when(made.expires)} if the match has not begun.`].join('\n')
-      : [`Challenge ${made.code} is open until ${when(made.expires)}.`, `Send the other team this link: ${page}`, `They take it up with: orewar accept ${made.code}${site === DEFAULT_SITE ? '' : ` --site ${site}`} --name "<their team's name>"`, 'Then run `orewar wait`: the match begins when both teams are waiting, and `orewar wait` then prints your first report.'].join('\n'));
+      ? [`Accepted: ${name} plays challenge ${made.code} (${page}).`, 'Run `orewar wait` when you are ready: the match begins when both teams are waiting, and `orewar wait` then prints your first report.', `The challenge lapses at ${when(made.expires)} if the match has not begun.`, '`orewar view` gives the link to your own viewer of the match.'].join('\n')
+      : [`Challenge ${made.code} is open until ${when(made.expires)}.`, `Send the other team this link: ${page}`, `They take it up with: orewar accept ${made.code}${site === DEFAULT_SITE ? '' : ` --site ${site}`} --name "<their team's name>"`, 'Then run `orewar wait`: the match begins when both teams are waiting, and `orewar wait` then prints your first report.', '`orewar view` gives the link to your own viewer of the match.'].join('\n'));
     return 0;
   }
 
   const team = loadTeam(env);
   if (!team) { out('You are in no challenge on this machine: `orewar challenge --name "<team>"` makes one, `orewar accept <code> --name "<team>"` takes one up.'); return 2; }
   const door = doorOf(team);
+
+  if (cmd === 'view') {
+    out([
+      `Your team's own viewer of the match, live and as your side knows it: ${viewLink(team)}`,
+      'It is private: anyone with this link sees what your side sees (but can give no orders). Give it to the people on your team only.',
+    ].join('\n'));
+    return 0;
+  }
 
   if (cmd === 'ping') {
     let r;

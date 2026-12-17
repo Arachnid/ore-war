@@ -59,6 +59,10 @@ export interface ChallengeDeps {
   match(matchId: string): Promise<{ over: boolean; failed: boolean; error?: string | null } | null>;
 }
 
+/** A team's key to its own viewer: worked out from its token's hash, so the site can check it without keeping it,
+ *  and the kit from the token. It opens the side's view and nothing else: no command is taken with it. */
+export const viewKeyOf = (hash: string): Promise<string> => sha256Hex(`view:${hash}`);
+
 export async function sha256Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -203,4 +207,29 @@ export function memoryChallenges(): ChallengeStore & { rows: Map<string, Challen
     },
     heard: async (code, side, at) => { const r = rows.get(code); if (r) r.heard[side] = at; },
   };
+}
+
+/**
+ * A team's own viewer reading its match as its side knows it: `key` is its view key (viewKeyOf). During the match the
+ * match's runner answers, from the team's feed (src/server/team-feed.ts); before it, and after it, the challenge does.
+ */
+export async function challengeView(d: ChallengeDeps, code: string, key: string, query: URLSearchParams, signal?: AbortSignal): Promise<Response> {
+  const found = CHALLENGE_CODE.test(code) ? await d.store.get(code) : null;
+  if (!found) return refuse(404, 'no such challenge');
+  const keys = await Promise.all(found.hashes.map((h) => (h ? viewKeyOf(h) : Promise.resolve(''))));
+  const side = key ? keys.indexOf(key) : -1;
+  if (side < 0) return refuse(401, 'this is not the view key of either team in this challenge: `orewar view` gives yours');
+  const row = current(found, d.now());
+  const num = (k: string) => { const n = Number(query.get(k)); return query.has(k) && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0; };
+  if (row.status === 'playing' && row.matchId) {
+    try {
+      const answer = await d.door(row.matchId, new Request(`http://runner/door/view?from=${num('from')}&hold=${Math.min(num('hold'), 25)}`, { headers: { authorization: `Bearer ${row.hashes[side]}` }, signal }));
+      if (answer.status < 500) return answer;
+    } catch { /* the runner is not there: over, or not yet up */ }
+    const match = await d.match(row.matchId).catch(() => null);
+    if (!match || match.over || match.failed) return json({ faction: side, events: [], over: true, matchUrl: watchPath(row.matchId) });
+    return json({ faction: side, events: [], waiting: 'The game could not be reached: asking again.', retry: CHALLENGE.pollS });
+  }
+  if (row.status === 'expired' || row.status === 'failed') return json({ faction: side, events: [], over: true, text: row.status === 'expired' ? 'This challenge expired before its match began.' : `The match could not be started: ${row.error ?? 'the server could not run it'}.` });
+  return json({ faction: side, events: [], waiting: row.status === 'open' ? 'Waiting for another team to accept the challenge.' : 'Waiting for both teams to run `orewar wait`.', retry: CHALLENGE.pollS });
 }

@@ -376,6 +376,12 @@ export const challengeApiPath = (code: string): string => `${CHALLENGES_PATH}/${
 export const challengeDoorPath = (code: string): string => `${CHALLENGES_PATH}/${code}/door`;
 /** `/c/<code>`: the challenge's page, and the link a challenger sends. */
 export const challengePath = (code: string): string => `/c/${code}`;
+/** A team's own viewer of its match, as its side knows it: the page, and the key after the `#` (never sent to a
+ *  server by a browser), which `orewar view` gives. */
+export const teamViewPath = (code: string, key: string): string => `/c/${code}/team#${key}`;
+/** Where that viewer reads from: `GET ?from=N&hold=S`, with the key as a Bearer token. Answers a TeamViewReply
+ *  (src/server/team-feed.ts), with `waiting` before the match has begun. */
+export const teamViewApiPath = (code: string): string => `${CHALLENGES_PATH}/${code}/view`;
 
 /** `open`: made, and no other team has accepted it. `accepted`: both teams are known; the match starts when both
  *  are waiting (`orewar wait`). `playing`: the match has begun. `done`: it is over. `expired`: nobody played within
