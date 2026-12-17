@@ -390,6 +390,11 @@ describe('the debrief', () => {
     expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toMatch(/You have about 10 minutes\.$/);
     expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40, tokens: 200_000 })).toContain('You have about 10 minutes and 200,000 tokens');
   });
+
+  it('asks for each fix to be tried in a practice match in the debrief itself, where practice is open', () => {
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 30, practice: 40 })).toContain('Try each fix in a practice match before you merge it or note it as untested: this turn is the time to test it, not a later one.');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 30 })).not.toContain('Try each fix');
+  });
 });
 
 describe('turns outside the match keep the agent told', () => {
