@@ -73,6 +73,9 @@ left them at your next match.
   `orewar.json`, or a `.ts` file. A test is a unit test in a private world you build (terrain, bases, bots with the
   charge, cargo and hit points you choose; up to 2,000 ticks and 24 units; no wake-ups, no opponent) and takes about a
   second. Its whole output is printed and also written to a file. No limit on runs; it is not a game command.
+- `orewar profile <design>` plays a practice match (or with `--test <test>`, a test) and prints where the design's
+  steps go: per run, and per source line, with library code and host calls counted to the line that called them.
+  Profiled runs play exactly as unprofiled ones. `orewar help profile` lists its arguments.
 - This box is small: one CPU and 6 GB of memory. Runs started side by side (`&`, `xargs -P`, `parallel`) share that
   one CPU, so they finish no sooner than one after another, and each holds about half a GB: run simulations one at a
   time, or two at most, and read each answer before you start more. One shell command runs for at most 10 minutes; a
