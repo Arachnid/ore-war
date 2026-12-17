@@ -339,7 +339,7 @@ function teamMode(team: TeamSource, controller: Controller, ui: Ui): void {
   const clock = document.createElement('div');
   clock.className = 'team-clock';
   clock.setAttribute('role', 'status');
-  clock.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:12px;z-index:30;padding:6px 12px;border-radius:6px;background:rgba(10,12,16,.82);color:#e8e6e1;font:600 13px/1.3 system-ui,sans-serif;pointer-events:none';
+  clock.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:128px;z-index:30;padding:6px 12px;border-radius:6px;background:rgba(10,12,16,.82);color:#e8e6e1;font:600 13px/1.3 system-ui,sans-serif;pointer-events:none';
   clock.textContent = 'Your side\'s view: only what your base and linked bots have seen';
   document.body.append(clock);
   let last: Parameters<typeof clockText>[0] | null = null, timer = 0;

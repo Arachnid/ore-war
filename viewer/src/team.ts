@@ -56,6 +56,7 @@ export class TeamSource extends Source {
   private book: SightBook | null = null;
   private seq = 0;
   private closed = false;
+  private up = false;
   private clocks: ((c: TeamClock) => void)[] = [];
   private waits: ((text: string) => void)[] = [];
   private ends: ((info: { matchUrl?: string; text?: string }) => void)[] = [];
@@ -84,10 +85,10 @@ export class TeamSource extends Source {
         r = await res.json();
         if (res.status === 401 || res.status === 404) { this.error(r.text ?? 'this link is not a team\'s viewer', true); return; }
         if (!res.ok) throw new Error(r.text ?? String(res.status));
-        if (failures) this.connection(true);
+        if (failures || !this.up) { this.up = true; this.connection(true); }
         failures = 0;
       } catch (e) {
-        if (++failures === 1) { this.connection(false); this.error(`the server could not be reached: ${(e as Error).message}`); }
+        if (++failures === 1) { this.up = false; this.connection(false); this.error(`the server could not be reached: ${(e as Error).message}`); }
         await pause(Math.min(15_000, 1000 * failures));
         continue;
       }
