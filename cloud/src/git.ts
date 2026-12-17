@@ -71,3 +71,50 @@ async function keepRef(target: string, headers: Headers, ref: string, commit: st
   if (!res.ok || !answer.includes(`ok ${ref}`)) throw new Error(`${res.status}: ${answer.slice(0, 200)}`);
 }
 
+
+/** Where anyone can clone a player's repository: `https://orewars.ai/git/<repo>.git` (Nick, 2026-12-17). */
+export const PUBLIC_GIT_PREFIX = '/git/';
+/** A player's repository, as repoName makes it. */
+const PUBLIC_REPO = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** What a public read is sent on with: git's own headers, never the caller's credentials or cookies. */
+const PUBLIC_HEADERS = ['accept', 'accept-encoding', 'content-type', 'content-encoding', 'git-protocol', 'user-agent'];
+
+/** The repository and the git path an address under /git/ names (`/git/<repo>[.git]/<path>`), or null. */
+export function publicGitPath(pathname: string): { repo: string; rest: string } | null {
+  const m = /^\/git\/([^/]+?)(?:\.git)?(\/.*)?$/.exec(pathname);
+  if (!m || !PUBLIC_REPO.test(m[1])) return null;
+  return { repo: m[1], rest: m[2] ?? '' };
+}
+
+/**
+ * Read-only git over smart HTTP for anyone: `git clone https://orewars.ai/git/<repo>.git` fetches a player's whole
+ * repository, every match branch with it. The Worker adds a short-lived read token on the way to Artifacts; pushing,
+ * and the old "dumb" protocol, are refused. `open` finds the repository by name and throws when there is none.
+ */
+export async function publicGitFetch(request: Request, open: (repo: string) => Promise<ArtifactsRepo>, fetcher: typeof fetch = fetch): Promise<Response> {
+  const url = new URL(request.url);
+  const at = publicGitPath(url.pathname);
+  if (!at) return refuse(404, 'clone a player\'s repository from https://orewars.ai/git/<repo>.git: the repos are listed at https://orewars.ai/api/players');
+  const service = url.searchParams.get('service');
+  const reading = (request.method === 'GET' && at.rest === '/info/refs' && service === 'git-upload-pack')
+    || (request.method === 'POST' && at.rest === '/git-upload-pack');
+  if (!reading) {
+    request.body?.cancel().catch(() => {});
+    if (at.rest.endsWith('receive-pack') || service === 'git-receive-pack') return refuse(403, 'these repositories are read-only: clone or fetch them, but only their player pushes');
+    return refuse(404, 'only git clone and git fetch (smart HTTP) are answered here');
+  }
+  let repo: ArtifactsRepo;
+  try { repo = await open(at.repo); } catch { request.body?.cancel().catch(() => {}); return refuse(404, `no player's repository is called ${at.repo}`); }
+  const [{ remote }, t] = await Promise.all([repo.info(), repo.createToken('read', 600)]);
+  const token = (typeof t === 'string' ? t : t.plaintext).split('?')[0];
+  const headers = new Headers();
+  for (const name of PUBLIC_HEADERS) { const v = request.headers.get(name); if (v !== null) headers.set(name, v); }
+  headers.set('authorization', `Basic ${btoa(`x:${token}`)}`);
+  const target = remote + at.rest + url.search;
+  const res = await fetcher(new Request(target, { method: request.method, headers, body: request.body, ...(request.body ? { duplex: 'half' } : {}) } as RequestInit));
+  const out = new Headers();
+  for (const name of ['content-type', 'content-encoding', 'content-length']) { const v = res.headers.get(name); if (v !== null) out.set(name, v); }
+  out.set('cache-control', 'no-store');
+  out.set('access-control-allow-origin', '*');
+  return new Response(res.body, { status: res.status, headers: out });
+}

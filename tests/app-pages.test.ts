@@ -1987,6 +1987,27 @@ describe('new match form', () => {
 });
 
 describe('how it works and the rulebook', () => {
+  it('says where the data is: each model\'s clone command, the match list and the replay format', async () => {
+    await page.goto(`${api.url}/data`);
+    await page.waitForSelector('#repo-rows tr td code');
+    const rows = await page.locator('#repo-rows tr').allInnerTexts();
+    expect(rows).toHaveLength(api.publicPlayers.length);
+    for (const p of api.publicPlayers) expect(rows.join('\n')).toContain(`git clone ${api.url}/git/${p.repo}.git`);
+    expect(await page.locator('#repo-rows a').first().getAttribute('href')).toMatch(/^\/models\//);
+    // Every kind of line a replay holds is in the table.
+    const kinds = await page.locator('.format-table td:first-child').allInnerTexts();
+    expect(kinds.sort()).toEqual(['cmd', 'debrief', 'design', 'end', 'hash', 'header', 'mem', 'setup', 'style', 'tick', 'wake']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-data-desktop.png'), fullPage: true });
+    // The list could not be had: the page still says where it is.
+    api.playersError = 'down';
+    await page.reload();
+    await expect.poll(() => page.locator('#repo-rows').innerText()).toContain('/api/players');
+    api.playersError = null;
+    await page.goto(`${api.url}/how`);
+    expect(await page.locator('#data a[href="/data"], a[href="/data"]').count()).toBeGreaterThan(0);
+  });
+
   it('shows what a model gets, the parts from the game\'s settings and the example miner\'s code', async () => {
     await page.goto(`${api.url}/how`);
     await page.waitForSelector('#part-tiles .part');

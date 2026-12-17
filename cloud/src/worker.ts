@@ -27,6 +27,7 @@ import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 import { CHALLENGES_PATH } from '../../src/server/api';
 import { challengesApi } from './challenges';
+import { PUBLIC_GIT_PREFIX, publicGitFetch } from './git';
 import { d1Challenges } from './challenge-store';
 
 interface Row {
@@ -798,6 +799,12 @@ export default {
     if (moved) return Response.redirect(moved, request.method === 'GET' || request.method === 'HEAD' ? 301 : 308);
     try {
       if (path === '/api' || path.startsWith('/api/')) return await api(request, env, path);
+      // Every player's repository, read-only to anyone: `git clone https://orewars.ai/git/<repo>.git` (see /data).
+      if (path.startsWith(PUBLIC_GIT_PREFIX)) {
+        const artifacts = env.ARTIFACTS;
+        if (!artifacts) return fail(503, 'repositories are not set up on this server');
+        return await publicGitFetch(request, (repo) => artifacts.get(repo));
+      }
       return await page(request, env, path);
     } catch (e) {
       if (e instanceof BadRequest) return fail(e.status, e.message);

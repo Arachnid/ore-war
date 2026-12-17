@@ -20,6 +20,10 @@ function decoded(rest: string): string | null {
   try { return rest.split('/').filter(Boolean).map(decodeURIComponent).join('/'); } catch { return null; }
 }
 
+/** Where anyone can clone a player's repository (read-only), on the site's own address: `/git/<repo>.git`. */
+export const repoGitPath = (repo: string): string => `/git/${encodeURIComponent(repo)}.git`;
+/** The page that says how to get and read the match records and the repositories. */
+export const DATA_PAGE = '/data';
 export const matchPagePath = (id: string): string => `/m/${id}`;
 export const modelPagePath = (name: string): string => `/models/${segments(name)}`;
 export const seriesPagePath = (id: string): string => `/series/${encodeURIComponent(id)}`;

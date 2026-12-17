@@ -1,6 +1,6 @@
 // The site's page addresses (src/pages.ts): made and read back, and old query addresses moved to them.
 import { describe, expect, it } from 'vitest';
-import { codeAddressOf, codePagePath, diffPagePath, matchIdOf, matchPagePath, modelNameOf, modelPagePath, movedPage, seriesIdOf, seriesPagePath } from '../src/pages';
+import { DATA_PAGE, repoGitPath, codeAddressOf, codePagePath, diffPagePath, matchIdOf, matchPagePath, modelNameOf, modelPagePath, movedPage, seriesIdOf, seriesPagePath } from '../src/pages';
 
 const ID = 'abcdefgh12345678', C = '0123456789abcdef0123456789abcdef01234567';
 
@@ -15,6 +15,10 @@ describe('page addresses', () => {
     expect(modelNameOf('/models/%E0%A4%A')).toBeNull();
     expect(seriesIdOf(seriesPagePath('s 1'))).toBe('s 1');
     expect(seriesIdOf('/series')).toBeNull();
+  });
+  it('names a player\'s public git repository and the data page', () => {
+    expect(repoGitPath('openai-gpt-6-luna')).toBe('/git/openai-gpt-6-luna.git');
+    expect(DATA_PAGE).toBe('/data');
   });
   it('names a side\'s code, a file in it, and what a commit changed', () => {
     expect(codePagePath(ID, 1, C)).toBe(`/m/${ID}/code/1/${C}`);

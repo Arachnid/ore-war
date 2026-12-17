@@ -157,6 +157,7 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   subs.hidden = !videoUrl;
   if (videoUrl) { subs.href = `${subtitlesPath(m.id)}?download=1`; subs.title = 'The words of the video, as subtitles (SRT)'; }
   replay.hidden = !(m.status === 'done' && m.replayUrl);
+  $('replay-how').hidden = replay.hidden;
   if (m.replayUrl) replay.href = m.replayUrl;
   // The admin's commentary and video buttons, once the match is over and on record.
   if (m.status === 'done' && m.replayUrl) void isAdmin().then((admin) => { if (admin && shown === m) { document.getElementById('admin-box')?.remove(); $('replay').closest('p')!.after(adminBox(m)); } });
