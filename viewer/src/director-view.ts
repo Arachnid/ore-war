@@ -26,8 +26,8 @@ const STYLE = `
   #cut-title .versus i { font-style: normal; font-size: 15px; font-weight: 400; color: var(--dim); text-transform: uppercase; letter-spacing: 0.1em; }
   #cut-title .versus b { color: var(--c); }
   #cut-title .by { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
-  #cut-caption { position: absolute; left: 50%; bottom: 52px; z-index: 5; transform: translateX(-50%); width: max-content; max-width: min(900px, 86%); background: rgba(14, 16, 19, 0.9); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 8px 16px; font-size: 17px; line-height: 1.4; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
-  #cut-bar { position: absolute; left: 50%; bottom: 8px; z-index: 5; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(26, 30, 36, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
+  #cut-caption { position: absolute; left: 50%; bottom: 52px; z-index: 7; transform: translateX(-50%); width: max-content; max-width: min(900px, 86%); background: rgba(14, 16, 19, 0.9); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 8px 16px; font-size: 17px; line-height: 1.4; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
+  #cut-bar { position: absolute; left: 50%; bottom: 8px; z-index: 7; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(26, 30, 36, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
   #cut-bar button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; height: 26px; min-width: 64px; padding: 0 8px; cursor: pointer; }
   #cut-bar button:hover { background: #343c47; }
   #cut-bar button.icon { display: grid; place-items: center; width: 34px; min-width: 0; height: 30px; padding: 0; color: #fff; }
