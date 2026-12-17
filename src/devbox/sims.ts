@@ -74,18 +74,18 @@ export function ignoreOrewar(top: string): void {
 const slug = (s: unknown): string => String(s).replace(/[^\w.-]+/g, '_').slice(0, 40) || 'x';
 
 /** A name for a new practice match: seed, opponent, site, and a number when that is taken. */
-function freshName(dir: string, args: Record<string, unknown>): string {
+function freshName(dir: string, args: Record<string, unknown>, label?: string): string {
   const opp = args.opponent_base !== undefined ? `base-${slug(args.opponent_base)}` : slug(args.opponent ?? 'examples');
-  const base = `${args.seed ?? 1}-${opp}-${args.site ?? 0}`;
+  const base = `${args.seed ?? 1}-${opp}-${args.site ?? 0}${label ? `-${slug(label)}` : ''}`;
   for (let n = 1; ; n++) { const name = n === 1 ? base : `${base}-${n}`; if (!existsSync(join(dir, `${name}.jsonl.gz`))) return name; }
 }
 
-/** Saves a practice match under `top`, keeping the last KEEP. Answers its name. */
-export function saveSim(top: string, sim: Omit<SavedSim, 'name'>): string {
+/** Saves a practice match under `top`, keeping the last KEEP. Answers its name, which ends in `label` if given. */
+export function saveSim(top: string, sim: Omit<SavedSim, 'name'>, label?: string): string {
   const dir = join(top, SIMS);
   mkdirSync(dir, { recursive: true });
   ignoreOrewar(top);
-  const name = freshName(dir, sim.args);
+  const name = freshName(dir, sim.args, label);
   const { ticks, ...rest } = sim.replay;
   // One line for everything but the ticks, then one per tick: gzip of JSON lines, as replays are kept.
   const lines = [JSON.stringify({ ...sim, name, replay: rest }), ...ticks.map((t) => JSON.stringify(t))];

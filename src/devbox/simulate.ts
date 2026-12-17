@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import type { Rules } from '../config';
 import { Library } from '../harness/library';
 import { prepFromRepo, type RepoSnapshot } from '../harness/repo';
-import { playPractice, ToolExecutor } from '../harness/tools';
+import { playPractice, ToolExecutor, type Practice } from '../harness/tools';
+import { batchHere, PER_MINUTE } from './batch';
 import type { ToolDef } from '../harness/adapters/types';
 import type { SimReport } from '../harness/simulate';
 import { boxText, saveSim, simSummary, type SavedSim, type SimSetup } from './sims';
@@ -29,8 +30,15 @@ export function localSimulateDef(): ToolDef {
   return {
     ...d,
     description: 'Play a whole practice match here in your dev box, with nobody awake, and read what happened: your setup as your working tree has it (orewar.json and the source files it names, uncommitted changes included, so there is no need to commit to try a change) against an opponent\'s, on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. base, blueprints and opponent_base name designs in your orewar.json; left out, your setup is its "base" and "blueprints". Costs no ore and no game command, and there is no limit on runs: a whole match takes 10 to 50 seconds of real time, which your match\'s time budget pays while you are awake, and the answer costs the tokens it takes to read. Your box has one CPU and 6 GB: runs side by side finish no sooner than one after another, so play them one at a time. ' +
-      'The answer is short: the result, both sides over time, your fleet by design (shots landed and why the others missed), your programs\' trouble by source line and the most steps they used, and the biggest events. Every match is saved (the last 50), and `orewar sim` asks it more without playing it again: events, one unit\'s life tick by tick, the wake-up report at any tick, the map (orewar help sim). --full prints the whole match as your wake-up reports would have shown it (up to about 60,000 characters). ' + args,
-    schema: { ...d.schema, properties: { ...schema.properties, full: { type: 'boolean', description: 'print the whole report, every turn update, instead of the short answer' } } },
+      'The answer is short: the result, both sides over time, your fleet by design (shots landed and why the others missed), your programs\' trouble by source line and the most steps they used, and the biggest events. Every match is saved (the last 50), and `orewar sim` asks it more without playing it again: events, one unit\'s life tick by tick, the wake-up report at any tick, the map (orewar help sim). --full prints the whole match as your wake-up reports would have shown it (up to about 60,000 characters). ' + args +
+      ' opponent may also name a setup in your orewar.json ("setups": { "<name>": { "base": "<base design>", "blueprints": [...] } }) or a base design there (with its slots as blueprints, else your "blueprints"). ' +
+      `A batch: --for <time> (90s, 3m; at most 9m, as one shell command is stopped at 10 minutes) plays seed, seed+1, ... one after another, cycling through the opponents listed (--opponent rush,examples) and sites 0 and 1, and starts no new run once the time is up; it prints one table, a row per run, and saves every run. ${PER_MINUTE} --compare <git ref> plays each seed on that commit's setup and on your working tree, as a pair, and compares them (one pair without --for); the opponent is read from your working tree for both.`,
+    schema: { ...d.schema, properties: { ...schema.properties,
+      opponent: { type: 'string', description: 'examples (default), rush, mirror, a setup or base design named in your orewar.json, or a list for a batch: rush,examples' },
+      full: { type: 'boolean', description: 'print the whole report, every turn update, instead of the short answer' },
+      for: { type: 'string', description: 'a batch: play runs one after another until this much time is up (90s, 3m; at most 9m)' },
+      compare: { type: 'string', description: 'a git ref (HEAD, a branch, a commit): play each seed on its setup and on your working tree, and compare' },
+    } },
   };
 }
 
@@ -49,7 +57,8 @@ export const tree = (msg: string): string => msg.replace(/(?:in|at) commit worki
 
 /**
  * Plays one practice match on the working tree around `cwd`, by `rules` (the match's, from the game; undefined: the
- * standard rules). Exit 0 played, 1 not played (the text says why).
+ * standard rules), and saves it; or, with --for, --compare or a list of opponents, a batch (src/devbox/batch.ts).
+ * Exit 0 played, 1 not played (the text says why).
  */
 export async function simulateHere(input: Record<string, unknown>, cwd: string, out: Out, rules: Partial<Rules> | undefined): Promise<number> {
   const began = Date.now();
@@ -59,17 +68,43 @@ export async function simulateHere(input: Record<string, unknown>, cwd: string, 
     out(`not played: your setup cannot be used: ${tree((e as Error).message.replace(/^prep file: /, ''))}`);
     return 1;
   }
-  const { commit: _commit, full, ...a } = input;
-  const r = await playPractice(a, lib, rules ? { rules } : {}, () => Library.withExamples(), true);
-  if ('error' in r) { out(r.error); return 1; }
-  const secs = (Date.now() - began) / 1000;
-  const head = `Practice match ${r.against}, played here from your working tree in ${secs.toFixed(1)} s${rules ? '' : ' (the game could not be asked for this match\'s rules: standard rules)'}.`;
-  const sim: Omit<SavedSim, 'name'> = { when: Date.now(), secs, against: r.against, args: a, setup: setupOf(top, lib), result: withoutUpdates(r.report), reports: r.report.kept!.reports, replay: r.report.kept!.replay };
-  let name: string | undefined, saveError = '';
-  try { name = saveSim(top, sim); } catch (e) { saveError = `(not saved: ${(e as Error).message})`; }
-  if (full || !name) out(`${head}\n${boxText(r.text)}${name ? `\nSaved as sim ${name}: \`orewar sim\` asks it more (orewar help sim).` : `\n${saveError}`}`);
-  else out(`${head}\n${simSummary({ ...sim, name })}`);
+  const { commit: _commit, full, for: span, compare, ...a } = input;
+  const practice: Practice = { ...(rules ? { rules } : {}), rivals: namedSetups(top, lib) };
+  if (span !== undefined || compare !== undefined || (typeof a.opponent === 'string' && a.opponent.includes(','))) return batchHere(a, { span, compare }, top, lib, practice, out);
+  const p = await playSaved(a, lib, practice, top);
+  if ('error' in p) { out(p.error); return 1; }
+  const head = `Practice match ${p.against}, played here from your working tree in ${((Date.now() - began) / 1000).toFixed(1)} s${rules ? '' : ' (the game could not be asked for this match\'s rules: standard rules)'}.`;
+  if (full || !p.name) out(`${head}\n${boxText(p.text)}${p.name ? `\nSaved as sim ${p.name}: \`orewar sim\` asks it more (orewar help sim).` : `\n(not saved: ${p.saveError})`}`);
+  else out(`${head}\n${simSummary(p.sim as SavedSim)}`);
   return 0;
+}
+
+/** One practice match played and saved (under a name ending in `label`, if given). */
+export async function playSaved(a: Record<string, unknown>, lib: Library, practice: Practice, top: string, label?: string): Promise<{ against: string; text: string; sim: Omit<SavedSim, 'name'> & { name?: string }; name?: string; saveError?: string } | { error: string }> {
+  const began = Date.now();
+  const r = await playPractice(a, lib, practice, () => Library.withExamples(), true);
+  if ('error' in r) return r;
+  const sim = { when: Date.now(), secs: (Date.now() - began) / 1000, against: r.against, args: a, setup: setupOf(top, lib), result: withoutUpdates(r.report), reports: r.report.kept!.reports, replay: r.report.kept!.replay };
+  try { const name = saveSim(top, sim, label); return { against: r.against, text: r.text, sim: { ...sim, name }, name }; }
+  catch (e) { return { against: r.against, text: r.text, sim, saveError: (e as Error).message }; }
+}
+
+/**
+ * Opponents named in orewar.json: each of its "setups" ({ "<name>": { "base": "<base design>", "blueprints": [...] } }),
+ * and each base design, with its slots as blueprints (else the setup's own). Played from the working tree's designs, so
+ * that an A/B comparison (--compare) meets the same opponent on both sides, and a captured base (read_fallen_base)
+ * drops straight into a batch. opponent_base and opponent_blueprints did this one run at a time.
+ */
+export function namedSetups(top: string, lib: Library): NonNullable<Practice['rivals']> {
+  let m: { blueprints?: unknown; setups?: Record<string, { base?: unknown; blueprints?: unknown }> } = {};
+  try { m = JSON.parse(readFileSync(join(top, 'orewar.json'), 'utf8')); } catch { /* the setup itself says what is wrong */ }
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const out: NonNullable<Practice['rivals']> = [];
+  for (const [name, s] of Object.entries(m.setups && typeof m.setups === 'object' ? m.setups : {}))
+    if (s && typeof s.base === 'string') out.push({ name, side: () => ({ designs: lib.designs, base: s.base as string, blueprints: list(s.blueprints) }) });
+  for (const d of lib.designs.values())
+    if (d.kind === 'base' && !out.some((x) => x.name === d.name)) out.push({ name: d.name, side: () => ({ designs: lib.designs, base: d.name, blueprints: d.slots?.length ? [...d.slots] : list(m.blueprints) }) });
+  return out;
 }
 
 /** A report without its turn updates or kept record: what a saved match keeps of it. */

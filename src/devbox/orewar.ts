@@ -163,7 +163,7 @@ const LOCAL_COMMANDS = [
   '  rules [api]        the rules of the game; `rules api` only the bot API, its constants and helpers, and the test API',
   '  examples [name]    the example designs, or one example\'s source',
   '  check [name ...]   compile your programs as the game does (default: every design and test in orewar.json)',
-  '  simulate_match     play a whole practice match here, from your working tree, as often as you like (orewar help simulate_match)',
+  '  simulate_match     play a whole practice match here, from your working tree, as often as you like; --for 3m a batch, --compare <ref> against a commit (orewar help simulate_match)',
   '  sim <query>        ask a saved practice match more: events, a unit\'s life, a report, the map; in your debrief, --match asks the real match (orewar help sim)',
   '  run_test <test>    run a test program here, from your working tree, as often as you like (orewar help run_test)',
   'The bot API is declared, with documentation, in orewar.d.ts at the top of your repository; the test API in orewar-test.d.ts.',
@@ -302,6 +302,8 @@ export function parseArgs(args: string[], schema: Schema): Record<string, unknow
     if (!(key in props) && key.replace(/-/g, '_') in props) key = key.replace(/-/g, '_');
     let raw: string;
     if (eq >= 0) raw = a.slice(eq + 1);
+    // A switch needs no value: `orewar simulate_match --full`.
+    else if (props[key]?.type === 'boolean' && (i + 1 >= args.length || args[i + 1].startsWith('--'))) raw = 'true';
     else if (i + 1 < args.length) raw = args[++i];
     else throw new Error(`--${key} needs a value`);
     input[key] = value(props[key], raw);

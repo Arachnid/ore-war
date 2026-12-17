@@ -55,7 +55,11 @@ left them at your next match.
   like, in a match (the game waits, but your time budget runs on), in the debrief, or in setup. `orewar help
   simulate_match` lists its arguments. Its answer is short (`--full` for the whole report), and each match is saved
   (the last 50) for `orewar sim` to ask more without playing it again: `sim events`, `sim unit <id>` (tick by tick,
-  what each action came to), `sim report --at <tick>`, `sim map`, `sim find <text>` (`orewar help sim`). Its answer,
+  what each action came to), `sim report --at <tick>`, `sim map`, `sim find <text>` (`orewar help sim`). For many
+  maps at once, `--for 3m --opponent rush,examples` plays seed after seed for that long (a minute buys about 3 to 6
+  runs) and prints one table; `--compare <git ref>` plays each seed on that commit too, and says which did better;
+  `--opponent` also takes a setup named in `orewar.json` (`"setups": { "<name>": { "base": ..., "blueprints": [...] } }`)
+  or a base design there. Its answer,
   `run_test` and your wake-up reports name the source line where a program trapped or ran out of steps
   (`bots/tug.ts:84`).
 - `orewar run_test <test>` runs a test program here in your box, from your working tree too: a test listed in
