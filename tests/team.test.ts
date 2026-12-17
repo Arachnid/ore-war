@@ -228,12 +228,14 @@ async function site(o: { tickCap?: number; full?: () => boolean } = {}) {
   const runners = new Map<string, Awaited<ReturnType<typeof serve>>>();
   const clock = { now: () => Date.now() };
   const starts: { factions: unknown; map: string }[] = [];
+  /** What the runners logged: said when a match fails, so a failure on CI says why. */
+  const logs: string[] = [];
   const deps: ChallengeDeps = {
     store, now: () => clock.now(),
     start: async (factions, map): Promise<StartedMatch> => {
       starts.push({ factions, map });
       if (o.full?.()) return { ok: false, status: 503, error: 'the server is running as many matches as it allows; try again in a while' };
-      const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+      const s = await serve(0, { keepAliveSeconds: 1, log: (l) => logs.push(l) }, '127.0.0.1');
       closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
       const res = await fetch(`http://127.0.0.1:${s.port}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, seed: 5, rules: { tickCap: o.tickCap ?? 250 }, factions }) });
       if (!res.ok) return { ok: false, status: 400, error: ((await res.json()) as { error: string }).error };
@@ -269,7 +271,7 @@ async function site(o: { tickCap?: number; full?: () => boolean } = {}) {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   closers.push(() => { server.closeAllConnections(); server.close(); });
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, store, deps, runners, clock, starts };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, store, deps, runners, clock, starts, logs };
 }
 /** One team's kit on this machine: its own file, its commands run in this process, pauses cut short. */
 function player(url: string) {
@@ -404,6 +406,11 @@ describe('a match between two teams', () => {
         const w = await p.run('wait', ...next);
         expect(w.code, w.out).toBe(0);
         if (/^The match is over/.test(w.out)) return { reports, over: w.out };
+        if (!/\(Turn \d+\. Your clock is running/.test(w.out)) {
+          const r = s.runners.get('match1')?.runner;
+          // A match that failed before a team's first turn: say why, rather than fail later on what it lacks.
+          throw new Error(`not a report: ${w.out}\nrunner ${r?.phase}; its log:\n${s.logs.join('\n')}`);
+        }
         reports.push(w.out);
         next = await act(reports.length, w.out);
       }
