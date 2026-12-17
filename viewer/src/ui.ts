@@ -1,7 +1,7 @@
 // The controls around the map. Reads the model, and acts only through the controller.
 // Names, logs and program sources in a replay were written by models: they are put on
 // the page as text, never as HTML.
-import { statItem } from './icons';
+import { ICONS, statItem } from './icons';
 import { COLOURS } from '../../src/palette';
 import { matchClock } from '../../src/replay/bot-names';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
@@ -52,8 +52,10 @@ export class Ui {
     scrub.max = String(model.length - 1);
     scrub.addEventListener('input', () => ctl.goTo(Number(scrub.value)));
     $('play').addEventListener('click', () => ctl.toggle());
-    $('back').addEventListener('click', () => ctl.step(-1));
-    $('fwd').addEventListener('click', () => ctl.step(1));
+    $('restart').innerHTML = ICONS.restart;
+    // Blurred once pressed, so that Space goes on playing and pausing rather than pressing it again.
+    $('restart').addEventListener('click', () => { ctl.goTo(0); $('restart').blur(); });
+    $('fit').innerHTML = ICONS.fit;
     $('fit').addEventListener('click', () => this.fit());
     const speed = $<HTMLSelectElement>('speed');
     for (const s of SPEEDS) speed.append(h('option', { value: String(s), title: `${s * 10} ticks a second` }, `${s}×`));
@@ -110,7 +112,12 @@ export class Ui {
     this.dirty = false;
     const s = this.ctl.state, cam = `${s.camera.x},${s.camera.y},${s.camera.zoom},${s.camera.yaw},${s.camera.tilt}`;
     const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected || s.deposit !== this.last.deposit;
-    $('play').textContent = s.playing ? 'Pause' : 'Play';
+    const play = $('play'), face = s.playing ? 'Pause' : 'Play';
+    if (play.getAttribute('aria-label') !== face || !play.firstChild) {
+      play.innerHTML = s.playing ? ICONS.pause : ICONS.play;
+      play.setAttribute('aria-label', face);
+      play.title = `${face} (Space)`;
+    }
     const speed = $<HTMLSelectElement>('speed');
     if (speed.value !== String(s.speed)) {
       // A speed set from elsewhere (a cut, a live match catching up) that the list does not have is added to it.
@@ -245,7 +252,7 @@ export class Ui {
     if (deposit !== null) { this.depositPanel(deposit); return; }
     if (selected === null) {
       panel.replaceChildren(
-        h('div', { class: 'hint' }, 'Click a unit to inspect it. Drag to move the view, scroll to zoom; drag with the right button (or Shift) to turn and tilt it, or use Q E and R T; Shift+N puts north back at the top. Space plays and pauses; the arrow keys step one tick (with Shift, fifty).'),
+        h('div', { class: 'hint' }, 'Click a unit to inspect it. Drag to move the view, scroll to zoom; drag with the right button (or Shift) to turn and tilt it, or use Q E and R T; Shift+N puts north back at the top. Space plays and pauses; the arrow keys step one tick (with Shift, fifty); Home goes back to the start.'),
         h('div', { class: 'legend' },
           h('span', {}, h('i', { style: `background:${css(COLOURS.ore)}` }), 'ore'),
           h('span', {}, h('i', { style: `background:${css(COLOURS.crystal)}` }), 'crystal'),

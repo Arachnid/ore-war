@@ -56,7 +56,8 @@
   #transport button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; min-width: 34px; height: 28px; padding: 0 8px; cursor: pointer; }
   #transport button:hover { background: #343c47; }
   #transport button.on { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 700; }
-  #play { min-width: 64px !important; font-weight: 700; }
+  #transport button.icon { display: grid; place-items: center; width: 34px; min-width: 0; padding: 0; color: inherit; }
+  #tl-filter.filtered { color: var(--accent); border-color: var(--accent); }
   #timeline { position: relative; flex: 1; height: 64px; }
   #marks { position: absolute; left: 0; top: 2px; width: 100%; display: block; } /* height: set by timeline-view.ts */
   #scrub { position: absolute; left: 0; bottom: 0; width: 100%; height: 18px; margin: 0; background: transparent; accent-color: var(--accent); }
@@ -68,7 +69,7 @@
   #tl-tip .t { color: var(--dim); display: inline-block; min-width: 3.6em; }
   #tl-tip .more { color: var(--dim); }
   #tl-wrap { position: relative; }
-  #tl-menu { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 10; background: #12151a; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 6px 10px; min-width: 190px; }
+  #tl-menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 10; background: #12151a; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 6px 10px; min-width: 190px; }
   #tl-menu h3 { margin: 4px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
   #tl-menu label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
   #tl-menu label i { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; }
@@ -129,6 +130,7 @@
   #inspector h3 { margin: 10px 0 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
   #inspector button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 2px 8px; cursor: pointer; }
   #inspector button.on { background: var(--accent); color: #111; border-color: var(--accent); }
+  #inspector button.close { font-size: 15px; line-height: 1; padding: 2px 7px; }
   #inspector .note, #inspector .hint { color: var(--dim); margin: 2px 0 6px; }
   #inspector dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0; }
   #inspector dt { color: var(--dim); }
@@ -165,7 +167,7 @@
   .hl-call { color: #f6d6a8; }
   dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   dialog header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--edge); font-weight: 600; }
-  dialog header button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 2px 10px; cursor: pointer; }
+  dialog header button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 2px 7px; font-size: 15px; line-height: 1; cursor: pointer; }
   dialog pre { margin: 0; padding: 12px; overflow: auto; max-height: calc(86vh - 46px); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; tab-size: 2; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 </style>
@@ -186,15 +188,14 @@
     <aside id="agents" hidden aria-label="Agent feed"></aside>
   </main>
   <div id="transport">
-    <button id="back" title="Back one tick (Left arrow)" aria-label="Back one tick">◀</button>
-    <button id="play" title="Play or pause (Space)">Play</button>
-    <button id="fwd" title="Forward one tick (Right arrow)" aria-label="Forward one tick">▶</button>
+    <button id="restart" class="icon" title="Back to the start (Home)" aria-label="Back to the start"></button>
+    <button id="play" class="icon" title="Play (Space)" aria-label="Play"></button>
     <div id="timeline"><canvas id="marks" aria-label="Events: click a mark to go there"></canvas><div id="tl-head"></div><input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Tick"><div id="tl-tip" hidden></div></div>
-    <div id="tl-wrap"><button id="tl-filter" title="Choose which events the timeline marks">Events</button><div id="tl-menu" hidden></div></div>
+    <div id="tl-wrap"><button id="tl-filter" class="icon" title="Choose which events the timeline marks" aria-label="Events"></button><div id="tl-menu" hidden></div></div>
     <div id="tick" class="mono">0 / 0</div>
     <select id="speed" aria-label="Speed" title="How fast the match plays"></select>
     <select id="view" aria-label="Whose view the map shows" title="Whose view the map shows: everything, or what one side knew (v steps through them)"></select>
-    <button id="fit" title="Show the whole map">Fit</button>
+    <button id="fit" class="icon" title="Show the whole map (f)" aria-label="Fit"></button>
     <div id="drawer-toggles" role="group" aria-label="Panels"><button id="agents-toggle" title="What the agents saw, thought and did (a)">Agents</button></div>
   </div>
   <footer id="hud">
@@ -204,7 +205,7 @@
     <section id="radio"></section>
   </footer>
 </div>
-<dialog id="source"><header><span id="source-title"></span><button id="source-close">Close</button></header><pre id="source-text"></pre></dialog>
+<dialog id="source"><header><span id="source-title"></span><button id="source-close" title="Close" aria-label="Close">×</button></header><pre id="source-text"></pre></dialog>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

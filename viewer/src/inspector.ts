@@ -56,7 +56,7 @@ export class Inspector {
 
   constructor(private model: ReplayModel, private ctl: Controller) {
     const root = document.getElementById('inspector')!, status = document.getElementById('resim')!;
-    const close = h('button', { class: 'close', title: 'Close the inspector' }, 'Close');
+    const close = h('button', { class: 'close', title: 'Close the inspector', 'aria-label': 'Close the inspector' }, '×');
     close.addEventListener('click', () => ctl.openInspector(false));
     const sourceBox = h('details', { class: 'source' }, h('summary', {}, 'Program source'), h('pre', { class: 'mono' })) as HTMLDetailsElement;
     this.el = {

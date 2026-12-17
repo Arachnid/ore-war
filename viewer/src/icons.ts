@@ -10,6 +10,14 @@ export const ICONS = {
   /** Captions: the usual "CC" in a box, solid while they are on. */
   captionsOn: svg('<rect x="2" y="5" width="20" height="14" rx="2" fill="currentColor"/><path d="M10.5 10.2a2.6 2.6 0 1 0 0 3.6M17.5 10.2a2.6 2.6 0 1 0 0 3.6" fill="none" stroke="#1a1410" stroke-width="1.8" stroke-linecap="round"/>'),
   captionsOff: svg('<rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 10.2a2.6 2.6 0 1 0 0 3.6M17.5 10.2a2.6 2.6 0 1 0 0 3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+  /** Filter: a funnel. */
+  filter: svg('<path d="M3 5h18l-7 8v6l-4 2v-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'),
+  /** Filter with something hidden: the funnel filled. */
+  filtered: svg('<path d="M3 5h18l-7 8v6l-4 2v-8z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'),
+  /** Fit the whole map in view: four corners pointing out. */
+  fit: svg('<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  /** Leave full screen: four corners pointing in. */
+  shrink: svg('<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
   on: svg(`${SPEAKER}<path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`),
   off: svg(`${SPEAKER}<path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`),
 };

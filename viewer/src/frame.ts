@@ -84,7 +84,7 @@ export class Frame {
   private modes = el('div', { id: 'modes', role: 'group', 'aria-label': 'View' });
   private commentary = el('button', { type: 'button', 'data-mode': 'commentary' }, 'Highlights');
   private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Full match');
-  private shrink = el('button', { type: 'button', id: 'shrink', title: 'Back to the match page (Esc)' });
+  private shrink = el('button', { type: 'button', id: 'shrink', title: 'Back to the match page (Esc)', 'aria-label': 'Shrink' });
   private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
   /** The small viewer's own buttons, over the press that opens it: Play/Pause and Mute. */
   private smallControls = el('div', { id: 'small-controls', role: 'group', 'aria-label': 'Playback' });
@@ -127,7 +127,7 @@ export class Frame {
       b.addEventListener('click', () => this.setMode(b.dataset.mode as Mode, true));
       this.modes.append(b);
     }
-    this.shrink.append('Shrink', el('kbd', {}, 'Esc'));
+    this.shrink.innerHTML = ICONS.shrink;
     this.shrink.hidden = !this.embedded;
     this.shrink.addEventListener('click', () => this.post({ oreWar: 'shrink' }));
     this.mute.addEventListener('click', () => this.toggleSound());
