@@ -163,7 +163,11 @@ describe('a challenge between two teams, on the hosted app', () => {
     await own.screenshot({ path: join(work, 'team-view.png') });
     // Watching is not acting: Aces' turn is still open, and its wait still holds it.
     expect((await aces.run('ping')).out).toMatch(/^heard: your turn stays open/);
-    const [a3, b3] = await Promise.all([aces.run('wait'), bees.run('wait')]);
+    // The match ends, and each team has its debrief: a look at the record, and a wait that ends it.
+    const [d3, e3] = await Promise.all([aces.run('wait'), bees.run('wait')]);
+    for (const d of [d3, e3]) expect(d.out).toMatch(/^Your debrief: the match is over after 250 ticks: (you won|you lost|a draw)\./);
+    expect((await aces.run('match_record')).code).toBe(0);
+    const [a3, b3] = await Promise.all([aces.run('wait', '--note', 'Good game.'), bees.run('wait')]);
     expect(a3.out).toMatch(/^The match is over after 250 ticks: (you won|you lost|a draw)\.$/);
     expect(b3.out).toMatch(/^The match is over after 250 ticks: (you won|you lost|a draw)\.$/);
 
