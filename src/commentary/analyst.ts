@@ -675,12 +675,41 @@ export class Analyst {
     return this.answer(() => {
       const f = this.factionArg(a, 'faction', true)!, list = this.wakesOf[f];
       const rows = list.map((w, i) => {
-        if (w.skipped) return `${i + 1}, tick ${w.tick}: lost (${oneLine(w.skipped)})`;
+        const next = w.next ? ` Next asked for: tick ${w.tick + w.next.every}.` : '';
+        if (w.skipped) return `${i + 1}, tick ${w.tick}: lost (${oneLine(w.skipped)}).${next}`;
         const items = this.transcript(w), said = items.find((x) => /^ +\d+ said: /.test(x));
-        return `${i + 1}, tick ${w.tick}: ${plural(items.filter((x) => /^ +\d+ called /.test(x)).length, 'tool call')}, ${plural(w.commands?.length ?? 0, 'command')}, ${plural(w.dms?.length ?? 0, 'message')} sent` + (said ? `; ${said.replace(/^ +\d+ /, '')}` : '');
+        const error = this.endedOnError(w);
+        return `${i + 1}, tick ${w.tick}: ${plural(items.filter((x) => /^ +\d+ called /.test(x)).length, 'tool call')}, ${plural(w.commands?.length ?? 0, 'command')}, ${plural(w.dms?.length ?? 0, 'message')} sent` + (error ? `; ended on an error (${clip(oneLine(error), 160)})` : '') + (said ? `; ${said.replace(/^ +\d+ /, '')}` : '') + `.${next}`;
       });
-      return this.page(`Wake-ups of ${this.fname(f)} (model ${clip(this.replay.header.factions[f].model, 60)}): ${rows.length}. Read one with agent_wake (index is the first number of a row).`, rows, a, 'None.');
+      return this.page(`Wake-ups of ${this.fname(f)} (model ${clip(this.replay.header.factions[f].model, 60)}): ${rows.length}. ${this.afterLast(f)} Read one with agent_wake (index is the first number of a row).`, rows, a, 'None.');
     });
+  }
+
+  /** The error a wake-up's turn ended on, as its harness wrote it in the transcript ("[error: ...]"), if it did. */
+  private endedOnError(w: WakeLine): string | undefined {
+    const said = ((w.transcript ?? []) as { role?: string; content?: unknown }[]).filter((m) => m?.role === 'assistant').at(-1);
+    const parts = Array.isArray(said?.content) ? (said!.content as { type?: string; text?: string }[]) : [];
+    const last = parts.filter((p) => p?.type === 'text' && typeof p.text === 'string').at(-1)?.text?.trim();
+    return last?.startsWith('[error: ') ? last.slice(8, -1) : undefined;
+  }
+
+  /** Why a faction's agent was not woken after its last wake-up: so that a wake-up due after the end, or a spent
+   *  budget, is not taken for a broken agent (match 4nhhhcz3oe4g9rir's commentary said Gemini's agent "errors out for
+   *  good" after a wake-up that ended on a provider error, when its next was simply due after the match ended). */
+  private afterLast(f: number): string {
+    const list = this.wakesOf[f], w = list.at(-1);
+    if (!w) return 'Its agent was never woken.';
+    const end = this.replay.end?.tick ?? this.last, b = this.replay.header.budget;
+    const tokens = list.reduce((a, x) => a + (x.usage ? Math.max(0, x.usage.input - x.usage.cacheRead) + x.usage.output : 0), 0);
+    const ms = list.reduce((a, x) => a + (x.ms ?? 0), 0);
+    const spent = b?.tokens && tokens >= b.tokens ? 'token' : b?.ms && ms >= b.ms ? 'time' : undefined;
+    const fell = [...this.info.values()].some((u) => u.kind === 'base' && u.faction === f && u.end);
+    const due = w.next ? w.tick + w.next.every : undefined;
+    const why = spent ? `its ${spent} budget for the match was spent, so it was woken no more and its programs played on alone`
+      : fell ? 'its side was eliminated'
+      : due !== undefined && due > end ? `its next wake-up was due at tick ${due}, after the match ended at tick ${end}, and nothing woke it sooner: it was not woken again because the match was over, not because anything failed`
+      : due !== undefined ? `it had asked to be woken next at tick ${due}; the match ended at tick ${end}` : `the match ended at tick ${end}`;
+    return `After its last wake-up (tick ${w.tick}) ${why}.`;
   }
 
   /** One wake-up. `show`: "transcript" (default: the report it was shown in brief, the commands and messages, then
@@ -706,6 +735,9 @@ export class Analyst {
       const got = this.dms().filter((d) => d.to === f && d.tick < w.tick && d.tick >= since).map((d) => `from ${this.fname(d.from)} (tick ${d.tick}): "${clip(oneLine(d.text), 200)}"`);
       head.push(`Messages waiting for it: ${clip(got.join('; ') || 'none', 700)}.`);
       head.push(`Notes afterwards: ${w.notes ? `${w.notes.length} characters (show = "notes")` : 'none'}.`);
+      const error = this.endedOnError(w);
+      if (error) head.push(`Its turn ended on an error from its model or harness: ${clip(oneLine(error), 300)}. That ended this wake-up only; whether it was woken again is on the next line.`);
+      head.push(i < list.length ? `Next wake-up: tick ${list[i].tick}${w.next ? ` (it had asked for tick ${w.tick + w.next.every})` : ''}.` : this.afterLast(f));
       const items = this.transcript(w);
       head.push(`Transcript: ${plural(items.length, 'item')}.`);
       return this.page(head.join('\n'), items, a, '  nothing recorded', LIMITS.item);
