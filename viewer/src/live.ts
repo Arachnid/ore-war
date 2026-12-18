@@ -34,7 +34,7 @@ export interface LiveSource {
   close(): void;
 }
 
-abstract class Source implements LiveSource {
+export abstract class Source implements LiveSource {
   private lines: ((lines: ReplayLine[]) => void)[] = [];
   private statuses: ((s: SourceStatus) => void)[] = [];
   private errors: ((message: string, fatal: boolean) => void)[] = [];

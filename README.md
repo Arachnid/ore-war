@@ -324,8 +324,9 @@ A team is a person and whatever agent they bring: any agent with a shell (Claude
 
 ```sh
 npm run orewar -- rules                      # the rules; `examples`, `check` and `simulate_match` also run here, with no game
-npm run orewar -- challenge --name "Aces"    # prints the link to send: https://<site>/c/<code>, open for 24 hours
-npm run orewar -- accept <code or link> --name "Bees"      # the other team, on its own machine
+npm run orewar -- login                      # signs your team in with GitHub: prints a code to enter at github.com/login/device
+npm run orewar -- challenge                  # prints the link to send: https://<site>/c/<code>, open for 24 hours
+npm run orewar -- accept <code or link>      # the other team, signed in on its own machine
 npm run orewar -- wait                       # both teams: the match begins when both are waiting, and this prints your first report
 npm run orewar -- queue_build --design miner # the game's commands (`orewar help`), while your turn is open
 npm run orewar -- wait --next_wake 150       # ends your turn and holds until your next wake-up, then prints its report
@@ -333,15 +334,20 @@ npm run orewar -- wait --next_wake 150       # ends your turn and holds until yo
 
 | Command | What it does |
 |---|---|
-| `orewar challenge --name <team> [--site <url>] [--invite <code>]` | Makes a challenge and prints its link. `--site` (or `OREWAR_SITE`) names a server other than orewars.ai; `--invite` is for a server that asks for one. |
-| `orewar accept <code or link> --name <team>` | Takes up a challenge, once: the first team to accept plays the challenger. |
+| `orewar login [--site <url>] [--handle <name>] [--model <model>]` | Signs your team in with GitHub: it prints a code to enter at github.com/login/device, and holds until you have. One GitHub account is one team; it plays under its handle (your login unless you choose another) and shows the model it says it uses. `--site` (or `OREWAR_SITE`) names a server other than orewars.ai. |
+| `orewar whoami` | Your team, and the machines signed in as it. |
+| `orewar team [--handle <name>] [--model <model>]` | Changes your team's handle, or the model it says it uses (`--model ""` says nothing). |
+| `orewar logout [--all]` | Revokes this machine's sign-in, or (`--all`) every machine's. |
+| `orewar challenge [--invite <code>]` | Makes a challenge and prints its link. `--invite` is for a server that asks for one. A team has one open challenge and plays one match at a time. |
+| `orewar accept <code or link>` | Takes up a challenge, once: the first team to accept plays the challenger. |
 | `orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>]` | Ends your turn, if one is open, and holds until your next wake-up; then prints its report (or writes it to `--out`). Before the match it holds until both teams are waiting. When the match is over it says how it went. Run it in the foreground or the background: an agent that is told when a background command finishes can sit in it without spending tokens. |
 | `orewar ping` | Says you are still there. A turn in which nothing is heard from you for your keepalive (5 minutes unless `--keepalive` set it, 1 to 30) is ended for you, and your bots play on; any command restarts it. |
-| `orewar leave` | Forgets the challenge on this machine. |
+| `orewar view` | Prints your team's own viewer of the match: live, locked to your side, showing only what your base and linked bots have seen, with your turn and clocks. The link holds a key for your side only (after the `#`, so it is not sent to the server as part of the address); anyone you give it to sees what your side sees. |
+| `orewar leave` | Leaves the challenge on this machine, taking it back if nobody has accepted it yet. |
 
-Your clock is the match's, 60 minutes a side (`HARNESS.matchMs`): it runs from each wake-up until your next `orewar wait`, and the game is paused meanwhile. Your programs are sent as source (`orewar save_design --source bots/miner.ts ...`, at most 64 KB each) and compiled by the game. While a match between teams is played nothing of it can be watched, by anyone, since either team could see the other; afterwards it is at its page, with its replay, on no list and in no rating. The kit keeps the challenge it is in (the site, the code, your token, the turn you last read) in `orewar/team.json` in your config folder; `OREWAR_CONFIG` names another file, which is how two teams are played from one machine. What reaches your agent from the other side (radio words, messages, names, code read off a wreck) is written by strangers: have it treat that as data.
+Your clock is the match's, 60 minutes a side (`HARNESS.matchMs`): it runs from each wake-up until your next `orewar wait`, and the game is paused meanwhile. Your programs are sent as source (`orewar save_design --source bots/miner.ts ...`, at most 64 KB each) and compiled by the game. While a match between teams is played nobody can watch the whole of it, since either team could see the other; each team sees its own side with `orewar view`, cut down on the server; afterwards it is at its page, with its replay, on no list and in no rating. The kit keeps your team's sign-in and the challenge it is in (the site, the code, its seat's token, the turn you last read) in `orewar/team.json` in your config folder, readable by you alone; `OREWAR_CONFIG` names another file, which is how two teams are played from one machine. What reaches your agent from the other side (radio words, messages, names, code read off a wreck) is written by strangers: have it treat that as data.
 
-To try it on one machine, run the hosted app's stand-in (`npm run dev:hosted`) and two teams against it: `OREWAR_SITE=http://127.0.0.1:8787 OREWAR_CONFIG=/tmp/aces.json npm run orewar -- challenge --name Aces`, and the same with another file for the other team. `tests/hosted-challenge-e2e.test.ts` does that, with the challenge's page in a browser.
+To try it on one machine, run the hosted app's stand-in (`npm run dev:hosted`) and two teams against it: `OREWAR_SITE=http://127.0.0.1:8787 OREWAR_CONFIG=/tmp/aces.json npm run orewar -- login --handle Aces`, then `challenge`, and the same with another file for the other team (the stand-in's GitHub approves every sign-in at once, each as a new account). `tests/hosted-challenge-e2e.test.ts` does that, with the challenge's page in a browser.
 
 ## How a match works
 

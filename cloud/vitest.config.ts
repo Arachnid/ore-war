@@ -34,10 +34,26 @@ export default defineConfig(async () => {
             STUDIO: { className: 'Studio', useSQLite: true },
             RENDERER: { className: 'FakeRenderer', useSQLite: true },
           },
-          // The Worker's only outbound call is for the Access keys.
-          outboundService: (request: { url: string }) => (request.url === 'https://test-team.cloudflareaccess.com/cdn-cgi/access/certs'
-            ? new Response(accessCerts, { headers: { 'content-type': 'application/json' } })
-            : new Response('no such host in tests', { status: 502 })),
+          // The Worker's outbound calls: the Access keys, and GitHub for a team's sign-in. The GitHub here approves any
+          // device code at once, as the account named by the code (`pending…` codes wait, `denied…` ones are refused).
+          outboundService: async (request: Request) => {
+            const url = request.url;
+            if (url === 'https://test-team.cloudflareaccess.com/cdn-cgi/access/certs') return new Response(accessCerts, { headers: { 'content-type': 'application/json' } });
+            if (url === 'https://github.com/login/device/code') return Response.json({ device_code: 'test-device', user_code: 'TEST-0001', verification_uri: 'https://github.com/login/device', interval: 5, expires_in: 900 });
+            if (url === 'https://github.com/login/oauth/access_token') {
+              const code = new URLSearchParams(await request.text()).get('device_code') ?? '';
+              if (code.startsWith('pending')) return Response.json({ error: 'authorization_pending' });
+              if (code.startsWith('denied')) return Response.json({ error: 'access_denied' });
+              return Response.json({ access_token: `gho_${code}`, token_type: 'bearer', scope: '' });
+            }
+            if (url === 'https://api.github.com/user') {
+              const login = (request.headers.get('authorization') ?? '').replace(/^Bearer gho_/, '');
+              let id = 7;
+              for (const c of login) id = (id * 31 + c.charCodeAt(0)) % 2_000_000_000;
+              return Response.json({ id, login, created_at: login.startsWith('new') ? new Date().toISOString() : '2019-01-01T00:00:00Z' });
+            }
+            return new Response('no such host in tests', { status: 502 });
+          },
           serviceBindings: {
             // Stands in for the static assets: answers with the path it was asked for (as an HTML page, when the
             // address has `html` in its query, for the link-preview tags).
@@ -60,6 +76,7 @@ export default defineConfig(async () => {
             RUNNER_RETRY_MS: '10',
             IP_HASH_SALT: 'test-salt',
             CHALLENGES: 'open',
+            GITHUB_CLIENT_ID: 'Iv1.test-client',
             ACCESS_TEAM_DOMAIN: 'https://test-team.cloudflareaccess.com',
             ACCESS_AUD: 'test-audience-tag',
             TEST_ACCESS_KEY: JSON.stringify(access.privateKey.export({ format: 'jwk' })),

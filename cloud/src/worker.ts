@@ -26,10 +26,12 @@ import { validateShots } from '../../src/commentary/shots';
 import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
-import { CHALLENGES_PATH } from '../../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, TEAM_PATH } from '../../src/server/api';
 import { challengesApi } from './challenges';
 import { PUBLIC_GIT_PREFIX, publicGitFetch } from './git';
 import { d1Challenges } from './challenge-store';
+import { accountsApi, githubOf } from './accounts';
+import { d1Accounts } from './account-store';
 
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
@@ -656,10 +658,18 @@ async function endpointsApi(request: Request, env: Env, path: string): Promise<R
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) return endpointsApi(request, env, path);
+  if (path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH) {
+    const limits = limitsOf(env);
+    return accountsApi(request, path, {
+      store: d1Accounts(env.DB), maxBodyBytes: limits.maxBodyBytes, now: () => Date.now(),
+      github: env.GITHUB_CLIENT_ID ? githubOf(env.GITHUB_CLIENT_ID) : null,
+      limited: () => rateLimited(request, env, limits, Date.now()),
+    });
+  }
   if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) {
     const limits = limitsOf(env);
     return challengesApi(request, env, path, {
-      store: d1Challenges(env.DB), maxBodyBytes: limits.maxBodyBytes,
+      store: d1Challenges(env.DB), accounts: d1Accounts(env.DB), maxBodyBytes: limits.maxBodyBytes,
       // A challenge's match: two teams on a fresh map, unlisted, with nothing for the server to spend but its runner.
       start: (factions, map) => startMatch(env, limits, { map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, spendCapUsd: limits.defaultSpendCapUsd }, false, Date.now()),
       door: (id, onward) => env.RUNNER.get(env.RUNNER.idFromName(id)).fetch(onward),
