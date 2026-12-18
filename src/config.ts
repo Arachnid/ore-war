@@ -338,6 +338,8 @@ export const HARNESS = {
   // Nick, 2026-12-15, after the GLM v MiMo semi-final kwz4c14q7c704b3g was voided (MiMo's provider hung 10 minutes and
   // answered 503 from 13:28 to 14:04, then 429; 10 of its 18 wake-ups lost): "up to 6 hours, with exponential
   // backoff. We're throwing away a lot of work when we void a match." The 15-minute cap on a wait is my choice.
+  // A turn that played and was then broken off by such an error (WakeRecord.broken) waits the same way and is taken up
+  // again where it stopped, from the same pause allowance (match 4nhhhcz3oe4g9rir, Nick 2026-12-18).
   devbox: { silentMs: 300_000, debriefMs: 1_800_000, setupMs: 1_800_000, updateMs: 1_800_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 300_000, updateTokens: 300_000,
     outage: { ms: 6 * 3600_000, backoffMs: [30_000, 60_000, 120_000, 240_000, 480_000, 900_000] } },
   // A team (a person and the agent they bring, playing from their own machine with the `orewar` kit: the centaur arena,

@@ -14,6 +14,11 @@ export interface WakeRecord {
    *  provider (no reply, a 5xx or 429, a dropped connection) rather than a request that would fail again. A match
    *  that pauses for outages (MatchSetup.pause) holds the game and wakes the side again. */
   outage?: boolean;
+  /** Not skipped: the wake-up played, then its model's provider failed before the turn was over, with an error that
+   *  may mend (a 5xx, a 429, a dropped connection; this is that error). A match that pauses for outages holds the game
+   *  and takes the same turn up again where it broke off (Gemini 4 Carbon lost the rest of a wake-up, and every tick
+   *  after it, to six 500s from Vertex in match 4nhhhcz3oe4g9rir). */
+  broken?: string;
   calls: number;
   tokens: { input: number; output: number };
   /** Tokens of every model call this wake-up made. Absent for agents that call no model. */
@@ -25,6 +30,9 @@ export interface WakeRecord {
   /** Time in the wake-up its dev box was down and being restarted (ms): not charged to the side's time budget. */
   downMs?: number;
 }
+/** What a turn broken off by its provider (WakeRecord.broken) is taken up again with, once the game has waited a while. */
+export const RESUME = (error: string): string => `[Your model's provider failed in the middle of this wake-up (${error.slice(0, 200)}). The game was held while it was down: no ticks have passed and everything you did stands. Carry on with this wake-up where you left off, and end it with end_turn as usual.]`;
+
 export interface Agent {
   readonly model: string;
   /** Its conversation keeps every report it was given (until its harness compacts it), so a report need not repeat

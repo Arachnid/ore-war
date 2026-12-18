@@ -176,11 +176,13 @@ export class OutsideAgent implements Agent {
     // pauses the match for it).
     const budgetOut = why.reason === 'time' && obs.msLeft !== undefined;
     const outage = !!skipped && !r.usage?.calls && !budgetOut && (silent || !permanent(r.error ?? ''));
+    // It played, then its provider failed before the turn was over: not lost, but broken off (match.ts takes it up again).
+    const broken = !skipped && !why.reason && r.error && !permanent(r.error) ? r.error : undefined;
     const stopLine = why.reason === 'silent' ? `turn stopped: no reply from the model within ${waited} s`
       : why.reason === 'time' ? (obs.msLeft !== undefined ? 'turn stopped: the time budget for this match is spent' : `turn stopped: ${waited} s are up`) : undefined;
     const transcript = [...(r.transcript ?? []), ...(stopLine ? [{ role: 'system', content: [{ type: 'text', text: stopLine }] }] : [])];
     return {
-      transcript, ...(skipped ? { skipped } : {}), ...(outage ? { outage: true } : {}), calls,
+      transcript, ...(skipped ? { skipped } : {}), ...(outage ? { outage: true } : {}), ...(broken ? { broken } : {}), calls,
       tokens: { input: r.usage?.input ?? 0, output: r.usage?.output ?? 0 },
       ...(r.usage ? { usage: r.usage } : {}),
       ...(r.compacted ? { compacted: true } : {}),

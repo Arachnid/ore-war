@@ -5,10 +5,10 @@ import type { Command, MapFile } from '../sim/types';
 import { b64encode, type FactionRepo, type ReplayLine, type WakeLine } from '../replay/format';
 import { MatchRecorder } from '../replay/record';
 import { ReplayWriter } from '../replay/writer';
-import type { Agent, WakeRecord } from './agent';
+import { RESUME, type Agent, type WakeRecord } from './agent';
 import { Library, type PrepFile } from './library';
 import { WakeSchedule } from './wakes';
-import { FactionView, observe } from './observe';
+import { FactionView, observe, type Observation } from './observe';
 import { systemPrompt } from './prompt';
 import type { CapturedDesign } from './captured';
 import { newest, type AgentActivity } from './live';
@@ -202,8 +202,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         const since = now();
         let steps: AgentActivity['steps'] = [], logged = side.tools.log.length, held: string | undefined;
         const tell = (state: AgentActivity['state']) => setup.onActivity?.(scrub({ faction: fi, tick, state, since, at: (setup.clock ?? Date.now)(), commands: side.tools.log.length - logged, budget: budgets.toolCallsPerWake, steps, ...(held ? { paused: held } : {}) }));
-        const wakeOnce = async () => {
-          const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
+        // `resume`: the same turn taken up again after its provider broke it off, with RESUME instead of a report.
+        const wakeOnce = async (resume?: { first: Observation; error: string; tokens: number; ms: number }) => {
+          const obs = resume ? { ...resume.first, text: RESUME(resume.error),
+            ...(resume.first.tokensLeft !== undefined ? { tokensLeft: Math.max(0, resume.first.tokensLeft - resume.tokens) } : {}),
+            ...(resume.first.msLeft !== undefined ? { msLeft: Math.max(0, resume.first.msLeft - resume.ms) } : {}) } : observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
             ...(timeBudget > 0 ? { clock: { used: took[fi], total: timeBudget, ...(lastWake[fi] ? { last: { tick: lastWake[fi]!.tick, ms: lastWake[fi]!.ms } } : {}) } } : {}),
             program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
           const notesBefore = side.lib.notes;
@@ -234,10 +237,31 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           triedAt = pauseNow(); tryStart = now();
           ({ obs, record } = await wakeOnce());
         }
+        // Broken off by its provider after it had played: the game holds as for an outage, and the same turn is taken up
+        // again where it stopped (not begun again: what it did stands). Past the pause it simply ends there.
+        let playedMs = Math.max(0, now() - tryStart);
+        triedAt = pauseNow(); // the try that played was not held
+        for (let k = 0, error = pause && !record.skipped ? record.broken : undefined; error; k++) {
+          pausedMs[fi] += pauseNow() - triedAt;
+          const wait = pause!.backoffMs[Math.min(k, pause!.backoffMs.length - 1)] ?? 0;
+          const why = setup.shouldStop?.();
+          if (why || pausedMs.reduce((a, b) => a + b, 0) + wait >= pause!.ms) { if (why) stopped ||= why; break; }
+          held = error; steps = []; tell('working');
+          const slept = pauseNow();
+          await sleep(wait);
+          pausedMs[fi] += pauseNow() - slept;
+          held = undefined; retries[fi]++;
+          triedAt = pauseNow(); tryStart = now();
+          const more = (await wakeOnce({ first: obs, error, tokens: record.usage ? budgetTokens(record.usage) : 0, ms: playedMs })).record;
+          // A try lost before its model answered was held, not played: only one that played counts against its time.
+          if (!(more.skipped && more.outage)) { playedMs += Math.max(0, now() - tryStart); triedAt = pauseNow(); }
+          record = joinWakes(record, more, error);
+          error = more.skipped ? (more.outage ? error : undefined) : more.broken;
+        }
         tell('done');
         const tries = retries[fi] - triesBefore;
-        // Only the try that played counts against its time budget: the game was held for the rest.
-        return { side, obs, record, woken, ms: Math.max(0, now() - tryStart), ...(tries ? { paused: { ms: Math.round(pausedMs[fi] - heldBefore), tries } } : {}) };
+        // Only the tries that played count against its time budget: the game was held for the rest.
+        return { side, obs, record, woken, ms: playedMs, ...(tries ? { paused: { ms: Math.round(pausedMs[fi] - heldBefore), tries } } : {}) };
       }));
       started = true;
       for (const { side, obs, record, woken, ms, paused } of reports) {
@@ -313,3 +337,18 @@ export async function runSeries(setup: SeriesSetup): Promise<SeriesResult> {
   return out;
 }
 export { RULES };
+
+/** A wake-up broken off by its provider (`error`) and the try that took it up again, as one wake-up. */
+export function joinWakes(a: WakeRecord, b: WakeRecord, error: string): WakeRecord {
+  const usage = a.usage || b.usage ? addUsage(addUsage(noUsage(), a.usage), b.usage) : undefined;
+  return {
+    transcript: [...a.transcript, { role: 'system', content: [{ type: 'text', text: `the model's provider failed (${error.slice(0, 200)}); the game was held and the turn taken up again` }] }, ...b.transcript],
+    ...(b.skipped && b.outage ? { broken: error } : b.broken ? { broken: b.broken } : {}),
+    calls: a.calls + b.calls,
+    tokens: { input: a.tokens.input + b.tokens.input, output: a.tokens.output + b.tokens.output },
+    ...(usage ? { usage } : {}),
+    ...(a.compacted || b.compacted ? { compacted: true } : {}),
+    ...(b.context ?? a.context ? { context: b.context ?? a.context } : {}),
+    ...((a.downMs ?? 0) + (b.downMs ?? 0) ? { downMs: (a.downMs ?? 0) + (b.downMs ?? 0) } : {}),
+  };
+}
