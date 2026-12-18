@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
 import { AGENT_VERSION } from '../../src/harness/releases';
-import { BASELINE_VERSION, CAP_REFUSED, artifactsSnapshot, capReached, bootBox, boxEnv, playerState, turnBeforeMatch, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { BASELINE_VERSION, CAP_REFUSED, artifactsSnapshot, capReached, bootBox, boxEnv, playerState, turnBeforeMatch, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, GOOGLE_REFUSED, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -78,16 +78,46 @@ describe('dev boxes', () => {
     const env = { AI: { run: async (_m: string, input: Record<string, unknown>) => { inputs.push(input); return { choices: [] }; } } } as unknown as Env;
     const cfg = { matchId: 'm1', repo: 'google-gemini-4-carbon', model: 'google/gemini-4-carbon' };
     await modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: cfg.model, messages: [] }) }), env, cfg);
-    expect(inputs).toEqual([{ messages: [], google: { thinking_config: { include_thoughts: true } } }]);
+    // Carbon goes to Google AI Studio only (PROVIDERS), which takes the ask inside extra_body; Vertex takes it bare.
+    expect(inputs).toEqual([{ messages: [], extra_body: { google: { thinking_config: { include_thoughts: true } } } }]);
+    expect(withThoughtsShown({ model: 'google/gemini-4-neon' })).toEqual({ model: 'google/gemini-4-neon', google: { thinking_config: { include_thoughts: true } } });
+    inputs.length = 0;
+    await modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: cfg.model, messages: [] }) }), env, cfg);
     // The player's effort, whatever its model: what makes Claude return a summary.
     await modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'xai/grok-4.7', messages: [] }) }), env, { ...cfg, model: 'xai/grok-4.7', effort: 'medium' });
-    expect(inputs[1]).toEqual({ messages: [], reasoning_effort: 'medium' });
+    expect(inputs.at(-1)).toEqual({ messages: [], reasoning_effort: 'medium' });
     expect(withThoughtsShown({ model: 'anthropic/claude-opus-5.5', messages: [] }, 'high')).toEqual({ model: 'anthropic/claude-opus-5.5', messages: [], reasoning_effort: 'high' });
     expect(withThoughtsShown({ model: 'xai/grok-4.7' }, 'low')).toEqual({ model: 'xai/grok-4.7', reasoning_effort: 'low' });
     // What the caller set itself stands.
     expect(withThoughtsShown({ model: 'anthropic/claude-opus-5.5', reasoning_effort: 'low' }, 'high')).toEqual({ model: 'anthropic/claude-opus-5.5', reasoning_effort: 'low' });
     expect(withThoughtsShown({ model: 'google/gemini-4-carbon', google: { x: 1 } })).toEqual({ model: 'google/gemini-4-carbon', google: { x: 1 } });
     for (const model of ['anthropic/claude-opus-5.5', 'openai/gpt-6.3-astra', 'xai/grok-4.7', 'z-ai/glm-5.3', 'custom-lab/llama-4']) expect(withThoughtsShown({ model }, null)).toEqual({ model });
+  });
+
+  it('send a Gemini call again without its thoughts field when Google AI Studio refuses the field', async () => {
+    const inputs: Record<string, unknown>[] = [];
+    // What the binding threw in match y9308rm09g0e15x3, when the gateway sent the call on to AI Studio.
+    const studio = 'Model execution failed (User Input Error): [{\n  "error": {\n    "code": 400,\n    "message": "Invalid JSON payload received. Unknown name \\"google\\": Cannot find field.",\n    "status": "INVALID_ARGUMENT"\n  }\n}\n]';
+    let refuse = 1;
+    const env = { AI: { run: async (_m: string, input: Record<string, unknown>) => {
+      inputs.push(input);
+      if ('google' in input && refuse-- > 0) throw new Error(studio);
+      return { choices: [{ message: { role: 'assistant', content: 'hi' } }] };
+    } } } as unknown as Env;
+    const cfg = { matchId: 'm1', repo: 'google-gemini-4-argon', model: 'google/gemini-4-argon' };
+    const ask = (extra: Record<string, unknown> = {}) => modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: cfg.model, messages: [], ...extra }) }), env, cfg);
+    const res = await ask();
+    expect(res.status).toBe(200);
+    expect(inputs).toEqual([{ messages: [], google: { thinking_config: { include_thoughts: true } } }, { messages: [] }]);
+    expect(GOOGLE_REFUSED.test(studio)).toBe(true);
+    // A field the caller set itself is its own: not dropped. Nor is any other bad request sent twice.
+    inputs.length = 0; refuse = 1;
+    expect((await ask({ google: { x: 1 } })).status).toBe(400);
+    expect(inputs).toHaveLength(1);
+    const other = { AI: { run: async (_m: string, input: Record<string, unknown>) => { inputs.push(input); throw new Error('7003: User Input Error: messages must not be empty'); } } } as unknown as Env;
+    inputs.length = 0;
+    expect((await modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: cfg.model, messages: [] }) }), other, cfg)).status).toBe(400);
+    expect(inputs).toHaveLength(1);
   });
 
   it('tell a box whose player thinks out loud so, and no other', () => {
