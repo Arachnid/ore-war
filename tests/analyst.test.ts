@@ -356,10 +356,10 @@ describe('agents', () => {
   it('lists a faction\'s wake-ups', () => {
     const text = A.wakes({ faction: 'red' });
     const n = agents.wakes.filter((w) => w.faction === 0).length;
-    expect(text.split('\n')[0]).toBe(`Wake-ups of red (model claude-opus-5-5): ${n}. Read one with agent_wake (index is the first number of a row).`);
-    expect(text.split('\n')[1]).toBe('1, tick 0: 4 tool calls, 2 commands, 1 message sent; said: Plan 0: check designs, build a miner, talk to blue.');
+    expect(text.split('\n')[0]).toMatch(new RegExp(`^Wake-ups of red \\(model claude-opus-5-5\\): ${n}\\. After its last wake-up \\(tick \\d+\\) .+\\. Read one with agent_wake \\(index is the first number of a row\\)\\.$`));
+    expect(text.split('\n')[1]).toMatch(/^1, tick 0: 4 tool calls, 2 commands, 1 message sent; said: Plan 0: check designs, build a miner, talk to blue\.\.?( Next asked for: tick \d+\.)?$/);
     expect(A.wakes({ faction: 1 })).toMatch(/\n3, tick \d+: lost \(model call failed: endpoint answered 503\)/);
-    expect(A.wakes({ faction: 2 })).toMatch(/\n1, tick 0: \d+ tool calls, \d+ commands?, 0 messages sent$/m);
+    expect(A.wakes({ faction: 2 })).toMatch(/\n1, tick 0: \d+ tool calls, \d+ commands?, 0 messages sent\.( Next asked for: tick \d+\.)?$/m);
     expect(allRows((from) => S.wakes({ faction: 0, from })).rows.length).toBe(scripted.wakes.filter((w) => w.faction === 0).length);
     bad(A.wakes({}), 'missing argument "faction"'); bad(A.wakes({ faction: 3 }), 'there is no faction 3'); bad(A.wakes({ faction: 1.5 }), 'there is no faction 1.5');
   });
@@ -374,6 +374,8 @@ describe('agents', () => {
     expect(lines[4]).toMatch(/^Messages sent: to blue: "From red at wake 1: truce\? <img src=x/);
     expect(lines[5]).toMatch(/^Messages waiting for it: from blue \(tick 0\): "From blue at wake 0: truce\?/);
     expect(lines[6]).toMatch(/^Notes afterwards: \d+ characters \(show = "notes"\)\.$/);
+    expect(lines[7]).toMatch(/^Next wake-up: tick \d+( \(it had asked for tick \d+\))?\.$/);
+    lines.splice(7, 1);
     expect(lines[7]).toBe('Transcript: 7 items.');
     expect(lines[8]).toMatch(/^  1 reasoned: Wake 1 for red: count the ore, then decide\./);
     expect(lines[9]).toBe('  2 said: Plan 1: check designs, build a miner, talk to blue.');
@@ -393,7 +395,7 @@ describe('agents', () => {
     expect(lost).toMatch(/at tick \d+\. Lost: model call failed: endpoint answered 503\./); expect(lost).toMatch(/Transcript: 0 items\.\n  nothing recorded$/);
     // After a lost wake-up, what waited for that one is still waiting.
     expect(A.wake({ faction: 'blue', index: 4 })).toMatch(/Messages waiting for it: from red \(tick \d+\): .*; from red \(tick \d+\): /);
-    expect(A.wake({ faction: 2, index: 1 })).toMatch(/Messages sent: none\.\nMessages waiting for it: none\.\nNotes afterwards: \d+ characters \(show = "notes"\)\.\nTranscript: \d+ items\.\n  1 called \w+ \{.*\} → /);
+    expect(A.wake({ faction: 2, index: 1 })).toMatch(/Messages sent: none\.\nMessages waiting for it: none\.\nNotes afterwards: \d+ characters \(show = "notes"\)\.\n.*\nTranscript: \d+ items\.\n  1 called \w+ \{.*\} → /);
     expect(A.wake({ faction: 0 })).toMatch(/^red's wake-up 1 of /);
     bad(A.wake({ faction: 0, index: 99 }), /red has only \d+ wake-ups/); bad(A.wake({ faction: 0, index: 1, show: 'all' }), 'show must be "transcript", "report" or "notes"'); bad(A.wake({ faction: 0, index: 0 }), 'index must be 1 or more');
   });
@@ -415,6 +417,25 @@ describe('agents', () => {
     const bare = new Analyst({ ...signals, wakes: [{ k: 'wake', tick: 3, faction: 1 } as never] });
     expect(bare.wake({ faction: 1, index: 1 })).toMatch(/Shown \(in full\): \nCommands accepted: none\.[^]*Transcript: 0 items\./); expect(bare.wakes({ faction: 1 })).toContain('0 tool calls, 0 commands, 0 messages sent');
     expect(bare.wake({ faction: 1, index: 1, show: 'report' })).toMatch(/the report it was shown\.\n$/); expect(bare.events({ type: 'wake' })).toContain("blue's agent woke (0 commands, 0 messages sent)");
+  });
+  it('says why an agent was not woken again, and when a turn ended on an error', () => {
+    const last = signals.end?.tick ?? signals.ticks.length - 1;
+    const wake = (tick: number, every: number, error?: string) => ({ k: 'wake', tick, faction: 1, observation: { text: 'R' }, commands: [], dms: [], notes: '', next: { every },
+      transcript: [{ role: 'assistant', content: [{ type: 'text', text: error ? `[error: ${error}]` : 'ok' }] }] }) as never;
+    // Match 4nhhhcz3oe4g9rir: Gemini's last turn ended on a Vertex error, and its next wake-up fell after the end.
+    const late = new Analyst({ ...signals, wakes: [wake(0, 1), wake(1, last + 10, '2002: Failed to parse model output (HTTP 502)')] });
+    expect(late.wakes({ faction: 1 })).toContain(`After its last wake-up (tick 1) its next wake-up was due at tick ${last + 11}, after the match ended at tick ${last}, and nothing woke it sooner: it was not woken again because the match was over, not because anything failed.`);
+    expect(late.wakes({ faction: 1 })).toContain('2, tick 1: 0 tool calls, 0 commands, 0 messages sent; ended on an error (2002: Failed to parse model output (HTTP 502)); said: [error: ');
+    expect(late.wakes({ faction: 1 })).toContain('1, tick 0: 0 tool calls, 0 commands, 0 messages sent; said: ok. Next asked for: tick 1.');
+    const one = late.wake({ faction: 1, index: 2 });
+    expect(one).toContain('Its turn ended on an error from its model or harness: 2002: Failed to parse model output (HTTP 502). That ended this wake-up only');
+    expect(one).toContain('it was not woken again because the match was over');
+    expect(late.wake({ faction: 1, index: 1 })).toContain('Next wake-up: tick 1 (it had asked for tick 1).');
+    // A spent budget is said as such.
+    const spent = new Analyst({ ...signals, header: { ...signals.header, budget: { tokens: 100, ms: 3_600_000 } },
+      wakes: [{ ...(wake(0, 10) as object), usage: { calls: 1, input: 150, cacheRead: 0, cacheWrite: 0, output: 5 } } as never] });
+    expect(spent.wakes({ faction: 1 })).toContain('its token budget for the match was spent, so it was woken no more');
+    expect(new Analyst({ ...signals, wakes: [] }).wakes({ faction: 1 })).toContain('Its agent was never woken.');
   });
   it('lists each captured enemy wreck an agent read as an event, and counts them', () => {
     const w = agents.wakes.find((x) => x.faction === 0)!;
