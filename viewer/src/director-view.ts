@@ -54,6 +54,9 @@ const STYLE = `
 const MAX_FRAME_MS = 250;
 /** A recording waits this long at most for a faction's view of the first frame before it starts regardless. */
 const START_WAIT_MS = 10_000;
+/** In the browser, how long a cut waits on a shot seen through a faction's eyes for that view to be worked out
+ *  (the re-simulation can take seconds to reach a late tick), rather than play the shot over fog. */
+export const VIEW_WAIT_MS = 12_000;
 /** Faction views worked out before a recording starts, at most: the first frame of every shot, and what is left for the frames after. */
 const WARM_VIEWS = 600;
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -97,6 +100,8 @@ export class DirectorView {
   /** Faction views for the shots of a recording are still being worked out (see `warm`). */
   private warming = false;
   private warmed = false;
+  /** Since when a cut played in the browser has stood still waiting for a faction's view (see `waitsForView`). */
+  private viewWaitSince: number | null = null;
   /** The camera on a followed unit, and the shot and moment of the cut it was last stepped to. */
   private readonly spring = new CameraSpring();
   private springAt = { shot: -1, ms: 0 };
@@ -269,17 +274,30 @@ export class DirectorView {
   private frame(): void {
     const now = performance.now(), passed = now - this.lastFrameAt, was = this.director.playing;
     this.lastFrameAt = now;
+    let holding = false;
     if (this.startBy !== null && ((!this.warming && !this.scene.sight.now().waiting) || now >= this.startBy)) { this.startBy = null; this.director.play(); }
     // A recording keeps to the clock whatever a frame took, so that it ends when it should.
     // (With the clock in hand, `?clock=hand`, drawn frames move nothing: see `pass`.)
-    else if (was && !this.ctl.handClock) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
+    else if (was && !this.ctl.handClock && !(holding = this.waitsForView(now))) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
+    // Played in the browser, the faction views are asked for once the cut first plays, however it was started.
+    if (this.director.playing && !this.warmed && this.ctl.resimSource) this.warm();
     const s = this.director.state;
     if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
     this.applied = { ms: s.ms, playing: s.playing };
     // Every frame: a callout follows its unit, and the camera may be turning.
     this.graphics.show(s, s.time);
-    this.voice?.show(s);
+    this.voice?.show(holding ? { ...s, playing: false } : s); // no voice runs ahead of a shot that waits for its view
     publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total), ...(this.held ? { ready: !this.warming && !this.scene.sight.now().waiting } : {}) });
+  }
+
+  /** Played in the browser (a recording waits frame by frame instead: `settle`), a shot seen through a faction's
+   *  eyes holds its clock, voices included, until that view has arrived, for at most VIEW_WAIT_MS: otherwise a still
+   *  shot of a late tick can be over before the re-simulation gets there, and shows only fog. */
+  private waitsForView(now: number): boolean {
+    const n = this.scene.sight.now();
+    if (this.record || typeof this.director.state.view !== 'number' || !n.waiting || n.error !== null) { this.viewWaitSince = null; return false; }
+    this.viewWaitSince ??= now;
+    return now - this.viewWaitSince < VIEW_WAIT_MS;
   }
 
   /** Where a unit is at a playback position, in cells: between two frames while it moves, where it was last on
