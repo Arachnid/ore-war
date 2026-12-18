@@ -10,6 +10,7 @@
 // Nothing from Workers or Node is used here, so the Worker (rows in D1: account-store.ts) and its stand-in
 // (scripts/dev-hosted.ts, rows in memory, a GitHub of its own) run the same rules.
 import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, TEAM_HANDLE, TEAM_PATH, type ApiError, type DeviceStart, type TeamAccount, type TokenReply } from '../../src/server/api';
+import { outdated } from './kit-version';
 import type { Moderate } from './moderation';
 import { BadRequest, readLimitedJson } from './validate';
 
@@ -199,6 +200,8 @@ const field = (body: unknown, key: string): unknown => (typeof body === 'object'
 
 /** The sign-in and team API: AUTH_DEVICE_PATH, AUTH_TOKEN_PATH, AUTH_LOGOUT_PATH and TEAM_PATH. */
 export async function accountsApi(request: Request, path: string, host: AccountHost): Promise<Response> {
+  const stale = outdated(request);
+  if (stale) { await request.body?.cancel().catch(() => {}); return stale; }
   const { store } = host, method = request.method;
   try {
     if (path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH) {

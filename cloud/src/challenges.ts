@@ -20,6 +20,7 @@
 import { CHALLENGES_PATH, type ApiError } from '../../src/server/api';
 import type { FactionRequest } from '../../src/server/protocol';
 import { SIGN_IN, signedIn, type AccountStore } from './accounts';
+import { outdated } from './kit-version';
 import { acceptChallenge, challengeDoor, challengeInfo, challengeView, createChallenge, withdrawChallenge, type ChallengeDeps, type ChallengeStore, type StartedMatch } from './challenge';
 import { readLimitedJson } from './validate';
 
@@ -60,6 +61,8 @@ function sameText(a: string, b: string): boolean {
 export const depsOf = (host: ChallengeHost): ChallengeDeps => ({ store: host.store, now: host.now ?? (() => Date.now()), start: host.start, door: host.door, match: host.match });
 
 export async function challengesApi(request: Request, vars: ChallengeVars, path: string, host: ChallengeHost): Promise<Response> {
+  const stale = outdated(request);
+  if (stale) { await request.body?.cancel().catch(() => {}); return stale; }
   const method = request.method;
   const deps = depsOf(host);
   const open = vars.CHALLENGES === 'open';

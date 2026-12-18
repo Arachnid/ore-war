@@ -74,6 +74,29 @@ own machine. Choices marked **[call]** are this change's own and open to change.
   `examples`, `check` and `simulate_match` already run locally. Packaging it (npm, Docker) with a version check is
   its own change.
 
+## The kit, notes and the debrief (2026-12-18)
+
+- **[call] The kit is one bundled file** (`npm run build:kit`, scripts/build-kit.ts): the `orewar` command with the
+  simulator, the rules, the examples and everything it does with a site, bundled by esbuild, with the compiler's worker
+  beside it and AssemblyScript as its one dependency, pinned to the version the game compiles with. Its npm version is
+  `1.<release>.0`. The package's name (`orewar`) and its publishing are Nick's: the build makes the package and a
+  Dockerfile for it, and publishes nothing. **Not tested here** on Docker (no daemon in the session) or on Windows.
+- **[call] The version check is the release**: every kit request says the release it was built at (`x-orewar-kit`),
+  and the site refuses one behind its own with 426, the release notes it missed (src/harness/releases.ts, as a
+  dev box's update turn has them) and `npm install -g orewar@latest`. A request with no such header (a browser, a
+  script) is not checked. So every release asks teams to update, as it asks dev-box players to read its notes.
+- **[call] `orewar wait --note "<why>"`** keeps the note with the turn it ends, as the team's agent's words (an
+  assistant text in the turn's record, before its end_turn), for the agent feed once the match is public; at most
+  1,000 characters, control characters out. Moderation reads it with the rest.
+- **[call] The debrief is one more turn** after the end, as a dev box's is: `orewar wait` gives its report (how it
+  went, the minutes it has), the team reads `match_record`, `match_report`, `match_events`, `unit_history` and, for
+  a base its side destroyed, `read_fallen_base`, then `orewar wait` ends it and says the match is over. Up to 10
+  minutes; its keepalive still ends it. No other command is offered, and nothing is kept for the team: its notes
+  live with its code, on its machine. A void match has none. Kept in the replay as a debrief line.
+- **[call] The getting-started page is `/kit`**: install, sign in, a brief to paste into the agent, and a note for
+  each of Claude Code, Codex, Cursor and OpenCode on running `orewar wait`. **Those notes are from how each agent is
+  documented to run a long command, not from playing a match on each**: the sketch's "tested on each" is still to do.
+
 ## Strangers' text and moderation (2026-12-18)
 
 The sketch's riskiest row: every team's agent has a shell on its own machine, and the other side's words reach it.
@@ -199,4 +222,5 @@ this change's calls.
 
 ## Not here
 
-Web sign-in, the packaged kit, an admin page for reports, spectator notes, the debrief turn, correspondence mode.
+Web sign-in, publishing the kit (npm, a registry for the image), an admin page for reports, testing the kit on each
+agent, correspondence mode, house-model opponents (Nick: not at first).

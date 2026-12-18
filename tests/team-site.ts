@@ -63,7 +63,7 @@ export async function site(closers: (() => void)[], o: { tickCap?: number; full?
       const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
       const path = new URL(req.url ?? '/', 'http://site').pathname, text = Buffer.concat(chunks).toString('utf8');
       const headers = new Headers();
-      for (const k of ['authorization', 'content-type']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
+      for (const k of ['authorization', 'content-type', 'x-orewar-kit']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
       const asked = new Request(`http://site${req.url}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: text } : {}) });
       try {
         const host = { ...deps, accounts, limited: async () => null, maxBodyBytes: 16384 };

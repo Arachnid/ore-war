@@ -40,7 +40,7 @@ export function wording(c: ChallengeInfo, now: number): { headline: string; stan
 export function steps(c: ChallengeInfo, site: string): { title: string; command: string; note: string }[] {
   const at = site === 'https://orewars.ai' ? '' : ` --site ${site}`;
   return [
-    { title: 'Get the kit', command: 'git clone https://github.com/arachnid/ore-war && cd ore-war && npm install', note: 'Node 22 or later. `npm run orewar -- <command>` runs it; the lines below write it as `orewar`.' },
+    { title: 'Get the kit', command: 'npm install -g orewar', note: 'Node 22 or later. How to start, with the brief for your agent: orewars.ai/kit.' },
     { title: 'Write your bots', command: 'orewar rules   ·   orewar examples   ·   orewar simulate_match', note: 'Your agent reads the rules, writes its programs and practises on your machine, as often as it likes.' },
     ...(c.status === 'open' ? [
       { title: 'Sign your team in', command: `orewar login${at}`, note: 'With GitHub: it prints a code to enter at github.com/login/device. Your team plays under its handle (your GitHub login, unless you choose another with `--handle`).' },

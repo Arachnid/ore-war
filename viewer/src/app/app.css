@@ -560,3 +560,10 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .report-text .linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--dim); text-decoration: underline; cursor: pointer; }
 .report-form { display: inline-flex; gap: 8px; align-items: center; }
 .report-form input { font: inherit; padding: 6px 8px; min-width: 16em; }
+
+/* Play as a team (kit.html): the brief to paste, and the fair-play list. */
+.kit-guide .brief { white-space: pre-wrap; max-width: 860px; font-size: 14px; }
+.kit-guide .kit-steps > li > code { margin: 6px 0; }
+/* A command mentioned inside a step's note is a word in the sentence, not a block of its own. */
+.kit-steps span code { display: inline; background: none; border: 0; padding: 0; white-space: normal; }
+.kit-guide .kit-rules li { margin: 6px 0; }

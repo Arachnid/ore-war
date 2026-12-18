@@ -20,7 +20,7 @@
 // remembers, and it has commands of its own (challenge, accept, wait, ping, leave: src/devbox/kit.ts).
 // Exit status: 0 done, 1 the game refused the command (the text says why), 2 no command was run.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -34,6 +34,8 @@ import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
 import { setupRulebook } from '../harness/prompt';
 import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadTeam, type KitEnv } from './kit';
+import { KIT_HEADER } from '../server/api';
+import { AGENT_VERSION } from '../harness/releases';
 import { PROFILE_HELP, profileHere } from './profile';
 import { localRunTestDef, runTestHere } from './runtest';
 import { localSimulateDef, simulateHere, topOf } from './simulate';
@@ -53,7 +55,8 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   // In a dev box the game's address is set. Anywhere else this is a team's kit, and its game is its challenge's match.
   const inBox = !!env.OREWAR_GAME_URL || !!env.OREWAR_TOKEN, team = inBox ? null : loadTeam(env);
   const base = (env.OREWAR_GAME_URL || (team ? doorOf(team) : 'http://game.internal')).replace(/\/$/, '');
-  const headers = { authorization: `Bearer ${env.OREWAR_TOKEN || team?.token || ''}`, 'content-type': 'application/json' };
+  // A team's kit says which release it was built at, so a site that has moved on can say what changed (cloud/src/kit-version.ts).
+  const headers = { authorization: `Bearer ${env.OREWAR_TOKEN || team?.token || ''}`, 'content-type': 'application/json', ...(team ? { [KIT_HEADER]: String(AGENT_VERSION) } : {}) };
   const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[]; png?: string; files?: RepoFile[] } }> => {
     const res = await fetch(base + path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
     return { status: res.status, json: (await res.json().catch(() => ({ text: `the game answered ${res.status}`, isError: true }))) as never };
@@ -376,6 +379,7 @@ function helpFor(d: ToolDef): string {
   return [`orewar ${d.name}`, '', d.description, ...(args.length ? ['', 'Arguments:', ...args] : []), ...(only ? ['', `--${only} may be given as a bare word first: orewar ${d.name} <${only}>`] : [])].join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Run as a program: directly, or through the link npm makes for a package's command (so the path is resolved first).
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   orewar(process.argv.slice(2), process.env, (t) => process.stdout.write(t.endsWith('\n') ? t : t + '\n'), process.cwd(), (t) => process.stderr.write(`${t}\n`)).then((code) => process.exit(code));
 }

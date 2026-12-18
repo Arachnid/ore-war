@@ -10,7 +10,7 @@
 //   orewar queue                          join the queue for a ranked match; `orewar wait` then holds until it begins
 //   orewar challenge [--invite <code>]    make a challenge; prints the link to send
 //   orewar accept <code or link>          take up a challenge someone sent you
-//   orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>]
+//   orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>] [--note <text for spectators>]
 //                                         end your turn (if one is open) and hold until your next wake-up, then
 //                                         print its report; before the match, hold until both teams are waiting
 //   orewar ping                           say you are still there: keeps a turn open while you think
@@ -25,8 +25,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type TeamAccount, type TokenReply } from '../server/api';
+import { KIT_HEADER, KIT_UPDATE, AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type TeamAccount, type TokenReply } from '../server/api';
 import type { WaitReply } from '../harness/team';
+import { AGENT_VERSION } from '../harness/releases';
 
 type Out = (text: string) => void;
 export interface KitEnv { OREWAR_SITE?: string; OREWAR_CONFIG?: string; XDG_CONFIG_HOME?: string; HOME?: string }
@@ -39,9 +40,10 @@ export interface TeamFile { site: string; code: string; token: string; name: str
 interface KitFile { account?: Account; challenge?: TeamFile }
 
 export const DEFAULT_SITE = 'https://orewars.ai';
-export const KIT_COMMANDS = new Set(['login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
+export const KIT_COMMANDS = new Set(['version', 'login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
 export const KIT_HELP = [
   'Team commands (playing from your own machine):',
+  '  version            which release of the game this kit was built at (the site refuses a kit behind it, and says what changed)',
   '  login              sign your team in with GitHub: prints a code to enter there (--site <url>, --handle <name>, --model <model>)',
   '  whoami             your team: its handle, the model it says it uses, the machines signed in as it',
   '  team               change your team\'s handle, the model it says it uses, or whether it takes direct messages (--handle <name>, --model <model>, --dms on|off)',
@@ -49,7 +51,7 @@ export const KIT_HELP = [
   '  queue              join the queue for a ranked match; then `orewar wait` holds until you are paired and it begins',
   '  challenge          make a challenge and print the link to send the other team (unranked)',
   '  accept <code>      take up a challenge you were sent',
-  '  wait               end your turn and hold until your next wake-up, then print its report (--next_wake <ticks>, --keepalive <minutes>, --out <file>)',
+  '  wait               end your turn and hold until your next wake-up, then print its report (--next_wake <ticks>, --keepalive <minutes>, --out <file>, --note <text>: why you did what you did, for spectators once the match is over)',
   '  ping               say you are still there: keeps your turn open while you think',
   '  view               print the private link to your own viewer of the match: what your side knows, live',
   '  leave              leave the queue, or the challenge on this machine (taking it back, if nobody has accepted it yet)',
@@ -120,7 +122,7 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   const note = o.note ?? (() => {}), pause = o.pause ?? sleep;
   const { named, bare } = flags(args);
   const call = async (method: 'GET' | 'POST', url: string, body?: unknown, token?: string): Promise<{ status: number; json: Record<string, unknown> }> => {
-    const res = await fetch(url, { method, headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const res = await fetch(url, { method, headers: { [KIT_HEADER]: String(AGENT_VERSION), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: res.status, json: (await res.json().catch(() => ({}))) as Record<string, unknown> };
   };
   const post = (url: string, body: unknown, token?: string) => call('POST', url, body, token);
@@ -141,6 +143,11 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     if (named.dms !== undefined) set.dms = !/^(off|no|false|0)$/i.test(named.dms);
     return Object.keys(set).length ? set : null;
   };
+
+  if (cmd === 'version') {
+    out(`orewar kit, built at release ${AGENT_VERSION} of the game. \`${KIT_UPDATE}\` updates it.`);
+    return 0;
+  }
 
   if (cmd === 'login') {
     const site = (named.site || env.OREWAR_SITE || account?.site || DEFAULT_SITE).replace(/\/$/, '');
@@ -279,7 +286,11 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   }
 
   // wait
-  const body: { next_wake?: number; keepalive?: number } = {};
+  const body: { next_wake?: number; keepalive?: number; note?: string } = {};
+  if (named.note !== undefined) {
+    if (!named.note.trim()) { out('--note: a few words for spectators, shown once the match is over: why you did what you did this turn'); return 2; }
+    body.note = named.note;
+  }
   for (const k of ['next_wake', 'keepalive'] as const) {
     if (named[k] === undefined) continue;
     const n = Number(named[k]);
@@ -320,7 +331,7 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   for (;;) {
     let r;
     // next_wake ends the turn in hand, once: sent until the game has answered, and no more after.
-    try { r = await post(`${door}/wait`, { seen: team.seen, ...(ended ? {} : body.next_wake !== undefined ? { next_wake: body.next_wake } : {}), ...(body.keepalive !== undefined ? { keepalive: body.keepalive } : {}) }, team.token); }
+    try { r = await post(`${door}/wait`, { seen: team.seen, ...(ended ? {} : { ...(body.next_wake !== undefined ? { next_wake: body.next_wake } : {}), ...(body.note !== undefined ? { note: body.note } : {}) }), ...(body.keepalive !== undefined ? { keepalive: body.keepalive } : {}) }, team.token); }
     catch (e) {
       if (++failures > max) { out(`cannot reach ${team.site}: ${(e as Error).message}. Your turn, if one is open, is still open: run \`orewar wait\` again.`); return 2; }
       if (failures === 1) note(`cannot reach ${team.site}: trying again`);
@@ -341,7 +352,9 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     if (reply.over !== undefined) { out(reply.over); return 0; }
     if (reply.report !== undefined && reply.turn !== undefined) {
       saveTeam(env, { ...team, seen: reply.turn });
-      const foot = `(Turn ${reply.turn}. Your clock is running: end the turn with \`orewar wait\`. ${reply.keepalive ?? 5} min of silence ends it for you; \`orewar ping\` keeps it open.)`;
+      const foot = reply.debrief
+        ? '(Your debrief: the match is over and your clock is stopped. Run `orewar wait` when you are done.)'
+        : `(Turn ${reply.turn}. Your clock is running: end the turn with \`orewar wait\`. ${reply.keepalive ?? 5} min of silence ends it for you; \`orewar ping\` keeps it open.)`;
       const text = [...(reply.text ? [reply.text, ''] : []), reply.report, '', foot].join('\n');
       if (named.out) {
         const file = resolve(cwd, named.out);

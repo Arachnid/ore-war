@@ -362,7 +362,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     const gone = new AbortController();
     res.on('close', () => { if (!res.writableEnded) gone.abort(); });
     const headers = new Headers();
-    for (const k of ['authorization', 'content-type']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
+    for (const k of ['authorization', 'content-type', 'x-orewar-kit']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
     const asked = new Request(`http://local${req.url ?? path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
     let answer: Response;
     try {

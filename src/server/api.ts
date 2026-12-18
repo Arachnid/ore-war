@@ -364,6 +364,14 @@ export const ADMIN_TOURNAMENTS_PATH = '/api/admin/tournaments';
 export const tournamentApiPath = (series: string, month: string): string => `${TOURNAMENTS_PATH}/${series}/${month}`;
 export const modelTournamentsPath = (model: string): string => `${TOURNAMENTS_PATH}/model?name=${encodeURIComponent(model)}`;
 
+// ---- The kit: `orewar` on a team's own machine (src/devbox/kit.ts, packaged by scripts/build-kit.ts) ----
+
+/** The header every kit request carries: the release (src/harness/releases.ts AGENT_VERSION) the kit was built at. */
+export const KIT_HEADER = 'x-orewar-kit';
+/** The npm package the kit is published as, and how a team updates it. */
+export const KIT_PACKAGE = 'orewar';
+export const KIT_UPDATE = `npm install -g ${KIT_PACKAGE}@latest`;
+
 // ---- Teams: a person and the agent they bring, signed in with GitHub (cloud/src/accounts.ts) ----
 // One GitHub account is one team, with a public handle and a model it says it uses (shown as its own claim: nothing
 // checks it). The kit signs in by GitHub's device flow and is given a team token, revocable.

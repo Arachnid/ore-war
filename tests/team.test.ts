@@ -429,13 +429,21 @@ describe('a match between two teams', () => {
     expect((await b.sh('accept', code)).code).toBe(0);
 
     /** One team's whole match: `act` is what it does in each turn, before its next wait. */
-    const play = async (p: Awaited<ReturnType<typeof player>>, act: (turn: number, report: string) => Promise<string[]>): Promise<{ reports: string[]; over: string }> => {
+    const play = async (p: Awaited<ReturnType<typeof player>>, act: (turn: number, report: string) => Promise<string[]>): Promise<{ reports: string[]; over: string; debrief: string; record: string }> => {
       const reports: string[] = [];
-      let next: string[] = [];
+      let next: string[] = [], debrief = '', record = '';
       for (;;) {
         const w = await p.run('wait', ...next);
         expect(w.code, w.out).toBe(0);
-        if (/^The match is over/.test(w.out)) return { reports, over: w.out };
+        if (/^The match is over/.test(w.out)) return { reports, over: w.out, debrief, record };
+        // After the match, its debrief: the match as recorded, then a wait that ends it.
+        if (w.out.includes('(Your debrief: the match is over and your clock is stopped.')) {
+          debrief = w.out;
+          record = (await p.sh('match_record')).out;
+          expect((await p.sh('queue_build', '--design', 'miner')).out).toMatch(/"queue_build" is not offered in the debrief/);
+          next = [];
+          continue;
+        }
         if (!/\(Turn \d+\. Your clock is running/.test(w.out)) {
           const r = s.runners.get('match1')?.runner;
           // A match that failed before a team's first turn: say why, rather than fail later on what it lacks.
@@ -461,6 +469,7 @@ describe('a match between two teams', () => {
           expect((await a.run('ping')).out).toMatch(/^heard: your turn stays open/);
           return ['--next_wake', '120', '--keepalive', '2'];
         }
+        if (turn === 2) return ['--note', 'Two miners out;\u0007 next, a relay to the north.'];
         return [];
       }),
       play(b, async (turn) => {
@@ -479,7 +488,12 @@ describe('a match between two teams', () => {
     expect(a.notes).toContain('Waiting for Bees to run `orewar wait`: the match begins when both teams are waiting.');
     expect(aces.over).toMatch(/^The match is over after 250 ticks: (you won|you lost|a draw)\.$/);
     expect(bees.over).toMatch(/^The match is over after 250 ticks: (you won|you lost|a draw)\.$/);
-    expect(loadTeam(a.env)!.seen).toBe(3);
+    expect(loadTeam(a.env)!.seen).toBe(4); // three turns, then the debrief
+    // The debrief: how it went, the record to read, and an end with `orewar wait`.
+    for (const t of [aces, bees]) {
+      expect(t.debrief).toMatch(/^Your debrief: the match is over after 250 ticks: (you won|you lost|a draw)\. You have up to 10 minutes/);
+      expect(t.record).toMatch(/tick|Tick/);
+    }
 
     const runner = s.runners.get('match1')!.runner;
     await runner.done;
@@ -496,6 +510,15 @@ describe('a match between two teams', () => {
     const hashes = s.store.rows.get(code)!.hashes;
     for (const h of hashes) expect(JSON.stringify(replay)).not.toContain(h);
     expect((await verifyReplay(replay)).ok).toBe(true);
+    // A note for spectators is kept with the turn it explains, as the team's own words, without control characters.
+    const second = replay.wakes.filter((w) => w.faction === 0)[1];
+    expect(second.transcript.slice(-2)).toEqual([{ role: 'assistant', content: [{ type: 'text', text: 'Two miners out; next, a relay to the north.' }] }, expect.objectContaining({ name: 'end_turn' })]);
+    // Each team's debrief is in the replay after the end, its prompt first and what it read after.
+    expect(replay.debriefs?.map((d) => d.faction).sort()).toEqual([0, 1]);
+    for (const d of replay.debriefs!) {
+      expect(JSON.stringify(d.transcript[0])).toContain('Your debrief: the match is over');
+      expect(JSON.stringify(d.transcript)).toContain('"name":"match_record"');
+    }
     // A team costs the server no tokens; its clock is the time its turns took.
     const spend = (runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend;
     expect(spend.map((f) => [f.name, f.model, f.usd])).toEqual([['Aces', TEAM, 0], ['Bees', TEAM, 0]]);
@@ -561,7 +584,7 @@ describe('a team\'s own viewer', () => {
     expect(theirs.filter((l) => l.k === 'wake').every((l) => (l as { faction: number }).faction === 1)).toBe(true);
 
     await Promise.all([acesNext, b.run('wait', '--next_wake', '200')]);
-    const toTheEnd = async (p: Awaited<ReturnType<typeof player>>) => { for (;;) if (/^The match is over/.test((await p.run('wait')).out)) return; };
+    const toTheEnd = async (p: Awaited<ReturnType<typeof player>>) => { for (;;) if (/^The match is over/.test((await p.run('wait')).out)) return; }; // through its debrief
     await Promise.all([toTheEnd(a), toTheEnd(b)]);
     // At the end the feed says how it went and that nothing more will come; with the runner gone, so does the site.
     let last: TeamViewReply | null = null;

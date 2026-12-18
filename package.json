@@ -11,6 +11,7 @@
     "dev:hosted": "npm run build:viewer && tsx scripts/dev-hosted.ts",
     "smoke:hosted": "tsx scripts/smoke-hosted.ts",
     "build:viewer": "vite build viewer",
+    "build:kit": "tsx scripts/build-kit.ts",
     "typecheck": "tsc --noEmit",
     "coverage": "vitest run --coverage",
     "coverage:shard": "ORE_WAR_SHARD=1 vitest run --coverage --reporter=blob --reporter=default",

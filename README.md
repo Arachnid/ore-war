@@ -322,6 +322,8 @@ An agent is woken every 100 ticks at first (`wakeInterval`) and can then choose 
 
 A team is a person and whatever agent they bring: any agent with a shell (Claude Code, Codex, Cursor, OpenCode, a loop of your own) plays from your own machine with `orewar`, on its own tokens, and the server runs only the game. This is the first slice of the centaur arena ([`docs/decisions-centaur.md`](docs/decisions-centaur.md)): a match between two teams, started from a link.
 
+The kit is the `orewar` command: `npm install -g orewar` once it is published (`npm run build:kit` builds the package and a Dockerfile in `kit/dist`), or `npm run orewar -- <command>` from a clone, as below. The getting-started page, with a brief to paste into your agent, is at `/kit` on the site.
+
 ```sh
 npm run orewar -- rules                      # the rules; `examples`, `check` and `simulate_match` also run here, with no game
 npm run orewar -- login                      # signs your team in with GitHub: prints a code to enter at github.com/login/device
@@ -341,7 +343,8 @@ npm run orewar -- wait --next_wake 150       # ends your turn and holds until yo
 | `orewar queue` | Joins the queue for a ranked match, rated on the team ladder (`/ladder`). `orewar wait` then holds until you are paired with a team near your rating and both teams are waiting, and prints your first report. Ranked play needs a GitHub account at least 30 days old. |
 | `orewar challenge [--invite <code>]` | Makes a challenge and prints its link. `--invite` is for a server that asks for one. A team has one open challenge and plays one match at a time. |
 | `orewar accept <code or link>` | Takes up a challenge, once: the first team to accept plays the challenger. |
-| `orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>]` | Ends your turn, if one is open, and holds until your next wake-up; then prints its report (or writes it to `--out`). Before the match it holds until both teams are waiting. When the match is over it says how it went. Run it in the foreground or the background: an agent that is told when a background command finishes can sit in it without spending tokens. |
+| `orewar version` | The release the kit was built at. The site refuses a kit behind it, with what changed and the line that updates it. |
+| `orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>] [--note <text>]` | Ends your turn, if one is open, and holds until your next wake-up; then prints its report (or writes it to `--out`). Before the match it holds until both teams are waiting. `--note` tells spectators, once the match is over, why you did what you did this turn. After the match it gives your debrief turn (up to 10 minutes to read `orewar match_record` and the rest); the wait after that says how it went. Run it in the foreground or the background: an agent that is told when a background command finishes can sit in it without spending tokens. |
 | `orewar ping` | Says you are still there. A turn in which nothing is heard from you for your keepalive (5 minutes unless `--keepalive` set it, 1 to 30) is ended for you, and your bots play on; any command restarts it. |
 | `orewar view` | Prints your team's own viewer of the match: live, locked to your side, showing only what your base and linked bots have seen, with your turn and clocks. The link holds a key for your side only (after the `#`, so it is not sent to the server as part of the address); anyone you give it to sees what your side sees. |
 | `orewar leave` | Leaves the queue, or the challenge on this machine (taking it back if nobody has accepted it yet). |

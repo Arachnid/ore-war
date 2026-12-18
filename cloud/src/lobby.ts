@@ -12,6 +12,7 @@ import { LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, challengePath, type ApiE
 import { RATING } from '../../src/server/ratings';
 import { SIGN_IN, signedIn, type AccountStore, type TeamRow } from './accounts';
 import { busyWith, newCode, type ChallengeDeps } from './challenge';
+import { outdated } from './kit-version';
 import { skillOf, type Ladder } from './ladder';
 import { BadRequest, readLimitedJson } from './validate';
 
@@ -87,6 +88,8 @@ function unfit(team: TeamRow, now: number): string | null {
 
 /** `POST /api/lobby`, `/api/lobby/wait` and `/api/lobby/leave`, each with a team token. */
 export async function lobbyApi(request: Request, path: string, host: LobbyHost): Promise<Response> {
+  const stale = outdated(request);
+  if (stale) { await request.body?.cancel().catch(() => {}); return stale; }
   if (request.method !== 'POST') { await request.body?.cancel().catch(() => {}); return fail(405, 'use POST'); }
   const now = host.now(), who = await signedIn(host.accounts, request, now);
   if (!who) { await request.body?.cancel().catch(() => {}); return fail(401, SIGN_IN); }

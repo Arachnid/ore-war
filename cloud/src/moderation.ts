@@ -114,7 +114,9 @@ export class PublicText {
       if (l.notes) this.add(l.notes);
       // A team's wake-up is its tool log: each command with its input (a note to itself left by the game has none).
       for (const step of l.transcript) {
-        const s = step as { name?: unknown; input?: unknown };
+        const s = step as { name?: unknown; input?: unknown; role?: unknown; content?: unknown };
+        // Its note to spectators (`orewar wait --note`), kept as its agent's words.
+        if (s.role === 'assistant' && Array.isArray(s.content)) { for (const b of s.content as { text?: unknown }[]) if (typeof b.text === 'string') this.add(b.text); continue; }
         if (s.name === undefined) continue;
         const words: string[] = [];
         stringsIn(s.input, words);

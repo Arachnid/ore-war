@@ -26,6 +26,7 @@ describe('page addresses', () => {
     expect(at('/t/Night%20Shift')).toBe('/ladder');
     expect(at('/t/aces/')).toBe('/ladder');
     expect(at('/t/aces/more')).toBe('/t/aces/more');
+    expect(at('/kit')).toBe('/kit');
   });
   it('serves a match\'s page at /m/<id>, and the viewer there when the address asks for it', () => {
     expect(at('/m/abcdefgh12345678')).toBe('/match');

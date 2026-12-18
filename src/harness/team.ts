@@ -22,6 +22,9 @@ export interface WaitRequest {
   keepalive?: number;
   /** Seconds to hold the request before answering "nothing yet" (at most HARNESS.team.holdMs). */
   hold?: number;
+  /** For spectators, once the match is over: why the team did what it did this turn (`orewar wait --note`). Kept with
+   *  the turn being ended, as its agent's words; at most HARNESS.team.noteChars. */
+  note?: string;
 }
 /** What `POST /wait` answers: exactly one of a turn's report, `over`, `waiting` or `error`. */
 export interface WaitReply {
@@ -33,6 +36,8 @@ export interface WaitReply {
   waiting?: true;
   /** The turn in hand could not be ended as asked (a next_wake out of range): it is still open. */
   error?: string;
+  /** With a report: this turn is the team's debrief, after the match. */
+  debrief?: true;
   /** With `waiting`: what is being waited for. With a report: what became of the turn before, when the game ended it
    *  for the team (silence, its time spent). */
   text?: string;
@@ -43,8 +48,14 @@ export interface WaitReply {
   retry?: number;
 }
 /** One game command as the replay keeps it for a team's wake-up (the shape of the scripted agent's tool log, which
- *  the viewer's agent feed reads). */
-interface Logged { name: string; input: unknown; result: string; isError?: true }
+ *  the viewer's agent feed reads); or the team's note to spectators, as its agent's words. */
+type Logged = { name: string; input: unknown; result: string; isError?: true } | { role: 'assistant'; content: { type: 'text'; text: string }[] };
+
+/** A note for spectators as it is kept: control characters out, cut to HARNESS.team.noteChars. */
+export function spectatorNote(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, HARNESS.team.noteChars);
+}
 
 const LOG_INPUT_CHARS = 4_000, LOG_RESULT_CHARS = 20_000;
 const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters, cut from the record)` : text);
@@ -95,6 +106,9 @@ export class TeamSeat implements OutsideHarness {
   }
 
   clock(): SeatClock { return { turn: this.turns, awake: this.open !== null, openedAt: this.openedAt, keepaliveMs: this.keepalive, heardAt: this.heardAt }; }
+
+  /** The match is over and its turns are its debrief: one ends without end_turn (there is no game to tell). */
+  debriefing = false;
 
   /** Whether the team is awake: a turn of its is open. */
   get awake(): boolean { return this.open !== null; }
@@ -175,15 +189,22 @@ export class TeamSeat implements OutsideHarness {
     this.heard();
     if (this.open && this.open.no <= seen) {
       const turn = this.open;
-      const r = await this.slot.call('end_turn', req.next_wake === undefined ? {} : { next_wake: req.next_wake });
-      // Refused as it stands (a next_wake out of range): the turn is still open, and the team is told why.
-      if (r.status === 200 && r.isError) return { error: r.text };
+      const note = typeof req.note === 'string' ? spectatorNote(req.note) : '';
+      // The note goes in before the end_turn it came with (which ends the turn, and with it the turn's record), as a
+      // model's words come before its last call; it is taken out again if the turn is not ended after all.
+      const said = note ? { role: 'assistant' as const, content: [{ type: 'text' as const, text: note }] } : null;
+      if (said) turn.log.push(said);
+      if (!this.debriefing) {
+        const r = await this.slot.call('end_turn', req.next_wake === undefined ? {} : { next_wake: req.next_wake });
+        // Refused as it stands (a next_wake out of range): the turn is still open, and the team is told why.
+        if (r.status === 200 && r.isError) { if (said) turn.log.splice(turn.log.indexOf(said), 1); return { error: r.text }; }
+      }
       turn.end();
     }
     const until = Date.now() + Math.min(this.holdMs, typeof req.hold === 'number' && req.hold >= 0 ? req.hold * 1000 : this.holdMs);
     for (;;) {
       const before = this.ended && this.ended.no >= seen ? this.ended.text : undefined;
-      if (this.open && this.open.no > seen) return { turn: this.open.no, report: this.open.report, keepalive: this.keepalive / 60_000, ...(before ? { text: before } : {}) };
+      if (this.open && this.open.no > seen) return { turn: this.open.no, report: this.open.report, keepalive: this.keepalive / 60_000, ...(before ? { text: before } : {}), ...(this.debriefing ? { debrief: true as const } : {}) };
       if (this.result !== null) return { over: this.result };
       const left = until - Date.now();
       if (left <= 0 || gone?.aborted) return { waiting: true, text: before ?? 'The game is running: no wake-up for you yet.' };
