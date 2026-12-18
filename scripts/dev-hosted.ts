@@ -22,7 +22,9 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spendsCredits } from '../cloud/src/admin';
 import { memoryChallenges, type StartedMatch } from '../cloud/src/challenge';
-import { challengesApi } from '../cloud/src/challenges';
+import { challengesApi, depsOf, type ChallengeHost } from '../cloud/src/challenges';
+import { lobbyApi, memoryLobby } from '../cloud/src/lobby';
+import { ladderApi, ladderOf, rankedResult, type LadderSource } from '../cloud/src/ladder';
 import { accountsApi, fakeGitHub, memoryAccounts, type GitHub } from '../cloud/src/accounts';
 import { teamMatch } from '../cloud/src/team-match';
 import { starterSetup } from '../src/harness/repo';
@@ -30,7 +32,7 @@ import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, movedTo, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, TEAM_PATH } from '../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../src/server/api';
 import type { MatchRequest } from '../src/server/protocol';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type AgentsPage, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
@@ -132,6 +134,16 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   /** Teams and their tokens, as the Worker keeps them in D1; signed in through a GitHub of the stand-in's own
    *  (every sign-in approved at once, as a new account each time) unless one is given. */
   const accounts = memoryAccounts(), github = o.github ?? fakeGitHub();
+  /** The lobby's queue, and the ladder read from the ranked challenges' finished matches. */
+  const lobby = memoryLobby();
+  const ladderSource: LadderSource = {
+    results: async () => [...challenges.rows.values()].filter((c) => c.ranked && c.matchId && c.teams[0] && c.teams[1]).flatMap((c) => {
+      const m = matches.get(c.matchId!);
+      return m && m.info.status === 'done' && m.info.finished && !m.info.void ? rankedResult(m.info.id, m.info.finished, [c.teams[0]!, c.teams[1]!], m.info.factions) : [];
+    }).sort((a, b) => a.finished - b.finished),
+    teams: async (ids) => (await Promise.all(ids.map((id) => accounts.team(id)))).filter((t) => t !== null),
+    queued: async () => [...lobby.rows.values()].filter((r) => r.code === null).length,
+  };
   mkdirSync(outDir, { recursive: true });
 
   const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -354,12 +366,19 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     const asked = new Request(`http://local${req.url ?? path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
     let answer: Response;
     try {
-      answer = !path.startsWith(CHALLENGES_PATH) ? await accountsApi(asked, path, { store: accounts, github, maxBodyBytes: limits.maxBodyBytes, limited: async () => null, now: () => Date.now() }) : await challengesApi(asked, { CHALLENGES: 'open' }, path, {
+      const host: ChallengeHost = {
         store: challenges, accounts, maxBodyBytes: limits.maxBodyBytes, limited: async () => null,
         start: (factions, map) => begin({ map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, ...(o.challengeTickCap ? { rules: { tickCap: o.challengeTickCap } } : {}) }, false),
         door: (id, onward) => { const m = matches.get(id); if (!m || isOver(m)) throw new Error('no runner'); return m.target.fetch(onward); },
         match: async (id) => { const m = matches.get(id); return m ? { over: isOver(m), failed: m.info.status === 'failed', error: m.info.error } : null; },
-      });
+      };
+      answer = path.startsWith(CHALLENGES_PATH) ? await challengesApi(asked, { CHALLENGES: 'open' }, path, host)
+        : path.startsWith(LOBBY_PATH) ? await lobbyApi(asked, path, {
+          store: lobby, challenges: depsOf(host), accounts, maxBodyBytes: limits.maxBodyBytes, now: () => Date.now(),
+          ladder: async () => { const r = await ladderSource.results(); return ladderOf(r, await ladderSource.teams([...new Set(r.flatMap((x) => x.teams))])); },
+        })
+        : path === LADDER_PATH || path.startsWith('/api/teams/') ? await ladderApi(asked, path, ladderSource, accounts)
+        : await accountsApi(asked, path, { store: accounts, github, maxBodyBytes: limits.maxBodyBytes, limited: async () => null, now: () => Date.now() });
     } catch (e) {
       if (e instanceof BadRequest) return fail(res, e.status, e.message);
       throw e;
@@ -460,7 +479,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       return found ? json(res, 200, { ...found, commentated: found.matches.map((c) => c.match).filter((id) => cut.has(id)) }) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
-    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`) || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH) return challengeApi(req, res, path);
+    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`) || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH
+      || path === LOBBY_PATH || path === LOBBY_WAIT_PATH || path === LOBBY_LEAVE_PATH || path === LADDER_PATH || path.startsWith('/api/teams/')) return challengeApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });

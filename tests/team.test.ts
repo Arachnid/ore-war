@@ -12,6 +12,7 @@ import { challengesApi } from '../cloud/src/challenges';
 import { accountsApi, fakeGitHub, memoryAccounts } from '../cloud/src/accounts';
 import { BadRequest } from '../cloud/src/validate';
 import { HARNESS } from '../src/config';
+import { player, site as teamSite } from './team-site';
 import { kit, loadTeam, teamFilePath, viewKey } from '../src/devbox/kit';
 import type { TeamViewReply } from '../src/server/team-feed';
 import { orewar } from '../src/devbox/orewar';
@@ -224,77 +225,7 @@ describe('a match request with teams', () => {
 
 // ---- Challenges, the kit, and a whole match ----
 
-/** A site for the kit: the challenge API over HTTP, as the Worker and its stand-in serve it, with each match played
- *  by a runner service in this process. `clock` is the challenges' time. */
-async function site(o: { tickCap?: number; full?: () => boolean } = {}) {
-  const store = memoryChallenges(), accounts = memoryAccounts(), github = fakeGitHub();
-  const runners = new Map<string, Awaited<ReturnType<typeof serve>>>();
-  const clock = { now: () => Date.now() };
-  const starts: { factions: unknown; map: string }[] = [];
-  /** What the runners logged: said when a match fails, so a failure on CI says why. */
-  const logs: string[] = [];
-  const deps: ChallengeDeps = {
-    store, now: () => clock.now(),
-    start: async (factions, map): Promise<StartedMatch> => {
-      starts.push({ factions, map });
-      if (o.full?.()) return { ok: false, status: 503, error: 'the server is running as many matches as it allows; try again in a while' };
-      const s = await serve(0, { keepAliveSeconds: 1, log: (l) => logs.push(l) }, '127.0.0.1');
-      closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
-      const res = await fetch(`http://127.0.0.1:${s.port}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, seed: 5, rules: { tickCap: o.tickCap ?? 250 }, factions }) });
-      if (!res.ok) return { ok: false, status: 400, error: ((await res.json()) as { error: string }).error };
-      const id = `match${runners.size + 1}`;
-      runners.set(id, s);
-      return { ok: true, id };
-    },
-    door: async (id, request) => {
-      const s = runners.get(id);
-      if (!s || !s.server.listening) throw new Error('no runner');
-      return fetch(`http://127.0.0.1:${s.port}${new URL(request.url).pathname}${new URL(request.url).search}`, { method: request.method, headers: request.headers, ...(request.method === 'POST' ? { body: await request.text() } : {}) });
-    },
-    match: async (id) => { const s = runners.get(id); return s ? { over: s.runner.finished, failed: s.runner.phase === 'failed' } : null; },
-  };
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => void (async () => {
-      const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-      const path = new URL(req.url ?? '/', 'http://site').pathname, text = Buffer.concat(chunks).toString('utf8');
-      const headers = new Headers();
-      for (const k of ['authorization', 'content-type']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
-      const asked = new Request(`http://site${req.url}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: text } : {}) });
-      try {
-        const answer = path.startsWith('/api/challenges')
-          ? await challengesApi(asked, { CHALLENGES: 'open' }, path, { ...deps, accounts, limited: async () => null, maxBodyBytes: 16384 })
-          : await accountsApi(asked, path, { store: accounts, github, limited: async () => null, maxBodyBytes: 16384, now: () => clock.now() });
-        res.writeHead(answer.status, { 'content-type': 'application/json' });
-        res.end(await answer.text());
-      } catch (e) { send(e instanceof BadRequest ? e.status : 500, { error: (e as Error).message }); }
-    })());
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  closers.push(() => { server.closeAllConnections(); server.close(); });
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, store, accounts, deps, runners, clock, starts, logs };
-}
-/** One team's kit on this machine: its own file, its commands run in this process, pauses cut short. `handle`: signs
- *  it in (by the stand-in GitHub) under that handle first. */
-async function player(url: string, handle?: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'orewar-team-'));
-  const env = { OREWAR_CONFIG: join(dir, 'team.json'), OREWAR_SITE: url };
-  const notes: string[] = [];
-  const run = async (cmd: string, ...args: string[]): Promise<{ code: number; out: string }> => {
-    const lines: string[] = [];
-    const code = await kit(cmd, args, env, (t) => lines.push(t), dir, { note: (t) => notes.push(t), pause: () => sleep(15), retries: 3 });
-    return { code, out: lines.join('\n') };
-  };
-  /** Through `orewar` itself, as at a shell: the game's commands, and the kit's. */
-  const sh = async (...argv: string[]): Promise<{ code: number; out: string }> => {
-    const lines: string[] = [];
-    const code = await orewar(argv, env, (t) => lines.push(t), dir);
-    return { code, out: lines.join('\n') };
-  };
-  if (handle) { const r = await run('login', '--handle', handle); expect(r.code, r.out).toBe(0); }
-  return { env, dir, notes, run, sh };
-}
+const site = (o?: Parameters<typeof teamSite>[1]) => teamSite(closers, o);
 
 describe('a team', () => {
   it('signs in with GitHub through the site, which keeps no GitHub token, and can sign out anywhere', async () => {

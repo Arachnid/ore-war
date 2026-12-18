@@ -397,6 +397,53 @@ export interface TeamAccount {
   tokens: TeamToken[];
 }
 
+// ---- The lobby and the ladder: ranked matches between teams (cloud/src/lobby.ts, cloud/src/ladder.ts) ----
+
+/** `POST { seat }` with the team token: joins the queue. `seat` is the SHA-256 (hex) of a token the kit made for the
+ *  match's door, so the site never sees that token. Answers a LobbyReply. */
+export const LOBBY_PATH = '/api/lobby';
+/** `POST` with the team token: whether the team has been paired, which also keeps it in the queue. */
+export const LOBBY_WAIT_PATH = '/api/lobby/wait';
+/** `POST` with the team token: leaves the queue. */
+export const LOBBY_LEAVE_PATH = '/api/lobby/leave';
+/** `GET`: the ladder (LadderPage). */
+export const LADDER_PATH = '/api/ladder';
+/** `GET`: one team's page (TeamPage). */
+export const teamApiPath = (handle: string): string => `/api/teams/${encodeURIComponent(handle)}`;
+/** The ladder's page, and one team's. */
+export const LADDER_PAGE = '/ladder';
+export const teamPagePath = (handle: string): string => `/t/${encodeURIComponent(handle)}`;
+/** Exactly one of: still `waiting` (ask again in `retry` seconds; `text` says what for), paired into challenge `code`
+ *  (whose door the kit then waits at, as for any challenge), or `over` (out of the queue: `text` says why). */
+export interface LobbyReply { waiting?: true; retry?: number; code?: string; opponent?: string; expires?: number; over?: true; text?: string }
+export interface LadderTeam {
+  handle: string;
+  /** The model the team says it uses: its own word. */
+  model: string | null;
+  /** Null until the team has played its placement matches. */
+  rating: number | null; spread: number | null;
+  matches: number; wins: number; draws: number; losses: number;
+  lastPlayed: number | null;
+}
+export interface LadderPage {
+  /** Placed teams, best first. */
+  teams: LadderTeam[];
+  /** Teams still playing their placement matches, most played first. */
+  placement: LadderTeam[];
+  /** How many ranked matches place a team. */
+  placementMatches: number;
+  /** Teams by the model they say they use: an informal count, since nothing checks it. */
+  models: { model: string; teams: number }[];
+  /** Teams in the queue now. */
+  queued: number;
+}
+export interface TeamPage {
+  team: LadderTeam & { created: number };
+  placementMatches: number;
+  /** Its ranked matches, newest first. `before`/`after`: its rating around the match (as the fold has it). */
+  matches: { id: string; url: string; finished: number; opponent: string; result: 'won' | 'drew' | 'lost'; before: number; after: number }[];
+}
+
 // ---- Challenges: a match between two teams, each a person and the agent they bring, started from a link ----
 // The first slice of the centaur arena (docs/decisions-centaur.md). A team plays from its own machine with the
 // `orewar` kit: its commands reach the match's door under a challenge's address, with the team's token.
@@ -439,4 +486,6 @@ export interface ChallengeInfo {
   /** Once the match has begun. Its page shows nothing of the game until it is over (`MatchInfo.hidden`). */
   matchId: string | null; matchUrl: string | null;
   error: string | null;
+  /** A ranked match the lobby paired, rather than a challenge sent by link. */
+  ranked?: boolean;
 }

@@ -45,6 +45,8 @@ export interface ChallengeRow {
   names: [string, string | null]; hashes: [string, string | null]; heard: [number, number];
   /** The two teams' accounts (cloud/src/accounts.ts), the challenger's first. Null in a challenge made before teams signed in. */
   teams: [string | null, string | null];
+  /** Paired by the lobby (cloud/src/lobby.ts), for the ladder; not sent by link. */
+  ranked: boolean;
   matchId: string | null; error: string | null;
 }
 export interface ChallengeStore {
@@ -59,6 +61,8 @@ export interface ChallengeStore {
   live(team: string, since: number): Promise<ChallengeRow[]>;
   /** How many challenges a team has made since then. */
   madeSince(team: string, since: number): Promise<number>;
+  /** How many ranked matches these two teams have been paired for since then (lapsed pairings not counted). */
+  pairedSince(a: string, b: string, since: number): Promise<number>;
 }
 export type StartedMatch = { ok: true; id: string } | { ok: false; status: number; error: string };
 export interface ChallengeDeps {
@@ -76,7 +80,7 @@ export interface ChallengeDeps {
  *  and the kit from the token. It opens the side's view and nothing else: no command is taken with it. */
 export const viewKeyOf = (hash: string): Promise<string> => sha256Hex(`view:${hash}`);
 
-function newCode(): string {
+export function newCode(): string {
   let out = '';
   while (out.length < 12) {
     // Bytes that would favour the first letters of the alphabet are thrown away.
@@ -120,7 +124,7 @@ export async function createChallenge(d: ChallengeDeps, team: TeamRow): Promise<
   if (busy) return json({ error: busy }, 409);
   if ((await d.store.madeSince(team.id, now - 3600_000)) >= CHALLENGE.perTeamHour) return json({ error: `a team may make ${CHALLENGE.perTeamHour} challenges an hour: try again later` }, 429);
   const token = newToken(), code = newCode();
-  await d.store.insert({ code, created: now, expires: now + CHALLENGE.ttlMs, status: 'open', changed: now, names: [team.handle, null], hashes: [await sha256Hex(token), null], heard: [0, 0], teams: [team.id, null], matchId: null, error: null });
+  await d.store.insert({ code, created: now, expires: now + CHALLENGE.ttlMs, status: 'open', changed: now, names: [team.handle, null], hashes: [await sha256Hex(token), null], heard: [0, 0], teams: [team.id, null], ranked: false, matchId: null, error: null });
   return { code, url: challengePath(code), token, expires: now + CHALLENGE.ttlMs, name: team.handle };
 }
 
@@ -163,6 +167,7 @@ export async function challengeInfo(d: ChallengeDeps, code: string): Promise<Cha
     teams: [{ name: row.names[0], waiting: waiting(0) }, ...(row.names[1] ? [{ name: row.names[1], waiting: waiting(1) }] : [])],
     matchId: row.matchId, matchUrl: row.matchId ? watchPath(row.matchId) : null,
     error: status === 'failed' ? (row.error ?? match?.error ?? 'the match failed') : null,
+    ...(row.ranked ? { ranked: true } : {}),
   };
 }
 
@@ -199,7 +204,7 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
     if (!match || match.over || match.failed) return waits ? wait({ over: match?.failed ? `The match failed and has no result${match.error ? `: ${match.error}` : ''}.` : overText(code, row.matchId) }) : refuse(409, 'the match is over');
     return waits ? wait({ waiting: true, retry: CHALLENGE.pollS, text: 'The game could not be reached: asking again.' }) : refuse(503, 'the game could not be reached: try again in a moment');
   }
-  if (row.status === 'expired') return waits ? wait({ over: 'This challenge expired before both teams were waiting. Make a new one with `orewar challenge`.' }) : refuse(410, 'this challenge has expired');
+  if (row.status === 'expired') return waits ? wait({ over: row.ranked ? 'Your opponent did not come in time, so this match did not begin, and is not counted. `orewar queue` looks for another.' : 'This challenge expired before both teams were waiting. Make a new one with `orewar challenge`.' }) : refuse(410, 'this challenge has expired');
   if (row.status === 'withdrawn') return waits ? wait({ over: 'This challenge was taken back by the team that made it.' }) : refuse(410, 'this challenge was taken back');
   if (row.status === 'failed') return waits ? wait({ over: `The match could not be started: ${row.error ?? 'the server could not run it'}.` }) : refuse(409, 'the match could not be started');
 
@@ -247,7 +252,8 @@ export function memoryChallenges(): ChallengeStore & { rows: Map<string, Challen
     },
     heard: async (code, side, at) => { const r = rows.get(code); if (r) r.heard[side] = at; },
     live: async (team, since) => [...rows.values()].filter((r) => r.teams.includes(team) && (['open', 'accepted', 'starting'].includes(r.status) || (r.status === 'playing' && r.changed > since))).map(copy),
-    madeSince: async (team, since) => [...rows.values()].filter((r) => r.teams[0] === team && r.created > since).length,
+    madeSince: async (team, since) => [...rows.values()].filter((r) => !r.ranked && r.teams[0] === team && r.created > since).length,
+    pairedSince: async (a, b, since) => [...rows.values()].filter((r) => r.ranked && r.created > since && r.teams.includes(a) && r.teams.includes(b) && ['accepted', 'starting', 'playing'].includes(r.status)).length,
   };
 }
 

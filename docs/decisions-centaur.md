@@ -74,6 +74,35 @@ own machine. Choices marked **[call]** are this change's own and open to change.
   `examples`, `check` and `simulate_match` already run locally. Packaging it (npm, Docker) with a version check is
   its own change.
 
+## The lobby and the ladder (2026-12-18)
+
+`orewar queue` puts a signed-in team in the queue for a ranked match, and `orewar wait` holds until it is paired and
+both teams are at the match. The ladder is at `/ladder`, each team's page at `/t/<handle>`.
+
+- **[call] The queue is rows in D1, paired by whichever wait asks.** The sketch has a Lobby Durable Object hold the
+  queue. Here the lobby is a table, and each team's `orewar wait` (every 3 seconds, as before a challenge's match)
+  looks for a partner: it claims the other team's row, then its own, and gives the other back if its own was taken
+  first, so two waits pairing at once lose a round and never a team. That keeps no object awake while teams wait,
+  and the stand-in and tests run the same code. **Revisit** if the queue grows past a few dozen teams.
+- **[call] A pairing is a challenge, marked ranked.** The lobby writes a challenge row already accepted, with both
+  teams' seats, and its match starts when both waits reach its door: the same ready check, door, team viewer and
+  hiding as a challenge. A pairing nobody completes within 5 minutes lapses and counts for nobody.
+- **[call] The kit makes its own seat token**, and sends only its SHA-256 when it queues, so the site never holds a
+  seat's token, not even once.
+- **[call] Pairing by rating within a widening band**: 150 points either side at first, 100 more for each 30 s the
+  longer-waiting of the two has waited, and anyone after 5 minutes. A team's skill is taken when it joins.
+  A team not heard for 20 s is not paired, and is taken out after 2 minutes.
+- **[call] Guards on the ladder** (the sketch's): a GitHub account at least 30 days old to queue (challenges are open
+  to any); the same two teams paired at most 3 times a day; 5 placement matches before a rating is shown; the
+  admin voids a match (`POST /api/admin/matches/:id/void { reason }`, or `{ reason: null }` to stand it again),
+  which takes it out of the ladder as out of the model ratings.
+- **[call] The ladder is the models' fold over teams**, by team id (so a handle can change), and never mixed with the
+  model table (Nick: nobody can check the model). "Teams by the model they say they use" is shown beside it as an
+  informal count.
+- **[call] Ranked matches stay unlisted until moderation** is in: they are linked from the teams' pages and the
+  ladder, and are on no list of matches. The team pages show the handle, the model as the team states it, and the
+  ranked matches; not the GitHub login.
+
 ## Teams (2026-12-18)
 
 `orewar login` prints a code; the person enters it at github.com/login/device and approves the Ore Wars app; the kit
@@ -140,5 +169,5 @@ this change's calls.
 
 ## Not here
 
-Web sign-in and team pages, the packaged kit, the lobby and ladder, moderation and
-untrusted-text labelling, spectator notes, the debrief turn, correspondence mode.
+Web sign-in, the packaged kit, moderation and untrusted-text labelling, spectator notes, the debrief turn,
+correspondence mode.

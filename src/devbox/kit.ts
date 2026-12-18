@@ -6,6 +6,7 @@
 //   orewar whoami                         your team: its handle, the model it says it uses, its signed-in machines
 //   orewar team [--handle <name>] [--model <model>]   change your team's handle, or the model it says it uses
 //   orewar logout [--all]                 revoke this machine's token (--all: every machine's)
+//   orewar queue                          join the queue for a ranked match; `orewar wait` then holds until it begins
 //   orewar challenge [--invite <code>]    make a challenge; prints the link to send
 //   orewar accept <code or link>          take up a challenge someone sent you
 //   orewar wait [--next_wake <ticks>] [--keepalive <minutes>] [--out <file>]
@@ -19,11 +20,11 @@
 // seat's token, the newest turn it has read). OREWAR_CONFIG names the file (default: orewar/team.json in the user's
 // config folder), so two teams can be played from one machine. A dev box sets OREWAR_GAME_URL instead, and none of
 // this is used there.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type TeamAccount, type TokenReply } from '../server/api';
+import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type TeamAccount, type TokenReply } from '../server/api';
 import type { WaitReply } from '../harness/team';
 
 type Out = (text: string) => void;
@@ -31,24 +32,26 @@ export interface KitEnv { OREWAR_SITE?: string; OREWAR_CONFIG?: string; XDG_CONF
 /** The team's sign-in: the site, its team token there, and its handle as it was last told. */
 export interface Account { site: string; token: string; handle: string }
 /** The challenge the team is in. `token`: its seat's, for the match's door. `seen`: the newest turn whose report
- *  `orewar wait` has printed. */
-export interface TeamFile { site: string; code: string; token: string; name: string; seen: number }
+ *  `orewar wait` has printed. `queued`: in the lobby's queue, not paired yet (so no `code`): `token` is the seat's
+ *  token the kit made, whose hash the lobby holds. */
+export interface TeamFile { site: string; code: string; token: string; name: string; seen: number; queued?: boolean }
 interface KitFile { account?: Account; challenge?: TeamFile }
 
 export const DEFAULT_SITE = 'https://orewars.ai';
-export const KIT_COMMANDS = new Set(['login', 'logout', 'whoami', 'team', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
+export const KIT_COMMANDS = new Set(['login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
 export const KIT_HELP = [
   'Team commands (playing from your own machine):',
   '  login              sign your team in with GitHub: prints a code to enter there (--site <url>, --handle <name>, --model <model>)',
   '  whoami             your team: its handle, the model it says it uses, the machines signed in as it',
   '  team               change your team\'s handle or the model it says it uses (--handle <name>, --model <model>)',
   '  logout             revoke this machine\'s sign-in (--all: every machine\'s)',
-  '  challenge          make a challenge and print the link to send the other team',
+  '  queue              join the queue for a ranked match; then `orewar wait` holds until you are paired and it begins',
+  '  challenge          make a challenge and print the link to send the other team (unranked)',
   '  accept <code>      take up a challenge you were sent',
   '  wait               end your turn and hold until your next wake-up, then print its report (--next_wake <ticks>, --keepalive <minutes>, --out <file>)',
   '  ping               say you are still there: keeps your turn open while you think',
   '  view               print the private link to your own viewer of the match: what your side knows, live',
-  '  leave              leave the challenge on this machine (taking it back, if nobody has accepted it yet)',
+  '  leave              leave the queue, or the challenge on this machine (taking it back, if nobody has accepted it yet)',
 ].join('\n');
 
 export const teamFilePath = (env: KitEnv): string => env.OREWAR_CONFIG || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config'), 'orewar', 'team.json');
@@ -61,7 +64,7 @@ function loadFile(env: KitEnv): KitFile {
     if (a && typeof a.site === 'string' && typeof a.token === 'string') out.account = { site: a.site, token: a.token, handle: typeof a.handle === 'string' ? a.handle : '' };
     // The challenge: under `challenge`, or at the top as a kit from before sign-in kept it.
     const c = (v.challenge ?? v) as Partial<TeamFile>;
-    if (typeof c.site === 'string' && typeof c.code === 'string' && typeof c.token === 'string') out.challenge = { site: c.site, code: c.code, token: c.token, name: typeof c.name === 'string' ? c.name : '', seen: typeof c.seen === 'number' ? c.seen : 0 };
+    if (typeof c.site === 'string' && typeof c.code === 'string' && typeof c.token === 'string') out.challenge = { site: c.site, code: c.code, token: c.token, name: typeof c.name === 'string' ? c.name : '', seen: typeof c.seen === 'number' ? c.seen : 0, ...(c.queued === true ? { queued: true } : {}) };
     return out;
   } catch { return {}; }
 }
@@ -194,6 +197,13 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   if (cmd === 'leave') {
     const was = file.challenge;
     if (!was) { out('There is no challenge on this machine.'); return 0; }
+    if (was.queued) {
+      const r = account ? await post(was.site + LOBBY_LEAVE_PATH, {}, account.token).catch(() => null) : null;
+      if (r && r.status !== 200) { out(`Still in the queue: ${said(r.json, r.status)}`); return 1; }
+      saveTeam(env, undefined);
+      out('Out of the queue.');
+      return 0;
+    }
     let back = '';
     if (account && account.site === was.site) {
       const r = await post(was.site + challengeWithdrawPath(was.code), {}, account.token).catch(() => null);
@@ -201,6 +211,21 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     }
     saveTeam(env, undefined);
     out(`Left challenge ${was.code} on this machine.${back}${back ? '' : ' (A match already begun plays on by your bots\' programs.)'}`);
+    return 0;
+  }
+
+  if (cmd === 'queue') {
+    if (!account) { out('Sign your team in first: `orewar login` (with GitHub). Ranked matches are between signed-in teams.'); return 2; }
+    // The seat's token is made here, and only its hash is sent: the site never holds it.
+    const seat = randomBytes(32).toString('base64url');
+    let r;
+    try { r = await post(account.site + LOBBY_PATH, { seat: sha256(seat) }, account.token); } catch (e) { return unreachable(account.site, e); }
+    if (r.status !== 200) { out(r.status === 401 ? 'This machine\'s sign-in was revoked: `orewar login` again.' : `not in the queue: ${said(r.json, r.status)}`); return 1; }
+    const reply = r.json as LobbyReply;
+    if (reply.code) { saveTeam(env, { site: account.site, code: reply.code, token: seat, name: account.handle, seen: 0 }); out(reply.text ?? `Paired: challenge ${reply.code}. Run \`orewar wait\`.`); return 0; }
+    if (file.challenge && !file.challenge.queued) note(`(this machine was in challenge ${file.challenge.code}: it is forgotten here)`);
+    saveTeam(env, { site: account.site, code: '', token: seat, name: account.handle, seen: 0, queued: true });
+    out([reply.text ?? 'In the queue.', 'Run `orewar wait`: it holds until you are paired with a team near your rating and both teams are waiting, then prints your first report. `orewar leave` leaves the queue.'].join('\n'));
     return 0;
   }
 
@@ -230,9 +255,9 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     return 0;
   }
 
-  const team = file.challenge;
+  let team = file.challenge;
   if (!team) { out(`You are in no challenge on this machine: ${account ? '`orewar challenge` makes one, `orewar accept <code>` takes one up.' : 'sign in with `orewar login`, then `orewar challenge` makes one and `orewar accept <code>` takes one up.'}`); return 2; }
-  const door = doorOf(team);
+  if (team.queued && cmd !== 'wait') { out(cmd === 'view' ? 'You are in the queue, not in a match yet: `orewar view` gives its link once you are paired (`orewar wait`).' : 'heard: you are in the queue, not in a match yet. `orewar wait` holds until you are paired and your match begins.'); return cmd === 'ping' ? 0 : 2; }
 
   if (cmd === 'view') {
     out([
@@ -244,7 +269,7 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
 
   if (cmd === 'ping') {
     let r;
-    try { r = await post(`${door}/ping`, {}, team.token); } catch (e) { out(`cannot reach ${team.site}: ${(e as Error).message}`); return 2; }
+    try { r = await post(`${doorOf(team)}/ping`, {}, team.token); } catch (e) { out(`cannot reach ${team.site}: ${(e as Error).message}`); return 2; }
     out(said(r.json, r.status));
     return r.status === 200 ? 0 : 2;
   }
@@ -259,6 +284,35 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   }
   const max = o.retries ?? 20;
   let told = '', failures = 0, ended = false;
+  // In the queue: asked until the lobby pairs the team, then on to the match's door like any challenge.
+  while (team.queued) {
+    if (!account || account.site !== team.site) { out('You are in the queue but not signed in on this machine: `orewar login`, then `orewar queue`.'); return 2; }
+    let r;
+    try { r = await post(team.site + LOBBY_WAIT_PATH, {}, account.token); }
+    catch (e) {
+      if (++failures > max) { out(`cannot reach ${team.site}: ${(e as Error).message}. You are still in the queue for a while: run \`orewar wait\` again.`); return 2; }
+      await pause(Math.min(15_000, 1000 * failures));
+      continue;
+    }
+    if (r.status !== 200) {
+      if (r.status < 500 && r.status !== 429) { out(r.status === 401 ? 'This machine\'s sign-in was revoked: `orewar login` again.' : said(r.json, r.status)); return 2; }
+      if (++failures > max) { out(`${team.site} keeps answering ${r.status}. Run \`orewar wait\` again.`); return 2; }
+      await pause(Math.min(15_000, 1000 * failures));
+      continue;
+    }
+    failures = 0;
+    const reply = r.json as LobbyReply;
+    if (reply.over) { saveTeam(env, undefined); out(reply.text ?? 'You are no longer in the queue: `orewar queue` again.'); return 1; }
+    if (reply.code) {
+      team = { site: team.site, code: reply.code, token: team.token, name: team.name, seen: 0 };
+      saveTeam(env, team);
+      note(reply.text ?? `Paired: challenge ${reply.code}.`);
+      break;
+    }
+    if (reply.text && reply.text !== told) { told = reply.text; note(reply.text); }
+    await pause(Math.min(60, Math.max(0.2, reply.retry ?? 3)) * 1000);
+  }
+  const door = doorOf(team);
   for (;;) {
     let r;
     // next_wake ends the turn in hand, once: sent until the game has answered, and no more after.

@@ -56,9 +56,12 @@ function sameText(a: string, b: string): boolean {
   return differ === 0;
 }
 
+/** The challenge rules' view of a server (challenge.ts), from what the server lends. */
+export const depsOf = (host: ChallengeHost): ChallengeDeps => ({ store: host.store, now: host.now ?? (() => Date.now()), start: host.start, door: host.door, match: host.match });
+
 export async function challengesApi(request: Request, vars: ChallengeVars, path: string, host: ChallengeHost): Promise<Response> {
   const method = request.method;
-  const deps: ChallengeDeps = { store: host.store, now: host.now ?? (() => Date.now()), start: host.start, door: host.door, match: host.match };
+  const deps = depsOf(host);
   const open = vars.CHALLENGES === 'open';
   if (path === CHALLENGES_PATH) {
     if (method !== 'POST') return fail(405, 'make a challenge with POST', { allow: 'POST' });
