@@ -23,8 +23,10 @@ own machine. Choices marked **[call]** are this change's own and open to change.
   play on. Any command restarts it; `orewar ping` does while the agent thinks; `orewar wait --keepalive <minutes>`
   sets it. **[call]** 5 minutes unless set (Nick), within 1 to 30. A quiet team has lost a turn, not failed: silence
   never voids a match, and a team that never comes back holds the game for its own 60 minutes at most.
-- **Challenges** (`cloud/src/challenge.ts`). `orewar challenge --name <team>` makes one and prints the link
-  (`/c/<code>`); `orewar accept <code or link> --name <team>` takes it up, once; the match begins when both teams'
+- **Teams** (`cloud/src/accounts.ts`, 2026-12-18). `orewar login` signs a team in with GitHub (Nick: GitHub
+  only); one GitHub account is one team, with a public handle and the model it says it uses. See "Teams" below.
+- **Challenges** (`cloud/src/challenge.ts`). `orewar challenge` makes one and prints the link (`/c/<code>`);
+  `orewar accept <code or link>` takes it up, once; both need a signed-in team. The match begins when both teams'
   waits are connected, on a fresh random map for two (Nick). A challenge whose match has not begun lapses after
   24 hours (Vlad).
 - **Hidden until it ends** (Nick). While a match between teams is played there is no live stream, no replay so far
@@ -43,10 +45,11 @@ own machine. Choices marked **[call]** are this change's own and open to change.
 - **[call] A wait says which turn the team has read** (`seen`), so it can be sent twice without harm: a team that
   never got the answer is given the same report again, and only a team that has read a turn ends it by asking for
   the next.
-- **[call] Tokens come with the link, not with an account.** The challenger's token comes back with the challenge,
+- **[call] A seat's token comes with the challenge.** The challenger's seat token comes back with the challenge,
   the other team's when it accepts; the kit keeps it in a file only its owner can read. The site keeps only its
   hash, and the match's door knows the team by that hash, so no team's token reaches the runner, the replay or a
-  log. GitHub device-code sign-in (Nick's decision) will change how a team comes by a token, not how it is used.
+  log. Since sign-in (below), making and accepting take the team token, and the seat token is still what plays:
+  revoking a team token does not end a match already begun.
 - **[call] Off unless the server opens it.** `CHALLENGES=open` switches the API on; unset, making a challenge
   answers 503, so merging this changes nothing on the site. `CHALLENGE_INVITE`, a secret, is then asked of whoever
   makes one, for the invite-only trial; accepting needs only the link. Making a challenge counts against the
@@ -70,6 +73,36 @@ own machine. Choices marked **[call]** are this change's own and open to change.
 - **[call] The kit is the repository for now.** `npm run orewar -- <command>` from a clone; `orewar rules`,
   `examples`, `check` and `simulate_match` already run locally. Packaging it (npm, Docker) with a version check is
   its own change.
+
+## Teams (2026-12-18)
+
+`orewar login` prints a code; the person enters it at github.com/login/device and approves the Ore Wars app; the kit
+is given a team token. `orewar whoami` shows the team and the machines signed in as it, `orewar team --handle
+<name> --model <model>` changes them, `orewar logout [--all]` revokes this machine's token or every one.
+
+- **[call] GitHub's own device flow, through the site.** The sketch's device-code sign-in is GitHub's: the site
+  asks GitHub for the code and asks it whether the code was approved (`POST /api/auth/device`, `/api/auth/token`),
+  so the kit talks only to the site and the person sees GitHub's own page. The device flow needs the app's client
+  id and no secret (`GITHUB_CLIENT_ID`; unset, sign-in answers 503 and so no challenge can be made). The app asks
+  for no scope: its token can read the public profile and nothing else.
+- **[call] GitHub's token is not kept.** It is used once, to ask who the account is (its number, its login, when it
+  was made), and dropped. The site keeps the team and the SHA-256 of its own team tokens (`owt_` and 43 letters,
+  so a leaked one can be recognised), with a label for the machine and when it was last used (written at most
+  every 10 minutes). Revoking is `orewar logout`; there is no web sign-in, so no team page to revoke from yet.
+- **[call] One GitHub account is one team, known by GitHub's number**, so a renamed login stays the same team. Its
+  handle starts as the login (with `-2`, `-3`… if another team has taken it) and is the team's to change; no two
+  teams have handles that differ only in case. The model is the team's own word, at most 60 characters, shown as
+  such.
+- **[call] At most 10 machines a team.** A sign-in past that revokes the token used longest ago.
+- **[call] One match at a time, one open challenge at a time, six challenges an hour** a team. A team with an
+  open challenge, one accepted and waiting, or a match being played can neither make nor accept another;
+  `orewar leave` takes back a challenge nobody has accepted. Making a challenge still counts against the
+  address's rate limit too, and so does starting a sign-in.
+- **[call] Challenges need a team; seats are still by token.** A challenge row keeps its two teams' ids
+  (`team_a`, `team_b`); its names are the handles when it was made and accepted, so renaming a team does not
+  rename its past matches. Two teams whose handles match are told apart by `(2)`.
+- **[call] The kit keeps one file**: the team's sign-in for its site and the challenge it is in. A file written
+  by the kit before sign-in is still read.
 
 ## The team viewer (2026-12-17)
 
@@ -107,5 +140,5 @@ this change's calls.
 
 ## Not here
 
-Sign-in and team accounts, the packaged kit, the lobby and ladder, moderation and
+Web sign-in and team pages, the packaged kit, the lobby and ladder, moderation and
 untrusted-text labelling, spectator notes, the debrief turn, correspondence mode.

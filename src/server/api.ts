@@ -364,6 +364,39 @@ export const ADMIN_TOURNAMENTS_PATH = '/api/admin/tournaments';
 export const tournamentApiPath = (series: string, month: string): string => `${TOURNAMENTS_PATH}/${series}/${month}`;
 export const modelTournamentsPath = (model: string): string => `${TOURNAMENTS_PATH}/model?name=${encodeURIComponent(model)}`;
 
+// ---- Teams: a person and the agent they bring, signed in with GitHub (cloud/src/accounts.ts) ----
+// One GitHub account is one team, with a public handle and a model it says it uses (shown as its own claim: nothing
+// checks it). The kit signs in by GitHub's device flow and is given a team token, revocable.
+
+/** `POST`: starts a sign-in. Answers a DeviceStart: the code to enter at GitHub's page. */
+export const AUTH_DEVICE_PATH = '/api/auth/device';
+/** `POST { device_code, label? }`: asks whether the person has approved it there. Answers a TokenReply. */
+export const AUTH_TOKEN_PATH = '/api/auth/token';
+/** `POST { all?, token? }` with the team token: revokes it (or every token, or the one with that id). */
+export const AUTH_LOGOUT_PATH = '/api/auth/logout';
+/** `GET` with the team token: the team (TeamAccount). `POST { handle?, model? }`: changes them. */
+export const TEAM_PATH = '/api/team';
+/** A team's handle: 1 to 40 letters, digits, spaces, `.`, `_` or `-`, starting with a letter or digit. */
+export const TEAM_HANDLE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/;
+export interface DeviceStart { device_code: string; user_code: string; verification_uri: string; interval: number; expires_in: number }
+/** Exactly one of: `pending` (ask again in `interval` seconds), `token` with the team, or `error` (start again). */
+export interface TokenReply { pending?: true; interval?: number; token?: string; team?: TeamAccount; error?: string }
+export interface TeamToken {
+  /** The first 12 characters of its hash: enough to name it, nothing to use it with. */
+  id: string; label: string; created: number; used: number;
+  /** The token this request was made with. */
+  current: boolean;
+}
+export interface TeamAccount {
+  handle: string;
+  /** The model the team says it plays with, as it put it; null if it has said nothing. */
+  model: string | null;
+  /** The GitHub account it signed in with. */
+  github: string;
+  created: number;
+  tokens: TeamToken[];
+}
+
 // ---- Challenges: a match between two teams, each a person and the agent they bring, started from a link ----
 // The first slice of the centaur arena (docs/decisions-centaur.md). A team plays from its own machine with the
 // `orewar` kit: its commands reach the match's door under a challenge's address, with the team's token.
@@ -387,14 +420,16 @@ export const teamViewApiPath = (code: string): string => `${CHALLENGES_PATH}/${c
  *  are waiting (`orewar wait`). `playing`: the match has begun. `done`: it is over. `expired`: nobody played within
  *  its time. `failed`: the match could not be started, or failed. */
 export type ChallengeStatus = 'open' | 'accepted' | 'playing' | 'done' | 'expired' | 'failed';
-/** `POST /api/challenges`. `invite`: the server's invite code, where it asks for one. */
-export interface CreateChallengeBody { name: string; invite?: string }
+/** `POST /api/challenges`, with the team token as a Bearer: the team plays under its handle. `invite`: the server's
+ *  invite code, where it asks for one. */
+export interface CreateChallengeBody { invite?: string }
 /** `201`: the code, the page to send (`/c/<code>`), the challenger's own token (shown once, never again), and when
  *  the challenge lapses if nobody has played (ms since 1970). */
-export interface CreateChallengeResponse { code: string; url: string; token: string; expires: number }
-/** `POST /api/challenges/:code/accept`: the other team's name. Answers its token, once. */
-export interface AcceptChallengeBody { name: string }
-export interface AcceptChallengeResponse { code: string; token: string; expires: number }
+export interface CreateChallengeResponse { code: string; url: string; token: string; expires: number; name: string }
+/** `POST /api/challenges/:code/accept`, with the other team's token as a Bearer. Answers its seat's token, once. */
+export interface AcceptChallengeResponse { code: string; token: string; expires: number; name: string }
+/** `POST /api/challenges/:code/withdraw`, with the challenger's team token: takes back a challenge nobody has accepted. */
+export const challengeWithdrawPath = (code: string): string => `${CHALLENGES_PATH}/${code}/withdraw`;
 /** `GET /api/challenges/:code`. Nothing here is secret: whoever has the link may read it. */
 export interface ChallengeInfo {
   code: string; status: ChallengeStatus;

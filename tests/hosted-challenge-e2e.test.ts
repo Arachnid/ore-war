@@ -61,7 +61,8 @@ describe('a challenge between two teams, on the hosted app', () => {
     const page = await (await browser.newContext()).newPage();
 
     // One team makes the challenge and is given the link to send.
-    const made = await aces.run('challenge', '--name', 'Aces');
+    for (const t of [aces, bees]) { const signed = await t.run('login', '--handle', t.name === 'aces' ? 'Aces' : 'Bees'); expect(signed.code, signed.out + signed.notes).toBe(0); }
+    const made = await aces.run('challenge');
     expect(made.code, made.out + made.notes).toBe(0);
     const code = aces.file().code, link = `${hosted.url}/c/${code}`;
     expect(made.out).toContain(`Send the other team this link: ${link}`);
@@ -71,11 +72,12 @@ describe('a challenge between two teams, on the hosted app', () => {
     await page.waitForSelector('#challenge:not([hidden])');
     expect(await page.textContent('#headline')).toBe('Aces is looking for a match');
     expect(await page.textContent('#standing')).toMatch(/^This challenge is open to the first team that accepts it\. It lapses in (24 h 0|23 h 5\d) min/);
-    expect(await page.textContent('#steps')).toContain(`orewar accept ${code} --site ${hosted.url} --name "<your team>"`);
+    expect(await page.textContent('#steps')).toContain(`orewar login --site ${hosted.url}`);
+    expect(await page.textContent('#steps')).toContain(`orewar accept ${code}`);
     expect((await api<ChallengeInfo>(`/api/challenges/${code}`)).expires - Date.now()).toBeGreaterThan(23.9 * 3600_000);
 
     // The other team accepts from the link; the page follows.
-    const took = await bees.run('accept', link, '--name', 'Bees');
+    const took = await bees.run('accept', link);
     expect(took.code, took.out + took.notes).toBe(0);
     await page.waitForFunction(() => document.getElementById('headline')?.textContent === 'Aces v Bees', null, { timeout: 30_000 });
     expect(await page.textContent('#standing')).toContain('Still to run `orewar wait`: Aces and Bees');
