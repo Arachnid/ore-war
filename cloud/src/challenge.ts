@@ -8,7 +8,10 @@ import type { FactionRequest } from '../../src/server/protocol';
 import { CHALLENGE_CODE, challengePath, watchPath, type AcceptChallengeResponse, type ChallengeInfo, type CreateChallengeResponse } from '../../src/server/api';
 import { freshMap } from '../../src/server/map-pick';
 import type { WaitReply } from '../../src/harness/team';
-import { BadRequest } from './validate';
+import type { TeamRow } from './accounts';
+import { newToken, sha256Hex } from './accounts';
+
+export { sha256Hex };
 
 export const CHALLENGE = {
   /** How long a challenge stays open for its match to begin (Vlad Cealicu, who asked for the link: 24 hours). */
@@ -23,20 +26,27 @@ export const CHALLENGE = {
   map: 'random-2p',
   /** The largest body a team's command may have: a design's source at its limit (HARNESS.team.sourceBytes), as JSON, with room. */
   doorBytes: 256 * 1024,
+  /** How many challenges one team may make in an hour. */
+  perTeamHour: 6,
+  /** A match is over within this of its start, whatever happens (the Worker's wall clock is 3 hours). */
+  longestMs: 6 * 3600_000,
 } as const;
 
 const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/;
 
 export interface ChallengeRow {
   code: string; created: number; expires: number;
-  /** `starting`: one request is starting the match; the others wait for it. */
-  status: 'open' | 'accepted' | 'starting' | 'playing' | 'expired' | 'failed';
+  /** `starting`: one request is starting the match; the others wait for it. `withdrawn`: its challenger took it back. */
+  status: 'open' | 'accepted' | 'starting' | 'playing' | 'expired' | 'failed' | 'withdrawn';
   /** When the status last changed. */
   changed: number;
   /** The challenger's team, then the one that accepted: its name, the hash of its token (which is all that is
    *  kept of it, and is what the match's door knows the team by), and when its `orewar wait` was last heard. */
   names: [string, string | null]; hashes: [string, string | null]; heard: [number, number];
+  /** The two teams' accounts (cloud/src/accounts.ts), the challenger's first. Null in a challenge made before teams signed in. */
+  teams: [string | null, string | null];
+  /** Paired by the lobby (cloud/src/lobby.ts), for the ladder; not sent by link. */
+  ranked: boolean;
   matchId: string | null; error: string | null;
 }
 export interface ChallengeStore {
@@ -46,6 +56,13 @@ export interface ChallengeStore {
   move(code: string, from: ChallengeRow['status'], set: Partial<Omit<ChallengeRow, 'code' | 'heard'>>, now: number): Promise<boolean>;
   /** Writes down that a team's wait was heard. */
   heard(code: string, side: 0 | 1, at: number): Promise<void>;
+  /** A team's challenges that may still be played: open, accepted or starting, or playing and begun since `since`
+   *  (as written: one past its time, or whose match has ended, is among them). */
+  live(team: string, since: number): Promise<ChallengeRow[]>;
+  /** How many challenges a team has made since then. */
+  madeSince(team: string, since: number): Promise<number>;
+  /** How many ranked matches these two teams have been paired for since then (lapsed pairings not counted). */
+  pairedSince(a: string, b: string, since: number): Promise<number>;
 }
 export type StartedMatch = { ok: true; id: string } | { ok: false; status: number; error: string };
 export interface ChallengeDeps {
@@ -59,25 +76,17 @@ export interface ChallengeDeps {
   match(matchId: string): Promise<{ over: boolean; failed: boolean; error?: string | null } | null>;
 }
 
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-function newCode(): string {
+/** A team's key to its own viewer: worked out from its token's hash, so the site can check it without keeping it,
+ *  and the kit from the token. It opens the side's view and nothing else: no command is taken with it. */
+export const viewKeyOf = (hash: string): Promise<string> => sha256Hex(`view:${hash}`);
+
+export function newCode(): string {
   let out = '';
   while (out.length < 12) {
     // Bytes that would favour the first letters of the alphabet are thrown away.
     for (const b of crypto.getRandomValues(new Uint8Array(24))) if (b < 248 && out.length < 12) out += ALPHABET[b % ALPHABET.length];
   }
   return out;
-}
-function newToken(): string {
-  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-function teamName(body: unknown): string {
-  const name = typeof body === 'object' && body !== null ? (body as { name?: unknown }).name : undefined;
-  if (typeof name !== 'string' || !NAME.test(name.trim())) throw new BadRequest('name: your team\'s name, 1 to 40 letters, digits, spaces, ".", "_" or "-"');
-  return name.trim();
 }
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const refuse = (status: number, text: string): Response => json({ text, isError: true }, status);
@@ -89,24 +98,61 @@ function current(row: ChallengeRow, now: number): ChallengeRow {
   return row;
 }
 
-export async function createChallenge(d: ChallengeDeps, body: unknown): Promise<CreateChallengeResponse> {
-  const name = teamName(body), now = d.now(), token = newToken(), code = newCode();
-  await d.store.insert({ code, created: now, expires: now + CHALLENGE.ttlMs, status: 'open', changed: now, names: [name, null], hashes: [await sha256Hex(token), null], heard: [0, 0], matchId: null, error: null });
-  return { code, url: challengePath(code), token, expires: now + CHALLENGE.ttlMs };
+/**
+ * Why a team cannot take on another match now, or null if it can: a team plays one match at a time, and has at most
+ * one challenge waiting for someone to take it up. A row whose match has ended, or whose time ran out, does not count.
+ */
+export async function busyWith(d: ChallengeDeps, team: string): Promise<string | null> {
+  const now = d.now();
+  for (const found of await d.store.live(team, now - CHALLENGE.longestMs)) {
+    const row = current(found, now);
+    if (row.status === 'expired' || row.status === 'failed') continue;
+    if (row.status === 'playing') {
+      const match = row.matchId ? await d.match(row.matchId).catch(() => null) : null;
+      if (!match || match.over || match.failed) continue;
+      return `your team is playing a match already (challenge ${row.code}, ${watchPath(row.matchId!)}): one at a time`;
+    }
+    if (row.status === 'open') return `your team's challenge ${row.code} is still open, until ${new Date(row.expires).toISOString().replace(/\.\d+Z$/, 'Z')}: send its link (${challengePath(row.code)}), or take it back with \`orewar leave\``;
+    return `your team is in challenge ${row.code} already, waiting for its match to begin: \`orewar wait\` there, or \`orewar leave\``;
+  }
+  return null;
+}
+
+export async function createChallenge(d: ChallengeDeps, team: TeamRow): Promise<CreateChallengeResponse | Response> {
+  const now = d.now();
+  const busy = await busyWith(d, team.id);
+  if (busy) return json({ error: busy }, 409);
+  if ((await d.store.madeSince(team.id, now - 3600_000)) >= CHALLENGE.perTeamHour) return json({ error: `a team may make ${CHALLENGE.perTeamHour} challenges an hour: try again later` }, 429);
+  const token = newToken(), code = newCode();
+  await d.store.insert({ code, created: now, expires: now + CHALLENGE.ttlMs, status: 'open', changed: now, names: [team.handle, null], hashes: [await sha256Hex(token), null], heard: [0, 0], teams: [team.id, null], ranked: false, matchId: null, error: null });
+  return { code, url: challengePath(code), token, expires: now + CHALLENGE.ttlMs, name: team.handle };
 }
 
 /** The other team takes the challenge up: once, and only while it is open. */
-export async function acceptChallenge(d: ChallengeDeps, code: string, body: unknown): Promise<AcceptChallengeResponse | Response> {
+export async function acceptChallenge(d: ChallengeDeps, code: string, team: TeamRow): Promise<AcceptChallengeResponse | Response> {
   const found = CHALLENGE_CODE.test(code) ? await d.store.get(code) : null;
   if (!found) return json({ error: 'no such challenge' }, 404);
   const now = d.now(), row = current(found, now);
-  if (row.status === 'expired') return json({ error: 'this challenge has expired: ask for a new one' }, 410);
+  if (row.status === 'expired' || row.status === 'withdrawn') return json({ error: `this challenge has ${row.status === 'expired' ? 'expired' : 'been taken back'}: ask for a new one` }, 410);
   if (row.status !== 'open') return json({ error: 'this challenge has already been accepted' }, 409);
-  const name = teamName(body);
-  if (name.toLowerCase() === row.names[0].toLowerCase()) throw new BadRequest(`name: the challenger is called "${row.names[0]}" too; take another name`);
+  if (row.teams[0] === team.id) return json({ error: 'this is your own challenge: send its link to the team you want to play' }, 409);
+  const busy = await busyWith(d, team.id);
+  if (busy) return json({ error: busy }, 409);
+  // Two teams of one name would be told apart by nobody watching.
+  const name = team.handle.toLowerCase() === row.names[0].toLowerCase() ? `${team.handle} (2)` : team.handle;
   const token = newToken();
-  if (!(await d.store.move(code, 'open', { status: 'accepted', names: [row.names[0], name], hashes: [row.hashes[0], await sha256Hex(token)] }, now))) return json({ error: 'this challenge has already been accepted' }, 409);
-  return { code, token, expires: row.expires };
+  if (!(await d.store.move(code, 'open', { status: 'accepted', names: [row.names[0], name], hashes: [row.hashes[0], await sha256Hex(token)], teams: [row.teams[0], team.id] }, now))) return json({ error: 'this challenge has already been accepted' }, 409);
+  return { code, token, expires: row.expires, name };
+}
+
+/** The challenger takes back a challenge nobody has accepted. */
+export async function withdrawChallenge(d: ChallengeDeps, code: string, team: TeamRow): Promise<Response> {
+  const found = CHALLENGE_CODE.test(code) ? await d.store.get(code) : null;
+  if (!found || found.teams[0] !== team.id) return json({ error: 'your team has no such challenge' }, 404);
+  const row = current(found, d.now());
+  if (row.status !== 'open') return json({ error: row.status === 'accepted' || row.status === 'starting' || row.status === 'playing' ? 'this challenge has been accepted: it can no longer be taken back' : 'this challenge is no longer open' }, 409);
+  if (!(await d.store.move(code, 'open', { status: 'withdrawn' }, d.now()))) return json({ error: 'this challenge has just been accepted: it can no longer be taken back' }, 409);
+  return json({ withdrawn: code });
 }
 
 export async function challengeInfo(d: ChallengeDeps, code: string): Promise<ChallengeInfo | null> {
@@ -114,13 +160,14 @@ export async function challengeInfo(d: ChallengeDeps, code: string): Promise<Cha
   if (!found) return null;
   const now = d.now(), row = current(found, now);
   const match = row.matchId ? await d.match(row.matchId).catch(() => null) : null;
-  const status: ChallengeInfo['status'] = row.status === 'starting' ? 'accepted' : row.status === 'playing' ? (match?.failed ? 'failed' : match?.over ? 'done' : 'playing') : row.status;
+  const status: ChallengeInfo['status'] = row.status === 'starting' ? 'accepted' : row.status === 'withdrawn' ? 'expired' : row.status === 'playing' ? (match?.failed ? 'failed' : match?.over ? 'done' : 'playing') : row.status;
   const waiting = (side: 0 | 1): boolean => (row.status === 'open' || row.status === 'accepted' || row.status === 'starting') && now - row.heard[side] <= CHALLENGE.readyMs;
   return {
     code, status, created: row.created, expires: row.expires,
     teams: [{ name: row.names[0], waiting: waiting(0) }, ...(row.names[1] ? [{ name: row.names[1], waiting: waiting(1) }] : [])],
     matchId: row.matchId, matchUrl: row.matchId ? watchPath(row.matchId) : null,
     error: status === 'failed' ? (row.error ?? match?.error ?? 'the match failed') : null,
+    ...(row.ranked ? { ranked: true } : {}),
   };
 }
 
@@ -157,7 +204,8 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
     if (!match || match.over || match.failed) return waits ? wait({ over: match?.failed ? `The match failed and has no result${match.error ? `: ${match.error}` : ''}.` : overText(code, row.matchId) }) : refuse(409, 'the match is over');
     return waits ? wait({ waiting: true, retry: CHALLENGE.pollS, text: 'The game could not be reached: asking again.' }) : refuse(503, 'the game could not be reached: try again in a moment');
   }
-  if (row.status === 'expired') return waits ? wait({ over: 'This challenge expired before both teams were waiting. Make a new one with `orewar challenge`.' }) : refuse(410, 'this challenge has expired');
+  if (row.status === 'expired') return waits ? wait({ over: row.ranked ? 'Your opponent did not come in time, so this match did not begin, and is not counted. `orewar queue` looks for another.' : 'This challenge expired before both teams were waiting. Make a new one with `orewar challenge`.' }) : refuse(410, 'this challenge has expired');
+  if (row.status === 'withdrawn') return waits ? wait({ over: 'This challenge was taken back by the team that made it.' }) : refuse(410, 'this challenge was taken back');
   if (row.status === 'failed') return waits ? wait({ over: `The match could not be started: ${row.error ?? 'the server could not run it'}.` }) : refuse(409, 'the match could not be started');
 
   // Before the match: there is no game to ask, so the challenge answers.
@@ -191,9 +239,10 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
 /** Challenges kept in memory: the stand-in's store (scripts/dev-hosted.ts), and the tests'. */
 export function memoryChallenges(): ChallengeStore & { rows: Map<string, ChallengeRow> } {
   const rows = new Map<string, ChallengeRow>();
+  const copy = (r: ChallengeRow): ChallengeRow => ({ ...r, names: [...r.names], hashes: [...r.hashes], heard: [...r.heard], teams: [...r.teams] });
   return {
     rows,
-    get: async (code) => { const r = rows.get(code); return r ? { ...r, names: [...r.names], hashes: [...r.hashes], heard: [...r.heard] } : null; },
+    get: async (code) => { const r = rows.get(code); return r ? copy(r) : null; },
     insert: async (row) => { rows.set(row.code, row); },
     move: async (code, from, set, now) => {
       const r = rows.get(code);
@@ -202,5 +251,33 @@ export function memoryChallenges(): ChallengeStore & { rows: Map<string, Challen
       return true;
     },
     heard: async (code, side, at) => { const r = rows.get(code); if (r) r.heard[side] = at; },
+    live: async (team, since) => [...rows.values()].filter((r) => r.teams.includes(team) && (['open', 'accepted', 'starting'].includes(r.status) || (r.status === 'playing' && r.changed > since))).map(copy),
+    madeSince: async (team, since) => [...rows.values()].filter((r) => !r.ranked && r.teams[0] === team && r.created > since).length,
+    pairedSince: async (a, b, since) => [...rows.values()].filter((r) => r.ranked && r.created > since && r.teams.includes(a) && r.teams.includes(b) && ['accepted', 'starting', 'playing'].includes(r.status)).length,
   };
+}
+
+/**
+ * A team's own viewer reading its match as its side knows it: `key` is its view key (viewKeyOf). During the match the
+ * match's runner answers, from the team's feed (src/server/team-feed.ts); before it, and after it, the challenge does.
+ */
+export async function challengeView(d: ChallengeDeps, code: string, key: string, query: URLSearchParams, signal?: AbortSignal): Promise<Response> {
+  const found = CHALLENGE_CODE.test(code) ? await d.store.get(code) : null;
+  if (!found) return refuse(404, 'no such challenge');
+  const keys = await Promise.all(found.hashes.map((h) => (h ? viewKeyOf(h) : Promise.resolve(''))));
+  const side = key ? keys.indexOf(key) : -1;
+  if (side < 0) return refuse(401, 'this is not the view key of either team in this challenge: `orewar view` gives yours');
+  const row = current(found, d.now());
+  const num = (k: string) => { const n = Number(query.get(k)); return query.has(k) && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0; };
+  if (row.status === 'playing' && row.matchId) {
+    try {
+      const answer = await d.door(row.matchId, new Request(`http://runner/door/view?from=${num('from')}&hold=${Math.min(num('hold'), 25)}`, { headers: { authorization: `Bearer ${row.hashes[side]}` }, signal }));
+      if (answer.status < 500) return answer;
+    } catch { /* the runner is not there: over, or not yet up */ }
+    const match = await d.match(row.matchId).catch(() => null);
+    if (!match || match.over || match.failed) return json({ faction: side, events: [], over: true, matchUrl: watchPath(row.matchId) });
+    return json({ faction: side, events: [], waiting: 'The game could not be reached: asking again.', retry: CHALLENGE.pollS });
+  }
+  if (row.status === 'expired' || row.status === 'failed') return json({ faction: side, events: [], over: true, text: row.status === 'expired' ? 'This challenge expired before its match began.' : `The match could not be started: ${row.error ?? 'the server could not run it'}.` });
+  return json({ faction: side, events: [], waiting: row.status === 'open' ? 'Waiting for another team to accept the challenge.' : 'Waiting for both teams to run `orewar wait`.', retry: CHALLENGE.pollS });
 }

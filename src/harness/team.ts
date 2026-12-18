@@ -66,7 +66,11 @@ export interface TeamSeatOptions {
   holdMs?: number;
   /** The keepalive until the team sets one. Default: HARNESS.team.keepaliveMs. */
   keepaliveMs?: number;
+  /** Called whenever the turn opens or ends, the team is heard from, or its keepalive is set: for its viewer's clock. */
+  onClock?: () => void;
 }
+/** Where the team's turn stands, for its viewer (src/server/team-feed.ts). */
+export interface SeatClock { turn: number; awake: boolean; openedAt: number | null; keepaliveMs: number; heardAt: number | null }
 
 export class TeamSeat implements OutsideHarness {
   /** Turns begun so far: the number of the newest. */
@@ -79,12 +83,18 @@ export class TeamSeat implements OutsideHarness {
   private watchdog: ReturnType<typeof setTimeout> | undefined;
   private keepalive: number;
   private holdMs: number;
+  private openedAt: number | null = null;
+  private heardAt: number | null = null;
+  private onClock: () => void;
 
   constructor(private slot: DoorSlot, o: TeamSeatOptions = {}) {
     this.keepalive = o.keepaliveMs ?? HARNESS.team.keepaliveMs;
     this.holdMs = o.holdMs ?? HARNESS.team.holdMs;
+    this.onClock = o.onClock ?? (() => {});
     slot.seat = this;
   }
+
+  clock(): SeatClock { return { turn: this.turns, awake: this.open !== null, openedAt: this.openedAt, keepaliveMs: this.keepalive, heardAt: this.heardAt }; }
 
   /** Whether the team is awake: a turn of its is open. */
   get awake(): boolean { return this.open !== null; }
@@ -102,12 +112,15 @@ export class TeamSeat implements OutsideHarness {
       const end = (note?: string): void => {
         if (this.open?.no !== no) return;
         this.open = null;
+        this.openedAt = null;
         clearTimeout(this.watchdog);
         signal.removeEventListener('abort', onAbort);
         resolve({ transcript: [...log, ...(note ? [{ role: 'system', content: [{ type: 'text', text: note }] }] : [])] });
         this.notify();
+        this.onClock();
       };
       this.open = { no, report: prompt, log, end };
+      this.openedAt = Date.now();
       if (signal.aborted) { onAbort(); return; }
       signal.addEventListener('abort', onAbort, { once: true });
       this.heard();
@@ -120,6 +133,8 @@ export class TeamSeat implements OutsideHarness {
     clearTimeout(this.watchdog);
     const turn = this.open;
     if (!turn) return;
+    this.heardAt = Date.now();
+    this.onClock();
     this.watchdog = setTimeout(() => {
       if (this.open !== turn) return;
       const silent = duration(this.keepalive);
@@ -156,7 +171,7 @@ export class TeamSeat implements OutsideHarness {
    */
   async wait(req: WaitRequest, gone?: AbortSignal): Promise<WaitReply> {
     const seen = typeof req.seen === 'number' && Number.isInteger(req.seen) && req.seen >= 0 ? req.seen : 0;
-    if (req.keepalive !== undefined) this.keepalive = keepaliveMs(req.keepalive);
+    if (req.keepalive !== undefined) { this.keepalive = keepaliveMs(req.keepalive); this.onClock(); }
     this.heard();
     if (this.open && this.open.no <= seen) {
       const turn = this.open;

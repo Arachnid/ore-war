@@ -22,6 +22,9 @@ import { Scene } from './scene';
 import { timelineEvents } from './timeline';
 import { TimelineView } from './timeline-view';
 import { Ui } from './ui';
+import { TeamSource, clockText, teamPage } from './team';
+import type { ResimSource } from './resim-client';
+import type { Appendable } from './live';
 
 const params = new URLSearchParams(location.search);
 // The page's size from the start (frame.ts keeps it once the viewer is up), so a small viewer that has nothing to
@@ -155,7 +158,7 @@ async function afterCommentary(id: string, tries?: number, waitMs?: number): Pro
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
  *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had.
  *  `id`: the hosted match this is, if it is one. */
-function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null, id?: string): void {
+function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null, id?: string, team?: TeamSource): void {
   let opened = false, failures = 0, connected = false, commented = false;
   source.onConnection((up) => { connected ||= up; });
   source.onError((_m, fatal) => {
@@ -177,6 +180,8 @@ function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null 
     onReady: (session) => {
       opened = true;
       const model = session.model!, { header } = model.replay;
+      // A team's viewer has no re-simulation: the server sends its side's sight with each tick.
+      if (team) { void explore(model, () => team.sight!, session, null, undefined, team); return; }
       // The re-simulation starts from the lines so far, in this same turn, and the session sends it the rest.
       void explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), { header, part: resimPart([...model.replay.designs, ...model.replay.cmds, ...model.replay.hashes, ...model.replay.ticks]) }), session, stop);
     },
@@ -184,13 +189,13 @@ function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null 
 }
 
 /** `bytes`: the replay file, when the match came from one (notes are checked against its digest). */
-async function explore(model: ReplayModel, worker: () => WorkerResim, session?: LiveSession, stop: HTMLElement | null = null, bytes?: Uint8Array): Promise<void> {
+async function explore(model: ReplayModel, worker: () => ResimSource & Appendable, session?: LiveSession, stop: HTMLElement | null = null, bytes?: Uint8Array, team?: TeamSource): Promise<void> {
   message.hidden = true;
 
   const controller = new Controller(model.length, { x: model.map.width / 2, y: model.map.height / 2, zoom: 1 }, model.factions.length);
   controller.handClock = params.get('clock') === 'hand'; // time passes when __arena.controller.pass(ms) says so
   // Re-simulation, for the inspector: in a worker, or in the page if a worker cannot be had.
-  let resim: WorkerResim | LocalResim | null = null;
+  let resim: (ResimSource & Appendable) | null = null;
   try { resim = worker(); }
   catch { try { resim = new LocalResim(model.replay); } catch { resim = null; } }
   if (resim) controller.attachResim(resim);
@@ -241,6 +246,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   if (view !== null && view !== '' && Number.isInteger(Number(view))) controller.setView(Number(view));
   if (params.get('play') === '1') controller.play();
   if (params.get('inspect') === '1') controller.openInspector(true);
+  if (team) teamMode(team, controller, ui);
   ui.flush();
   agents.flush();
 
@@ -249,7 +255,8 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const frame = record ? null : new Frame(model, controller, scene, params, sound);
   if (session) frame?.attach(null, false); // a match in progress has no cut yet
   // The page around a live match shows how it stands (its score, clock and agents): told now and then, when it changed.
-  if (session && frame) {
+  // A team's viewer has no score to show: it does not know the other side's.
+  if (session && frame && !team) {
     let told = '';
     const tell = () => {
       const score = liveScore(model, session.state), key = JSON.stringify(score);
@@ -324,7 +331,45 @@ async function watch(id: string): Promise<void> {
 // until __arena.live.source.send(batches); join: a watcher joining at that tick, sent the match so far as history
 // first). Otherwise ?replay=<url>. ?clock=hand stops playback following the
 // frames drawn: see Controller.handClock.
-const match = params.get('match') ?? /^\/m\/([^/]+)\/?$/.exec(location.pathname)?.[1] ?? null;
+/** A team's own viewer: the map only as its side knew it, its own agent's turns, and its clock. */
+function teamMode(team: TeamSource, controller: Controller, ui: Ui): void {
+  controller.lockView(team.faction ?? 0);
+  ui.forSide(team.faction ?? 0);
+  controller.showAgent(team.faction ?? 0);
+  const clock = document.createElement('div');
+  clock.className = 'team-clock';
+  clock.setAttribute('role', 'status');
+  clock.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:128px;z-index:30;padding:6px 12px;border-radius:6px;background:rgba(10,12,16,.82);color:#e8e6e1;font:600 13px/1.3 system-ui,sans-serif;pointer-events:none';
+  clock.textContent = 'Your side\'s view: only what your base and linked bots have seen';
+  document.body.append(clock);
+  let last: Parameters<typeof clockText>[0] | null = null, timer = 0;
+  team.onClock((c) => { last = c; clock.textContent = clockText(c, Date.now()); });
+  timer = window.setInterval(() => { if (last) clock.textContent = clockText(last, Date.now()); }, 1000);
+  team.onEnd(({ matchUrl }) => {
+    window.clearInterval(timer);
+    clock.style.pointerEvents = 'auto';
+    clock.replaceChildren('The match is over. ', ...(matchUrl ? [Object.assign(document.createElement('a'), { href: matchUrl, textContent: 'See the whole match and its replay', style: 'color:inherit' })] : []));
+  });
+}
+
+/** A team's own viewer, from the link `orewar view` prints: its match as its side knows it, live. */
+function teamView(code: string, key: string): void {
+  say('Your team\'s view · connecting…');
+  const source = new TeamSource(code, key);
+  let opened = false;
+  source.onLines(() => { opened = true; });
+  source.onWaiting((text) => { if (!opened) say(`${text} Your view opens when the match begins.`); });
+  source.onEnd(({ matchUrl, text }) => {
+    if (opened) return;
+    const link = matchUrl ? Object.assign(document.createElement('a'), { href: matchUrl, textContent: 'See the match and its replay' }) : undefined;
+    say(text ?? 'The match is over.', link);
+  });
+  source.onError((m, fatal) => { if (fatal) say(m); });
+  void named.then(() => follow(source, undefined, null, undefined, source));
+}
+
+const team = teamPage(location.pathname, location.hash);
+const match = team ? null : params.get('match') ?? /^\/m\/([^/]+)\/?$/.exec(location.pathname)?.[1] ?? null;
 // The players' labels name the sides as the pages do (model.ts). They are asked for only where the site's API is
 // there to answer: a hosted match, or a replay from its API. Elsewhere, or if the list is slow or missing, the
 // tidied model ids name them.
@@ -333,7 +378,8 @@ const fromApi = (url: string | null) => !!url && new URL(url, location.href).ori
 const named = match || fromApi(params.get('replay')) || fromApi(params.get('live'))
   ? Promise.race([loadModelNames(), new Promise((ok) => setTimeout(ok, NAMES_WAIT_MS))]) : Promise.resolve();
 const number = (k: string) => (params.get(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
-if (match) void watch(match);
+if (team) teamView(team.code, team.key);
+else if (match) void watch(match);
 else if (params.get('live')) {
   say('LIVE · connecting…');
   void named.then(() => DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), activity: params.get('agents') === 'live', byHand: params.get('feed') === 'hand', join: number('join') })

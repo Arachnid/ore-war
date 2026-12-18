@@ -26,10 +26,15 @@ import { validateShots } from '../../src/commentary/shots';
 import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
-import { CHALLENGES_PATH } from '../../src/server/api';
-import { challengesApi } from './challenges';
+import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../../src/server/api';
+import { challengesApi, depsOf, type ChallengeHost } from './challenges';
+import { lobbyApi } from './lobby';
+import { d1Ladder, d1Lobby } from './lobby-store';
+import { ladderApi, ladderOf } from './ladder';
 import { PUBLIC_GIT_PREFIX, publicGitFetch } from './git';
 import { d1Challenges } from './challenge-store';
+import { accountsApi, githubOf } from './accounts';
+import { d1Accounts } from './account-store';
 
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
@@ -122,6 +127,19 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
   if (limited) return limited;
   if (spendsCredits(match)) return fail(403, `a match with a model or a commentary spends this server's AI credits, so only the admin starts one (${ADMIN_MATCHES_PATH}, behind a Cloudflare Access sign-in); scripted factions can play here`);
   return started(await startMatch(env, limits, match, isPublic, now));
+}
+
+/** What the challenge rules lend from the Worker: rows in D1, a match on a fresh map in a room like any other. */
+function challengeHost(request: Request, env: Env): ChallengeHost {
+  const limits = limitsOf(env);
+  return {
+    store: d1Challenges(env.DB), accounts: d1Accounts(env.DB), maxBodyBytes: limits.maxBodyBytes,
+    // A challenge's match: two teams on a fresh map, unlisted, with nothing for the server to spend but its runner.
+    start: (factions, map) => startMatch(env, limits, { map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, spendCapUsd: limits.defaultSpendCapUsd }, false, Date.now()),
+    door: (id, onward) => env.RUNNER.get(env.RUNNER.idFromName(id)).fetch(onward),
+    match: async (id) => { const row = await rowOf(env, id); return row ? { over: row.status !== 'running', failed: row.status === 'failed', error: row.error } : null; },
+    limited: () => rateLimited(request, env, limits, Date.now()),
+  };
 }
 
 /** The rate limit: creations (matches and challenges) from this address in the window, refused ones included. Counts
@@ -656,17 +674,24 @@ async function endpointsApi(request: Request, env: Env, path: string): Promise<R
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) return endpointsApi(request, env, path);
-  if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) {
+  if (path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH) {
     const limits = limitsOf(env);
-    return challengesApi(request, env, path, {
-      store: d1Challenges(env.DB), maxBodyBytes: limits.maxBodyBytes,
-      // A challenge's match: two teams on a fresh map, unlisted, with nothing for the server to spend but its runner.
-      start: (factions, map) => startMatch(env, limits, { map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, spendCapUsd: limits.defaultSpendCapUsd }, false, Date.now()),
-      door: (id, onward) => env.RUNNER.get(env.RUNNER.idFromName(id)).fetch(onward),
-      match: async (id) => { const row = await rowOf(env, id); return row ? { over: row.status !== 'running', failed: row.status === 'failed', error: row.error } : null; },
+    return accountsApi(request, path, {
+      store: d1Accounts(env.DB), maxBodyBytes: limits.maxBodyBytes, now: () => Date.now(),
+      github: env.GITHUB_CLIENT_ID ? githubOf(env.GITHUB_CLIENT_ID) : null,
       limited: () => rateLimited(request, env, limits, Date.now()),
     });
   }
+  if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) return challengesApi(request, env, path, challengeHost(request, env));
+  if (path === LOBBY_PATH || path === LOBBY_WAIT_PATH || path === LOBBY_LEAVE_PATH) {
+    if (env.CHALLENGES !== 'open') { await request.body?.cancel().catch(() => {}); return fail(503, 'ranked matches are not open on this server'); }
+    const ladder = d1Ladder(env.DB);
+    return lobbyApi(request, path, {
+      store: d1Lobby(env.DB), challenges: depsOf(challengeHost(request, env)), accounts: d1Accounts(env.DB), maxBodyBytes: limitsOf(env).maxBodyBytes, now: () => Date.now(),
+      ladder: async () => { const results = await ladder.results(); return ladderOf(results, await ladder.teams([...new Set(results.flatMap((r) => r.teams))])); },
+    });
+  }
+  if (path === LADDER_PATH || path.startsWith('/api/teams/')) return ladderApi(request, path, d1Ladder(env.DB), d1Accounts(env.DB));
   if (path === '/api/matches') {
     if (method === 'POST') return createMatch(request, env, false);
     if (method === 'GET') return gallery(request, env);
@@ -693,6 +718,19 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === ADMIN_SUGGESTIONS_PATH) {
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     return asAdmin(request, env, () => suggestions(env));
+  }
+  const voiding = /^\/api\/admin\/matches\/([^/]+)\/void$/.exec(path);
+  if (voiding) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(voiding[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, async () => {
+      // `{ reason }` voids the match: it counts in no rating and no ladder, and shows as void. `{ reason: null }` stands it again.
+      const body = await readLimitedJson(request, 4096) as { reason?: unknown };
+      const reason = body?.reason === null ? null : typeof body?.reason === 'string' && body.reason.trim() ? `Void: ${body.reason.trim().replace(/^void:\s*/i, '').slice(0, 200)}` : undefined;
+      if (reason === undefined) return fail(400, 'reason: why the match is void (text), or null to stand it again');
+      const done = await env.DB.prepare('UPDATE matches SET void_reason = ? WHERE id = ?').bind(reason, voiding[1]).run();
+      return done.meta.changes ? json({ id: voiding[1], void: reason }) : fail(404, 'no such match');
+    });
   }
   const halt = /^\/api\/admin\/matches\/([^/]+)\/stop$/.exec(path);
   if (halt) {
