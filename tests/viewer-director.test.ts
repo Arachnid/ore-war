@@ -408,6 +408,28 @@ describe('viewer, director', () => {
     expect(await page.locator('#cut-eyes').isVisible()).toBe(false);
   }, 120_000);
 
+  it('played in the browser, asks for its faction views ahead and holds a shot seen through a faction\'s eyes until its view is there', async () => {
+    await page.goto(`${url}?shots=cuts/eyes.json&play=1`);
+    await settled();
+    await until('d.director.playing');
+    // Asked for once the cut plays, before the shot: the cut opens on it here, so it may already be in use.
+    await until('a.sight.warmed.has("1:200") || a.sight.cache.has("1:200")');
+    // Frame by frame while the first shot is on: whenever the view is still being worked out, the cut's clock stands still.
+    const seen = await page.evaluate(`(async () => {
+      const a = window.__arena, d = a.director, out = [];
+      const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+      for (let i = 0; i < 400 && d.director.state.shot === 0 && !window.__cut.done; i++) {
+        const before = d.director.state.ms, waiting = a.sight.now().waiting;
+        await frame();
+        out.push({ waiting: waiting && a.sight.now().waiting, moved: d.director.state.ms !== before });
+      }
+      return out;
+    })()`) as { waiting: boolean; moved: boolean }[];
+    expect(seen.length).toBeGreaterThan(0);
+    for (const f of seen) if (f.waiting) expect(f.moved).toBe(false);
+    expect(seen.some((f) => f.moved)).toBe(true);
+  }, 120_000);
+
   it('puts the camera at a shot\'s angle, turns it through the shot, and fits a region as seen from there', async () => {
     await page.goto(`${url}?shots=cuts/angles.json`);
     await settled();
