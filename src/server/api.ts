@@ -364,6 +364,88 @@ export const ADMIN_TOURNAMENTS_PATH = '/api/admin/tournaments';
 export const tournamentApiPath = (series: string, month: string): string => `${TOURNAMENTS_PATH}/${series}/${month}`;
 export const modelTournamentsPath = (model: string): string => `${TOURNAMENTS_PATH}/model?name=${encodeURIComponent(model)}`;
 
+// ---- Teams: a person and the agent they bring, signed in with GitHub (cloud/src/accounts.ts) ----
+// One GitHub account is one team, with a public handle and a model it says it uses (shown as its own claim: nothing
+// checks it). The kit signs in by GitHub's device flow and is given a team token, revocable.
+
+/** `POST`: starts a sign-in. Answers a DeviceStart: the code to enter at GitHub's page. */
+export const AUTH_DEVICE_PATH = '/api/auth/device';
+/** `POST { device_code, label? }`: asks whether the person has approved it there. Answers a TokenReply. */
+export const AUTH_TOKEN_PATH = '/api/auth/token';
+/** `POST { all?, token? }` with the team token: revokes it (or every token, or the one with that id). */
+export const AUTH_LOGOUT_PATH = '/api/auth/logout';
+/** `GET` with the team token: the team (TeamAccount). `POST { handle?, model? }`: changes them. */
+export const TEAM_PATH = '/api/team';
+/** A team's handle: 1 to 40 letters, digits, spaces, `.`, `_` or `-`, starting with a letter or digit. */
+export const TEAM_HANDLE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/;
+export interface DeviceStart { device_code: string; user_code: string; verification_uri: string; interval: number; expires_in: number }
+/** Exactly one of: `pending` (ask again in `interval` seconds), `token` with the team, or `error` (start again). */
+export interface TokenReply { pending?: true; interval?: number; token?: string; team?: TeamAccount; error?: string }
+export interface TeamToken {
+  /** The first 12 characters of its hash: enough to name it, nothing to use it with. */
+  id: string; label: string; created: number; used: number;
+  /** The token this request was made with. */
+  current: boolean;
+}
+export interface TeamAccount {
+  handle: string;
+  /** The model the team says it plays with, as it put it; null if it has said nothing. */
+  model: string | null;
+  /** The GitHub account it signed in with. */
+  github: string;
+  created: number;
+  /** Whether it takes direct messages from the other side in its matches (from the next match it joins). */
+  dms: boolean;
+  tokens: TeamToken[];
+}
+
+// ---- The lobby and the ladder: ranked matches between teams (cloud/src/lobby.ts, cloud/src/ladder.ts) ----
+
+/** `POST { seat }` with the team token: joins the queue. `seat` is the SHA-256 (hex) of a token the kit made for the
+ *  match's door, so the site never sees that token. Answers a LobbyReply. */
+export const LOBBY_PATH = '/api/lobby';
+/** `POST` with the team token: whether the team has been paired, which also keeps it in the queue. */
+export const LOBBY_WAIT_PATH = '/api/lobby/wait';
+/** `POST` with the team token: leaves the queue. */
+export const LOBBY_LEAVE_PATH = '/api/lobby/leave';
+/** `GET`: the ladder (LadderPage). */
+export const LADDER_PATH = '/api/ladder';
+/** `GET`: one team's page (TeamPage). */
+export const teamApiPath = (handle: string): string => `/api/teams/${encodeURIComponent(handle)}`;
+/** The ladder's page, and one team's. */
+export const LADDER_PAGE = '/ladder';
+export const teamPagePath = (handle: string): string => `/t/${encodeURIComponent(handle)}`;
+/** Exactly one of: still `waiting` (ask again in `retry` seconds; `text` says what for), paired into challenge `code`
+ *  (whose door the kit then waits at, as for any challenge), or `over` (out of the queue: `text` says why). */
+export interface LobbyReply { waiting?: true; retry?: number; code?: string; opponent?: string; expires?: number; over?: true; text?: string }
+export interface LadderTeam {
+  handle: string;
+  /** The model the team says it uses: its own word. */
+  model: string | null;
+  /** Null until the team has played its placement matches. */
+  rating: number | null; spread: number | null;
+  matches: number; wins: number; draws: number; losses: number;
+  lastPlayed: number | null;
+}
+export interface LadderPage {
+  /** Placed teams, best first. */
+  teams: LadderTeam[];
+  /** Teams still playing their placement matches, most played first. */
+  placement: LadderTeam[];
+  /** How many ranked matches place a team. */
+  placementMatches: number;
+  /** Teams by the model they say they use: an informal count, since nothing checks it. */
+  models: { model: string; teams: number }[];
+  /** Teams in the queue now. */
+  queued: number;
+}
+export interface TeamPage {
+  team: LadderTeam & { created: number };
+  placementMatches: number;
+  /** Its ranked matches, newest first. `before`/`after`: its rating around the match (as the fold has it). */
+  matches: { id: string; url: string; finished: number; opponent: string; result: 'won' | 'drew' | 'lost'; before: number; after: number }[];
+}
+
 // ---- Challenges: a match between two teams, each a person and the agent they bring, started from a link ----
 // The first slice of the centaur arena (docs/decisions-centaur.md). A team plays from its own machine with the
 // `orewar` kit: its commands reach the match's door under a challenge's address, with the team's token.
@@ -376,19 +458,27 @@ export const challengeApiPath = (code: string): string => `${CHALLENGES_PATH}/${
 export const challengeDoorPath = (code: string): string => `${CHALLENGES_PATH}/${code}/door`;
 /** `/c/<code>`: the challenge's page, and the link a challenger sends. */
 export const challengePath = (code: string): string => `/c/${code}`;
+/** A team's own viewer of its match, as its side knows it: the page, and the key after the `#` (never sent to a
+ *  server by a browser), which `orewar view` gives. */
+export const teamViewPath = (code: string, key: string): string => `/c/${code}/team#${key}`;
+/** Where that viewer reads from: `GET ?from=N&hold=S`, with the key as a Bearer token. Answers a TeamViewReply
+ *  (src/server/team-feed.ts), with `waiting` before the match has begun. */
+export const teamViewApiPath = (code: string): string => `${CHALLENGES_PATH}/${code}/view`;
 
 /** `open`: made, and no other team has accepted it. `accepted`: both teams are known; the match starts when both
  *  are waiting (`orewar wait`). `playing`: the match has begun. `done`: it is over. `expired`: nobody played within
  *  its time. `failed`: the match could not be started, or failed. */
 export type ChallengeStatus = 'open' | 'accepted' | 'playing' | 'done' | 'expired' | 'failed';
-/** `POST /api/challenges`. `invite`: the server's invite code, where it asks for one. */
-export interface CreateChallengeBody { name: string; invite?: string }
+/** `POST /api/challenges`, with the team token as a Bearer: the team plays under its handle. `invite`: the server's
+ *  invite code, where it asks for one. */
+export interface CreateChallengeBody { invite?: string }
 /** `201`: the code, the page to send (`/c/<code>`), the challenger's own token (shown once, never again), and when
  *  the challenge lapses if nobody has played (ms since 1970). */
-export interface CreateChallengeResponse { code: string; url: string; token: string; expires: number }
-/** `POST /api/challenges/:code/accept`: the other team's name. Answers its token, once. */
-export interface AcceptChallengeBody { name: string }
-export interface AcceptChallengeResponse { code: string; token: string; expires: number }
+export interface CreateChallengeResponse { code: string; url: string; token: string; expires: number; name: string }
+/** `POST /api/challenges/:code/accept`, with the other team's token as a Bearer. Answers its seat's token, once. */
+export interface AcceptChallengeResponse { code: string; token: string; expires: number; name: string }
+/** `POST /api/challenges/:code/withdraw`, with the challenger's team token: takes back a challenge nobody has accepted. */
+export const challengeWithdrawPath = (code: string): string => `${CHALLENGES_PATH}/${code}/withdraw`;
 /** `GET /api/challenges/:code`. Nothing here is secret: whoever has the link may read it. */
 export interface ChallengeInfo {
   code: string; status: ChallengeStatus;
@@ -398,4 +488,6 @@ export interface ChallengeInfo {
   /** Once the match has begun. Its page shows nothing of the game until it is over (`MatchInfo.hidden`). */
   matchId: string | null; matchUrl: string | null;
   error: string | null;
+  /** A ranked match the lobby paired, rather than a challenge sent by link. */
+  ranked?: boolean;
 }

@@ -29,6 +29,9 @@ export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxE
   RENDERS: Queue<RenderJob>;
   ASSETS?: Fetcher;
 
+  /** The GitHub OAuth app teams sign in with (`orewar login`), with its device flow switched on. Its client id is all
+   *  the device flow needs: there is no secret. Unset: signing in is off, and so are challenges. */
+  GITHUB_CLIENT_ID?: string;
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */
   IP_HASH_SALT?: string;
   /** The asset served for `/m/:id` (the viewer) and for `/` (the standings). */

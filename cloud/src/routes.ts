@@ -5,7 +5,9 @@
 //                  viewer at `/m/<id>?frame=small` in a frame; with any other query (`?frame=`, `?shots=`, `?cut=`...)
 //                  the viewer itself. A bare `?t=` is the match page, at that moment. Their own files are linked
 //                  relative to them, so `/m/<file>` is `/<file>`;
-//   `/c/<code>`    a challenge between two teams (challenge.html);
+//   `/c/<code>`    a challenge between two teams (challenge.html); `/c/<code>/team` a team's own viewer of it (the
+//                  viewer: its key follows the `#`, which no server sees), its files linked relative to it;
+//   `/ladder`, `/t/<handle>`  the team ladder, and one team's page (ladder.html);
 //   `/`            the standings, unless the address names something to view (`?match=`, `?replay=`, `?live=`): then the viewer;
 //   `/index.html`  the viewer, as its links without a match id expect;
 //   `/admin/<page>` the admin page built as `admin-<page>.html` (behind Cloudflare Access with /admin); its own files are
@@ -46,10 +48,14 @@ export function pagePath(path: string, query: URLSearchParams, viewer: string, h
     return [...query.keys()].every((k) => k === 't') ? report : viewer;
   }
   // `/c/<code>`: a challenge's page (challenge.html), its own files linked relative to it as a match's are.
+  // `/c/<code>/team`: a team's own viewer of the match, as its side knows it (the viewer; its key is after the `#`).
   if (path.startsWith('/c/')) {
-    const rest = path.slice('/c/'.length);
+    const rest = path.slice('/c/'.length), [code, ...more] = rest.split('/');
+    if (CHALLENGE_CODE.test(code) && more.length && (more[0] !== 'team' || more.length > 2 || (more[1] ?? '') !== '')) return `/${more.join('/')}`;
+    if (CHALLENGE_CODE.test(code) && more[0] === 'team') return viewer;
     return CHALLENGE_CODE.test(rest.replace(/\/$/, '')) ? '/challenge' : `/${rest}`;
   }
+  if (path === '/ladder' || /^\/t\/[^/]+\/?$/.test(path)) return '/ladder';
   if (path.startsWith('/admin/')) {
     const rest = path.slice('/admin/'.length);
     return ADMIN_PAGE.test(rest) ? `/admin-${rest.replace(/\/$/, '')}` : `/${rest}`;

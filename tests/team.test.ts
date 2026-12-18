@@ -7,10 +7,14 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { CHALLENGE, acceptChallenge, challengeDoor, challengeInfo, createChallenge, memoryChallenges, type ChallengeDeps, type StartedMatch } from '../cloud/src/challenge';
+import { CHALLENGE, memoryChallenges, type ChallengeDeps, type StartedMatch } from '../cloud/src/challenge';
+import { challengesApi } from '../cloud/src/challenges';
+import { accountsApi, fakeGitHub, memoryAccounts } from '../cloud/src/accounts';
 import { BadRequest } from '../cloud/src/validate';
 import { HARNESS } from '../src/config';
-import { kit, loadTeam, teamFilePath } from '../src/devbox/kit';
+import { player, site as teamSite } from './team-site';
+import { kit, loadTeam, teamFilePath, viewKey } from '../src/devbox/kit';
+import type { TeamViewReply } from '../src/server/team-feed';
 import { orewar } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
@@ -221,139 +225,165 @@ describe('a match request with teams', () => {
 
 // ---- Challenges, the kit, and a whole match ----
 
-/** A site for the kit: the challenge API over HTTP, as the Worker and its stand-in serve it, with each match played
- *  by a runner service in this process. `clock` is the challenges' time. */
-async function site(o: { tickCap?: number; full?: () => boolean } = {}) {
-  const store = memoryChallenges();
-  const runners = new Map<string, Awaited<ReturnType<typeof serve>>>();
-  const clock = { now: () => Date.now() };
-  const starts: { factions: unknown; map: string }[] = [];
-  /** What the runners logged: said when a match fails, so a failure on CI says why. */
-  const logs: string[] = [];
-  const deps: ChallengeDeps = {
-    store, now: () => clock.now(),
-    start: async (factions, map): Promise<StartedMatch> => {
-      starts.push({ factions, map });
-      if (o.full?.()) return { ok: false, status: 503, error: 'the server is running as many matches as it allows; try again in a while' };
-      const s = await serve(0, { keepAliveSeconds: 1, log: (l) => logs.push(l) }, '127.0.0.1');
-      closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
-      const res = await fetch(`http://127.0.0.1:${s.port}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ map, seed: 5, rules: { tickCap: o.tickCap ?? 250 }, factions }) });
-      if (!res.ok) return { ok: false, status: 400, error: ((await res.json()) as { error: string }).error };
-      const id = `match${runners.size + 1}`;
-      runners.set(id, s);
-      return { ok: true, id };
-    },
-    door: async (id, request) => {
-      const s = runners.get(id);
-      if (!s || !s.server.listening) throw new Error('no runner');
-      return fetch(`http://127.0.0.1:${s.port}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, ...(request.method === 'POST' ? { body: await request.text() } : {}) });
-    },
-    match: async (id) => { const s = runners.get(id); return s ? { over: s.runner.finished, failed: s.runner.phase === 'failed' } : null; },
-  };
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => void (async () => {
-      const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-      const path = new URL(req.url ?? '/', 'http://site').pathname, text = Buffer.concat(chunks).toString('utf8');
-      const m = /^\/api\/challenges(?:\/([^/]+)(\/accept|\/door\/.*)?)?$/.exec(path);
-      try {
-        if (!m) return send(404, { error: 'not found' });
-        if (!m[1]) return send(201, await createChallenge(deps, JSON.parse(text)));
-        if (!m[2]) { const info = await challengeInfo(deps, m[1]); return info ? send(200, info) : send(404, { error: 'no such challenge' }); }
-        const answer = m[2] === '/accept' ? await acceptChallenge(deps, m[1], JSON.parse(text))
-          : await challengeDoor(deps, m[1], String(req.headers.authorization ?? '').replace(/^Bearer /, ''), m[2].slice('/door'.length), new Request(`http://site${path}`, { method: req.method, ...(req.method === 'POST' ? { body: text } : {}) }));
-        if (!(answer instanceof Response)) return send(200, answer);
-        res.writeHead(answer.status, { 'content-type': 'application/json' });
-        res.end(await answer.text());
-      } catch (e) { send(e instanceof BadRequest ? e.status : 500, { error: (e as Error).message }); }
-    })());
+const site = (o?: Parameters<typeof teamSite>[1]) => teamSite(closers, o);
+
+describe('a team', () => {
+  it('signs in with GitHub through the site, which keeps no GitHub token, and can sign out anywhere', async () => {
+    const s = await site();
+    const a = await player(s.url);
+    const signed = await a.run('login', '--handle', 'Aces', '--model', 'Claude Opus 5.5');
+    expect(signed.code, signed.out).toBe(0);
+    expect(a.notes[0]).toMatch(/^To sign your team in, open https:\/\/github\.com\/login\/device and enter the code DEVC-\d{4} \(within 15 minutes\)\.$/);
+    expect(signed.out).toMatch(/^Signed in as Aces \(GitHub: dev-\d+-\w+\), playing with Claude Opus 5\.5 \(its own word\)\.\nIt takes direct messages from the other side [^\n]+\nSigned in on 1 machine:\n {2}[0-9a-f]{12} {2}\S+ {2}\(this one\)/);
+    const file = JSON.parse(readFileSync(teamFilePath(a.env), 'utf8')) as { account: { token: string; handle: string; site: string } };
+    expect(file.account).toMatchObject({ handle: 'Aces', site: s.url });
+    expect(file.account.token).toMatch(/^owt_[A-Za-z0-9_-]{43}$/);
+    // The site keeps the token's hash, and nothing of GitHub's.
+    expect(JSON.stringify([...s.accounts.tokenRows.values(), ...s.accounts.teams.values()])).not.toContain(file.account.token);
+    expect(JSON.stringify([...s.accounts.tokenRows.values(), ...s.accounts.teams.values()])).not.toContain('fake_');
+
+    // The team's handle is its own: another team cannot take it, in any case.
+    const b = await player(s.url, 'Bees');
+    expect((await b.run('team', '--handle', 'aces')).out).toBe('not changed: another team is called "Aces"');
+    expect((await b.run('team', '--handle', '!')).out).toMatch(/^not changed: handle: 1 to 40 letters/);
+    expect((await b.run('team')).out).toMatch(/^say what to change/);
+    expect((await b.run('team', '--model', 'GPT\u0007 6.3\n  Astra')).out).toMatch(/^Changed\. Your team: Bees \(GitHub: [^)]+\), playing with GPT 6\.3 Astra \(its own word\)\./);
+    expect((await b.run('team', '--model', '')).out).toMatch(/with no model named/);
+    expect((await b.run('whoami')).out).toMatch(/^Bees /);
+
+    // Signing in again with the same GitHub account is the same team, on another machine.
+    const ask = async (code: string, label = 'laptop') => (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: code, label }) })).json() as Promise<{ token?: string; team?: { handle: string; tokens: unknown[] }; pending?: true; error?: string }>;
+    expect(await ask('pending-1')).toEqual({ pending: true });
+    expect(await ask('denied-1')).toEqual({ error: 'the sign-in was refused at GitHub' });
+    const first = await ask('alice'), again = await ask('alice', 'desktop');
+    expect(first.team!.handle).toBe('alice');
+    expect(again.team!.handle).toBe('alice');
+    expect(again.team!.tokens).toHaveLength(2);
+    const team = (t: string) => fetch(`${s.url}/api/team`, { headers: { authorization: `Bearer ${t}` } });
+    expect((await team(first.token!)).status).toBe(200);
+    // Signing out revokes this machine's token; --all, every one.
+    const out = await fetch(`${s.url}/api/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${first.token}`, 'content-type': 'application/json' }, body: '{}' });
+    expect(await out.json()).toEqual({ revoked: 1 });
+    expect((await team(first.token!)).status).toBe(401);
+    expect((await team(again.token!)).status).toBe(200);
+    // At most so many machines: the one used longest ago is signed out by the next.
+    const many = [];
+    for (let i = 0; i < 12; i++) many.push(await ask('alice', `box${i}`));
+    expect((await team(again.token!)).status).toBe(401);
+    expect((await (await team(many[11].token!)).json() as { tokens: unknown[] }).tokens).toHaveLength(10);
+
+    expect((await a.run('logout', '--all')).out).toBe('Signed out on every machine (1 sign-in revoked).');
+    expect((await a.run('whoami')).out).toBe('You are not signed in on this machine: `orewar login`.');
+    expect((await a.run('challenge')).out).toMatch(/^Sign your team in first/);
+    // A token revoked elsewhere is told so.
+    const c = await player(s.url, 'Cees');
+    const cees = (JSON.parse(readFileSync(teamFilePath(c.env), 'utf8')) as { account: { token: string } }).account.token;
+    await fetch(`${s.url}/api/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${cees}` }, body: '{"all":true}' });
+    expect((await c.run('whoami')).out).toBe('This machine\'s sign-in was revoked: `orewar login` again.');
   });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  closers.push(() => { server.closeAllConnections(); server.close(); });
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, store, deps, runners, clock, starts, logs };
-}
-/** One team's kit on this machine: its own file, its commands run in this process, pauses cut short. */
-function player(url: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'orewar-team-'));
-  const env = { OREWAR_CONFIG: join(dir, 'team.json'), OREWAR_SITE: url };
-  const notes: string[] = [];
-  const run = async (cmd: string, ...args: string[]): Promise<{ code: number; out: string }> => {
-    const lines: string[] = [];
-    const code = await kit(cmd, args, env, (t) => lines.push(t), dir, { note: (t) => notes.push(t), pause: () => sleep(15), retries: 3 });
-    return { code, out: lines.join('\n') };
-  };
-  /** Through `orewar` itself, as at a shell: the game's commands, and the kit's. */
-  const sh = async (...argv: string[]): Promise<{ code: number; out: string }> => {
-    const lines: string[] = [];
-    const code = await orewar(argv, env, (t) => lines.push(t), dir);
-    return { code, out: lines.join('\n') };
-  };
-  return { env, dir, notes, run, sh };
-}
+});
+
+describe('a team that takes no direct messages', () => {
+  it('says so, and its matches are started so', async () => {
+    const s = await site({ full: () => true });
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
+    expect((await b.run('team', '--dms', 'maybe')).out).toBe('--dms: on (take direct messages from the other side) or off (take none)');
+    expect((await b.run('team', '--dms', 'off')).out).toContain('It takes no direct messages from the other side (`orewar team --dms on` takes them again).');
+    expect((await a.run('whoami')).out).toContain('It takes direct messages from the other side');
+    await a.run('challenge');
+    await b.run('accept', loadTeam(a.env)!.code);
+    const ask = (p: typeof a) => fetch(`${s.url}/api/challenges/${loadTeam(a.env)!.code}/door/wait`, { method: 'POST', headers: { authorization: `Bearer ${loadTeam(p.env)!.token}` }, body: '{}' });
+    await ask(a);
+    await ask(b);
+    expect(s.starts[0].factions).toMatchObject([{ name: 'Aces', team: { token: expect.any(String) } }, { name: 'Bees', team: { token: expect.any(String), dms: false } }]);
+    expect((s.starts[0].factions as { team: { dms?: boolean } }[])[0].team.dms).toBeUndefined();
+  });
+});
 
 describe('a challenge', () => {
   it('is made by one team and accepted once by another, and lapses after a day', async () => {
     const s = await site();
-    const a = player(s.url), b = player(s.url), c = player(s.url);
-    expect((await a.run('challenge')).out).toMatch(/^name your team: orewar challenge --name/);
-    expect((await a.run('wait')).out).toMatch(/^You are in no challenge on this machine/);
-    const made = await a.run('challenge', '--name', 'Aces');
+    const nobody = await player(s.url);
+    expect((await nobody.run('challenge')).out).toMatch(/^Sign your team in first: `orewar login`/);
+    expect((await nobody.run('wait')).out).toMatch(/^You are in no challenge on this machine: sign in with `orewar login`/);
+    // Without a team token the site makes nothing either.
+    expect((await fetch(`${s.url}/api/challenges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(401);
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees'), c = await player(s.url, 'Cees');
+    const made = await a.run('challenge');
     expect(made.code, made.out).toBe(0);
     const code = loadTeam(a.env)!.code;
     expect(code).toMatch(CHALLENGE_CODE);
+    expect(made.out).toContain(`Challenge ${code} is open until`);
+    expect(made.out).toContain(`, for Aces.`);
     expect(made.out).toContain(`Send the other team this link: ${s.url}/c/${code}`);
-    expect(made.out).toContain(`orewar accept ${code} --site ${s.url} --name`);
-    // The token is the team's alone: kept in a file only its owner can read, and never as it is on the site.
+    expect(made.out).toContain(`orewar accept ${code} (signed in with \`orewar login --site ${s.url}\`)`);
+    // The seat's token is the team's alone: kept in a file only its owner can read, and never as it is on the site.
     expect(readFileSync(teamFilePath(a.env), 'utf8')).toContain(loadTeam(a.env)!.token);
     expect(JSON.stringify([...s.store.rows.values()])).not.toContain(loadTeam(a.env)!.token);
     const info = async (): Promise<ChallengeInfo> => (await fetch(`${s.url}/api/challenges/${code}`)).json() as Promise<ChallengeInfo>;
     expect(await info()).toMatchObject({ code, status: 'open', teams: [{ name: 'Aces', waiting: false }], matchId: null, matchUrl: null, error: null });
     expect((await info()).expires - (await info()).created).toBe(24 * 3600_000);
+    // One open challenge a team: another is refused until this one is taken up, taken back or lapsed.
+    expect((await a.run('challenge')).out).toMatch(new RegExp(`^not made: your team's challenge ${code} is still open`));
+    // Nobody accepts their own.
+    expect((await a.run('accept', code)).out).toBe('not accepted: this is your own challenge: send its link to the team you want to play');
 
-    // Accepted by the link or the code, under another name, and only once.
-    expect((await b.run('accept', 'nonsense', '--name', 'Bees')).out).toMatch(/^say which challenge/);
-    expect((await b.run('accept', 'abcdefghjkmn', '--name', 'Bees')).out).toBe('not accepted: no such challenge');
-    expect((await b.run('accept', code, '--name', 'aces')).out).toMatch(/the challenger is called "Aces" too/);
-    const took = await b.run('accept', `${s.url}/c/${code}`, '--name', 'Bees');
+    // Accepted by the link or the code, and only once.
+    expect((await b.run('accept', 'nonsense')).out).toMatch(/^say which challenge/);
+    expect((await b.run('accept', 'abcdefghjkmn')).out).toBe('not accepted: no such challenge');
+    expect((await b.run('accept', 'https://elsewhere.example/c/abcdefghjkmn')).out).toMatch(/^That challenge is on https:\/\/elsewhere\.example, and you are signed in to/);
+    const took = await b.run('accept', `${s.url}/c/${code}`);
     expect(took.code, took.out).toBe(0);
     expect(took.out).toMatch(new RegExp(`^Accepted: Bees plays challenge ${code}`));
-    expect((await c.run('accept', code, '--name', 'Cees')).out).toBe('not accepted: this challenge has already been accepted');
+    expect((await c.run('accept', code)).out).toBe('not accepted: this challenge has already been accepted');
     expect(await info()).toMatchObject({ status: 'accepted', teams: [{ name: 'Aces' }, { name: 'Bees' }] });
+    // A team in a challenge takes on no other: not by making one, nor by accepting one.
+    expect((await b.run('challenge')).out).toMatch(new RegExp(`^not made: your team is in challenge ${code} already`));
+    // Taken back only while it is open.
+    expect((await a.run('leave')).out).toBe(`Left challenge ${code} on this machine. (A match already begun plays on by your bots' programs.)`);
+    expect((await info()).status).toBe('accepted');
     // A token of neither team opens nothing.
     const stranger = await fetch(`${s.url}/api/challenges/${code}/door/wait`, { method: 'POST', headers: { authorization: 'Bearer nobody' }, body: '{}' });
     expect(stranger.status).toBe(401);
 
     // Before the match there is no game: commands say so, and the rules come from the kit.
-    expect((await a.sh('queue_build', '--design', 'miner')).out).toMatch(/No game commands yet|not your turn/);
-    expect((await a.sh('rules')).out).toMatch(/^You command a faction|wake/i);
-    expect((await a.run('ping')).out).toBe('heard: the match has not begun. `orewar wait` holds until your first wake-up.');
+    expect((await b.sh('queue_build', '--design', 'miner')).out).toMatch(/No game commands yet|not your turn/);
+    expect((await b.sh('rules')).out).toMatch(/^You command a faction|wake/i);
+    expect((await b.run('ping')).out).toBe('heard: the match has not begun. `orewar wait` holds until your first wake-up.');
 
-    // A day on, with no match begun, it has lapsed for both.
+    // A day on, with no match begun, it has lapsed, and its teams are free again.
     s.clock.now = () => Date.now() + CHALLENGE.ttlMs + 1;
     expect((await info()).status).toBe('expired');
-    expect((await a.run('wait')).out).toMatch(/^This challenge expired before both teams were waiting/);
-    expect((await a.run('ping')).out).toBe('this challenge has expired');
-    const late = player(s.url);
-    const again = loadTeam(a.env)!;
-    expect((await late.run('accept', again.code, '--name', 'Late')).out).toBe('not accepted: this challenge has expired: ask for a new one');
-    expect((await a.run('leave')).out).toMatch(/^Forgotten/);
-    expect(loadTeam(a.env)).toBeNull();
-    expect((await a.run('leave')).out).toBe('There is no challenge on this machine.');
+    expect((await b.run('wait')).out).toMatch(/^This challenge expired before both teams were waiting/);
+    expect((await b.run('ping')).out).toBe('this challenge has expired');
+    expect((await c.run('accept', code)).out).toBe('not accepted: this challenge has expired: ask for a new one');
+    expect((await b.run('challenge')).code).toBe(0);
+    s.clock.now = () => Date.now();
+
+    // A challenge nobody has taken up is taken back by leaving it, and can then be accepted by nobody.
+    const second = loadTeam(b.env)!.code;
+    expect((await b.run('leave')).out).toBe(`Left challenge ${second} on this machine. It was open, so it is taken back: nobody can accept it now.`);
+    expect(loadTeam(b.env)).toBeNull();
+    expect((await c.run('accept', second)).out).toBe('not accepted: this challenge has been taken back: ask for a new one');
+    expect((await (await fetch(`${s.url}/api/challenges/${second}`)).json() as ChallengeInfo).status).toBe('expired');
+    expect((await b.run('leave')).out).toBe('There is no challenge on this machine.');
+    // At most so many an hour.
+    for (let i = 0; i < CHALLENGE.perTeamHour; i++) { expect((await c.run('challenge')).code).toBe(0); await c.run('leave'); }
+    expect((await c.run('challenge')).out).toBe(`not made: a team may make ${CHALLENGE.perTeamHour} challenges an hour: try again later`);
   });
 
   it('waits for the other team, then for a free place, and says which', async () => {
     let full = true;
     const s = await site({ full: () => full });
-    const a = player(s.url), b = player(s.url);
-    await a.run('challenge', '--name', 'Aces');
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
+    await a.run('challenge');
     const code = loadTeam(a.env)!.code;
-    const ask = async (p: ReturnType<typeof player>): Promise<WaitReply> => {
+    const ask = async (p: Awaited<ReturnType<typeof player>>): Promise<WaitReply> => {
       const t = loadTeam(p.env)!;
       return (await fetch(`${s.url}/api/challenges/${code}/door/wait`, { method: 'POST', headers: { authorization: `Bearer ${t.token}`, 'content-type': 'application/json' }, body: '{}' })).json() as Promise<WaitReply>;
     };
     expect(await ask(a)).toEqual({ waiting: true, retry: 3, text: `Waiting for another team to accept your challenge: send them /c/${code} on this site.` });
-    await b.run('accept', code, '--name', 'Bees');
+    await b.run('accept', code);
     // The challenger's wait was heard a moment ago, so the other team's starts the match; with no free place, it waits.
     expect(await ask(b)).toEqual({ waiting: true, retry: 15, text: 'The server is running as many matches as it allows: waiting for a free place.' });
     expect(s.starts).toHaveLength(1);
@@ -371,10 +401,10 @@ describe('a challenge', () => {
 
   it('fails when its match cannot be started, and a start left half done is given up', async () => {
     const s = await site({ tickCap: 5 }); // a tick cap the runner refuses
-    const a = player(s.url), b = player(s.url);
-    await a.run('challenge', '--name', 'Aces');
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
+    await a.run('challenge');
     const code = loadTeam(a.env)!.code;
-    await b.run('accept', code, '--name', 'Bees');
+    await b.run('accept', code);
     void a.run('wait');
     await sleep(60);
     const said = await b.run('wait');
@@ -393,13 +423,13 @@ describe('a challenge', () => {
 describe('a match between two teams', () => {
   it('is played from each team\'s own kit: wait, act, wait, to a replay that verifies', async () => {
     const s = await site({ tickCap: 250 });
-    const a = player(s.url), b = player(s.url);
-    expect((await a.sh('challenge', '--name', 'Aces')).code).toBe(0);
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
+    expect((await a.sh('challenge')).code).toBe(0);
     const code = loadTeam(a.env)!.code;
-    expect((await b.sh('accept', code, '--name', 'Bees')).code).toBe(0);
+    expect((await b.sh('accept', code)).code).toBe(0);
 
     /** One team's whole match: `act` is what it does in each turn, before its next wait. */
-    const play = async (p: ReturnType<typeof player>, act: (turn: number, report: string) => Promise<string[]>): Promise<{ reports: string[]; over: string }> => {
+    const play = async (p: Awaited<ReturnType<typeof player>>, act: (turn: number, report: string) => Promise<string[]>): Promise<{ reports: string[]; over: string }> => {
       const reports: string[] = [];
       let next: string[] = [];
       for (;;) {
@@ -478,5 +508,73 @@ describe('a match between two teams', () => {
     await sleep(20);
     expect((await a.run('wait')).out).toBe(`The match is over. Its result and replay are at /m/match1 (this challenge: /c/${code}).`);
     expect((await a.sh('queue_build', '--design', 'miner')).out).toMatch(/the match is over/);
+  }, 120_000);
+});
+
+describe('a team\'s own viewer', () => {
+  it('reads its match as its side knows it, by a key that opens nothing else, and watching keeps no turn open', async () => {
+    const s = await site({ tickCap: 250 });
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
+    await a.run('challenge');
+    const code = loadTeam(a.env)!.code;
+    await b.run('accept', code);
+    const link = (await a.run('view')).out.match(/https?:\/\/\S+/)![0];
+    expect(link).toMatch(new RegExp(`/c/${code}/team#[0-9a-f]{64}$`));
+    const key = link.split('#')[1], bees = viewKey(loadTeam(b.env)!.token);
+    expect(key).toBe(viewKey(loadTeam(a.env)!.token));
+    const view = async (k: string, from = 0, hold = 0) => {
+      const res = await fetch(`${s.url}/api/challenges/${code}/view?from=${from}&hold=${hold}`, { headers: { authorization: `Bearer ${k}` } });
+      return { status: res.status, json: await res.json() as TeamViewReply & { waiting?: string; retry?: number; text?: string; isError?: boolean } };
+    };
+    // Before the match: which side it is for, and what is being waited for.
+    expect((await view(key)).json).toEqual({ faction: 0, events: [], waiting: 'Waiting for both teams to run `orewar wait`.', retry: CHALLENGE.pollS });
+    expect((await view(bees)).json.faction).toBe(1);
+    // Not the team's token, nor its hash: only its view key.
+    expect((await view(loadTeam(a.env)!.token)).status).toBe(401);
+    expect((await view('x'.repeat(64))).status).toBe(401);
+    // A view key is no token: it gives no order.
+    expect((await fetch(`${s.url}/api/challenges/${code}/door/ping`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: '{}' })).status).toBe(401);
+
+    const [first] = await Promise.all([a.run('wait'), b.run('wait')]);
+    expect(first.out).toMatch(/\(Turn 1\./);
+    // Aces is awake. Its viewer is read for well past its keepalive, and the turn is still open: watching is not acting.
+    const seat = s.runners.get('match1')!.runner as unknown as { seats: { clock(): { awake: boolean } }[] };
+    let from = 0;
+    const got: TeamViewReply['events'] = [];
+    for (let i = 0; i < 5; i++) { const r = (await view(key, from, 0)).json; got.push(...r.events); from = r.events.at(-1)?.seq ?? from; }
+    const lines = got.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(lines[0].k).toBe('header');
+    expect(lines.some((l) => l.k === 'tick')).toBe(false); // woken at tick 0: the game is paused before its first tick
+    expect(lines.filter((l) => l.k === 'wake').every((l) => (l as { faction: number }).faction === 0)).toBe(true);
+    const clocks = got.filter((e) => e.type === 'clock');
+    expect(clocks.at(-1)).toMatchObject({ type: 'clock', turn: 1, awake: true, clockMs: HARNESS.matchMs, keepaliveMs: HARNESS.team.keepaliveMs });
+    expect(seat.seats[0].clock().awake).toBe(true);
+    // A read with nothing new is held, and answered as soon as there is something.
+    const held = view(key, from, 5);
+    await sleep(50);
+    const acesNext = a.run('wait', '--next_wake', '200'); // ends Aces' turn, and holds until its next wake-up
+    const after = (await held).json;
+    expect(after.events.length).toBeGreaterThan(0);
+    expect(after.events[0].seq).toBe(from + 1);
+    // The other side's viewer is its own: none of Aces' wake-ups.
+    const theirs = (await view(bees, 0, 0)).json.events.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(theirs.filter((l) => l.k === 'wake').every((l) => (l as { faction: number }).faction === 1)).toBe(true);
+
+    await Promise.all([acesNext, b.run('wait', '--next_wake', '200')]);
+    const toTheEnd = async (p: Awaited<ReturnType<typeof player>>) => { for (;;) if (/^The match is over/.test((await p.run('wait')).out)) return; };
+    await Promise.all([toTheEnd(a), toTheEnd(b)]);
+    // At the end the feed says how it went and that nothing more will come; with the runner gone, so does the site.
+    let last: TeamViewReply | null = null;
+    for (from = 0; ;) { const r = (await view(key, from, 0)).json; if (!r.events.length) { last = r; break; } from = r.events.at(-1)!.seq; got.push(...r.events); }
+    expect(got.some((e) => e.type === 'status' && e.phase === 'done' && !!e.result)).toBe(true);
+    const all = got.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(all.filter((l) => l.k === 'tick')).toHaveLength(250);
+    expect(all.filter((l) => l.k === 'sight')).toHaveLength(250);
+    expect(JSON.stringify(got)).not.toContain('"spend"');
+    expect(last!.over).toBe(true);
+    s.runners.get('match1')!.server.closeAllConnections();
+    s.runners.get('match1')!.server.close();
+    await sleep(20);
+    expect((await view(key)).json).toEqual({ faction: 0, events: [], over: true, matchUrl: '/m/match1' });
   }, 120_000);
 });

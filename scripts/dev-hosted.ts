@@ -22,14 +22,17 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spendsCredits } from '../cloud/src/admin';
 import { memoryChallenges, type StartedMatch } from '../cloud/src/challenge';
-import { challengesApi } from '../cloud/src/challenges';
+import { challengesApi, depsOf, type ChallengeHost } from '../cloud/src/challenges';
+import { lobbyApi, memoryLobby } from '../cloud/src/lobby';
+import { ladderApi, ladderOf, rankedResult, type LadderSource } from '../cloud/src/ladder';
+import { accountsApi, fakeGitHub, memoryAccounts, type GitHub } from '../cloud/src/accounts';
 import { teamMatch } from '../cloud/src/team-match';
 import { starterSetup } from '../src/harness/repo';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, movedTo, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { CHALLENGES_PATH } from '../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../src/server/api';
 import type { MatchRequest } from '../src/server/protocol';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type AgentsPage, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
@@ -58,6 +61,8 @@ export interface HostedOptions {
   keepLinesEvents?: number;
   /** Milliseconds after a match ends before its events are dropped and `/live` answers 410. Default: 10 minutes. */
   liveTailMs?: number;
+  /** The GitHub teams sign in with. Default: the stand-in's own (cloud/src/accounts.ts fakeGitHub). */
+  github?: GitHub;
   /** The tick cap of a challenge's match, for a test that wants a short one. Default: the game's. */
   challengeTickCap?: number;
   log?: (line: string) => void;
@@ -126,6 +131,19 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const series = new Map<string, { info: SeriesInfo; file: SeriesFile }>();
   /** Challenges between teams, as the Worker keeps them in D1. */
   const challenges = memoryChallenges();
+  /** Teams and their tokens, as the Worker keeps them in D1; signed in through a GitHub of the stand-in's own
+   *  (every sign-in approved at once, as a new account each time) unless one is given. */
+  const accounts = memoryAccounts(), github = o.github ?? fakeGitHub();
+  /** The lobby's queue, and the ladder read from the ranked challenges' finished matches. */
+  const lobby = memoryLobby();
+  const ladderSource: LadderSource = {
+    results: async () => [...challenges.rows.values()].filter((c) => c.ranked && c.matchId && c.teams[0] && c.teams[1]).flatMap((c) => {
+      const m = matches.get(c.matchId!);
+      return m && m.info.status === 'done' && m.info.finished && !m.info.void ? rankedResult(m.info.id, m.info.finished, [c.teams[0]!, c.teams[1]!], m.info.factions) : [];
+    }).sort((a, b) => a.finished - b.finished),
+    teams: async (ids) => (await Promise.all(ids.map((id) => accounts.team(id)))).filter((t) => t !== null),
+    queued: async () => [...lobby.rows.values()].filter((r) => r.code === null).length,
+  };
   mkdirSync(outDir, { recursive: true });
 
   const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -336,7 +354,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const HIDDEN = 'this match is between two teams, and is hidden until it ends: either could see the other from here';
   const infoOf = (m: Match): MatchInfo => (hidden(m) ? { ...m.info, replayUrl: null, hidden: true } : m.info);
 
-  /** The challenge API, as the Worker's (cloud/src/challenges.ts), with its rows in memory and no rate limit. */
+  /** The challenge and sign-in APIs, as the Worker's (cloud/src/challenges.ts, cloud/src/accounts.ts), with their rows
+   *  in memory and no rate limit. */
   async function challengeApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -344,15 +363,22 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     res.on('close', () => { if (!res.writableEnded) gone.abort(); });
     const headers = new Headers();
     for (const k of ['authorization', 'content-type']) if (typeof req.headers[k] === 'string') headers.set(k, req.headers[k] as string);
-    const asked = new Request(`http://local${path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
+    const asked = new Request(`http://local${req.url ?? path}`, { method: req.method, headers, ...(req.method === 'POST' ? { body: Buffer.concat(chunks) } : {}), signal: gone.signal });
     let answer: Response;
     try {
-      answer = await challengesApi(asked, { CHALLENGES: 'open' }, path, {
-        store: challenges, maxBodyBytes: limits.maxBodyBytes, limited: async () => null,
+      const host: ChallengeHost = {
+        store: challenges, accounts, maxBodyBytes: limits.maxBodyBytes, limited: async () => null,
         start: (factions, map) => begin({ map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, ...(o.challengeTickCap ? { rules: { tickCap: o.challengeTickCap } } : {}) }, false),
         door: (id, onward) => { const m = matches.get(id); if (!m || isOver(m)) throw new Error('no runner'); return m.target.fetch(onward); },
         match: async (id) => { const m = matches.get(id); return m ? { over: isOver(m), failed: m.info.status === 'failed', error: m.info.error } : null; },
-      });
+      };
+      answer = path.startsWith(CHALLENGES_PATH) ? await challengesApi(asked, { CHALLENGES: 'open' }, path, host)
+        : path.startsWith(LOBBY_PATH) ? await lobbyApi(asked, path, {
+          store: lobby, challenges: depsOf(host), accounts, maxBodyBytes: limits.maxBodyBytes, now: () => Date.now(),
+          ladder: async () => { const r = await ladderSource.results(); return ladderOf(r, await ladderSource.teams([...new Set(r.flatMap((x) => x.teams))])); },
+        })
+        : path === LADDER_PATH || path.startsWith('/api/teams/') ? await ladderApi(asked, path, ladderSource, accounts)
+        : await accountsApi(asked, path, { store: accounts, github, maxBodyBytes: limits.maxBodyBytes, limited: async () => null, now: () => Date.now() });
     } catch (e) {
       if (e instanceof BadRequest) return fail(res, e.status, e.message);
       throw e;
@@ -447,13 +473,23 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? 'GET';
     if (path === '/api/ratings' && method === 'GET') return json(res, 200, ratingsPage(ratings()));
+    // A report of a match's text: taken, and only logged here (the Worker keeps it for the admin: cloud/src/listing.ts).
+    const reported = /^\/api\/matches\/([^/]+)\/report$/.exec(path);
+    if (reported && method === 'POST') {
+      if (!matches.has(reported[1])) return fail(res, 404, 'no such match');
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      log(`report of match ${reported[1]}: ${Buffer.concat(chunks).toString('utf8').slice(0, 600)}`);
+      return json(res, 201, { reported: reported[1] });
+    }
     if (path === '/api/ratings/model' && method === 'GET') {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
       const cut = new Set([...matches.values()].filter((m) => m.info.status === 'done' && !!m.info.commentary?.shotsUrl).map((m) => m.info.id));
       return found ? json(res, 200, { ...found, commentated: found.matches.map((c) => c.match).filter((id) => cut.has(id)) }) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
-    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) return challengeApi(req, res, path);
+    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`) || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH
+      || path === LOBBY_PATH || path === LOBBY_WAIT_PATH || path === LOBBY_LEAVE_PATH || path === LADDER_PATH || path.startsWith('/api/teams/')) return challengeApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });

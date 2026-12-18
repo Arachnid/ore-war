@@ -552,3 +552,11 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .tcard .stake { margin: 0; padding: 9px 12px; font-size: 14px; border-top: 1px solid var(--edge); background: #fff8e0; }
 .tcard header + .stake { border-top: 0; }
 .tcard .foot { display: block; padding: 8px 12px; border-top: 1px solid var(--edge); font: 13px var(--mono); }
+
+/* The team ladder (ladder.html): room above each section below the table. */
+#ladder > section, #team > section { margin-top: 36px; }
+
+/* Reporting a team match's text (match.ts reportControl). */
+.report-text .linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--dim); text-decoration: underline; cursor: pointer; }
+.report-form { display: inline-flex; gap: 8px; align-items: center; }
+.report-form input { font: inherit; padding: 6px 8px; min-width: 16em; }

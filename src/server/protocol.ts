@@ -17,7 +17,9 @@ export type AdapterName = 'gateway' | 'scripted' | 'devbox' | 'team';
 export const TEAM = 'team';
 /** A team's faction: the token its `orewar` commands reach the door with, as the hosted app passes them on (a hash
  *  of the team's own token, which never comes here). Filled in by the hosted app, never by a caller. */
-export interface TeamRef { token: string }
+/** A team faction: the token its `orewar` commands carry (the hash of its seat's, as the hosted app keeps it), and
+ *  `dms: false` when it takes no direct messages from the other side (`orewar team --dms off`). */
+export interface TeamRef { token: string; dms?: false }
 /** Where a dev-box faction's harness is, the token its `orewar` commands carry, and its setup (read from the
  *  player's repository at the commit it starts from). Filled in by the hosted app, never by a caller. */
 export interface DevBoxRef {

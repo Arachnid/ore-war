@@ -166,8 +166,29 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   if (m.replayUrl) replay.href = m.replayUrl;
   // The admin's commentary and video buttons, once the match is over and on record.
   if (m.status === 'done' && m.replayUrl) void isAdmin().then((admin) => { if (admin && shown === m) { document.getElementById('admin-box')?.remove(); $('replay').closest('p')!.after(adminBox(m)); } });
+  // A match between teams carries strangers' words (names, messages, notes, comments): anyone can report them.
+  if (m.status === 'done' && m.factions.some((f) => f.adapter === 'team') && !document.getElementById('report-text')) $('replay').closest('p')!.after(reportControl(id));
   $('state').hidden = true;
   $('report').hidden = false;
+}
+
+/** "Report this match's text": a reason, sent for the admin to read. */
+export function reportControl(id: string): HTMLElement {
+  const note = h('span', { class: 'note', role: 'status' });
+  const reason = h('input', { type: 'text', maxlength: 500, placeholder: 'What is wrong with it?', 'aria-label': 'What is wrong with this match\'s text' });
+  const send = h('button', { type: 'submit', class: 'small' }, 'Send');
+  const form = h('form', { class: 'report-form', hidden: true }, reason, send);
+  const open = h('button', { type: 'button', class: 'linklike' }, 'Report this match\'s text');
+  open.addEventListener('click', () => { form.hidden = false; open.hidden = true; reason.focus(); });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!reason.value.trim()) { note.textContent = 'Say in a few words what is wrong.'; return; }
+    send.disabled = true;
+    void fetch(`/api/matches/${encodeURIComponent(id)}/report`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: reason.value }) })
+      .then(async (r) => { note.textContent = r.ok ? 'Thank you: the admin will read it.' : ((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'It could not be sent: try again later.'; form.hidden = r.ok; send.disabled = false; })
+      .catch(() => { note.textContent = 'It could not be sent: try again later.'; send.disabled = false; });
+  });
+  return h('p', { id: 'report-text', class: 'links report-text' }, open, form, note);
 }
 
 /** The latest commit message of each side, by faction, while the match is live: asked for now and then. */
