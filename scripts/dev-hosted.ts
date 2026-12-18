@@ -460,6 +460,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     // No tournaments on the local stand-in: the Worker plays them (cloud/src/tournaments.ts).
     if (path === '/api/tournaments' && method === 'GET') return json(res, 200, { tournaments: [], series: [] });
     if (path === '/api/tournaments/model' && method === 'GET') return json(res, 200, { tournaments: [], labels: {} });
+    if (path === '/api/tournaments/match' && method === 'GET') return json(res, 200, { entry: null, labels: {} });
     // No gateway here, as on a Worker with no gateway token: no cap to read.
     // No Cloudflare Access here: every admin call is let through, so the visitor is the admin.
     if (path === '/api/admin/me' && method === 'GET') return json(res, 200, { admin: true });

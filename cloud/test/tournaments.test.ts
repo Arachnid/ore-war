@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EarlierPage, Fixture, FixturesPage, ModelTournamentsPage, TournamentView, TournamentsPage } from '../../src/server/api';
+import type { EarlierPage, Fixture, FixturesPage, MatchTournamentPage, ModelTournamentsPage, TournamentView, TournamentsPage } from '../../src/server/api';
 import { monthOf, tournamentName } from '../../src/server/tournament';
 import type { Env } from '../src/env';
 import { runTournaments, tournamentContextOf } from '../src/tournaments';
@@ -136,12 +136,14 @@ describe('playing one', () => {
     const [second] = await queued();
     const g2 = (await view(t)).games.find((g) => g.status === 'scheduled')!;
     // A void match is played again with the same pairing.
-    await played(second, await finished(g2.a, g2.b!, null, { void_reason: 'Void: provider outage.' }));
+    const voided = await finished(g2.a, g2.b!, null, { void_reason: 'Void: provider outage.' });
+    await played(second, voided);
     await runTournaments(ENV, now + 3 * MIN);
     after = await view(t);
     expect(after.games.filter((g) => g.a === g2.a && g.b === g2.b).map((g) => [g.status, g.note])).toEqual([['void', 'Void: provider outage.'], ['scheduled', 'Replay of a void match']]);
     const [replay] = await queued();
-    await played(replay, await finished(g2.a, g2.b!, g2.b));
+    const again = await finished(g2.a, g2.b!, g2.b);
+    await played(replay, again);
     await runTournaments(ENV, now + 4 * MIN);
     after = await view(t);
     const final = after.games.find((g) => g.stage === 'playoff')!;
@@ -165,6 +167,15 @@ describe('playing one', () => {
     expect(after.places.find((p) => p.model === final.b)).toEqual({ model: final.b, place: 1, shared: false });
     const mine = (await (await get(`/api/tournaments/model?name=${encodeURIComponent(final.b!)}`)).json()) as ModelTournamentsPage;
     expect(mine.tournaments).toEqual([expect.objectContaining({ place: 1, shared: false, playoff: [{ label: 'Final', opponent: final.a, won: true }], withdrawn: false, games: expect.arrayContaining([{ matchId: expect.any(String), label: 'Final' }]) })]);
+    // Each match's page is told which game it played.
+    const entryOf = async (id: string) => ((await (await get(`/api/tournaments/match?id=${id}`)).json()) as MatchTournamentPage);
+    const ended = await entryOf(fm);
+    expect(ended.entry).toMatchObject({ tournament: { name: t.name, path: t.path }, stage: 'playoff', label: 'Final', status: 'done', stakes: null, replay: null });
+    expect(ended.entry!.sides.map((x) => [x.model, x.champion, x.out])).toEqual([[final.a, false, true], [final.b, true, false]]);
+    expect(ended.labels[final.a]).toEqual(expect.any(String));
+    expect((await entryOf(voided)).entry).toMatchObject({ status: 'void', sides: [], replay: { matchId: again, winner: g2.b, decided: true } });
+    expect(await entryOf('nosuchmatch00000')).toEqual({ entry: null, labels: {} });
+    expect(await entryOf('not-an-id')).toEqual({ entry: null, labels: {} });
   });
 
   it('starts nothing before its time, while paused, or outside the window', async () => {
