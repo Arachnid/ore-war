@@ -10,6 +10,7 @@
 // Nothing from Workers or Node is used here, so the Worker (rows in D1: account-store.ts) and its stand-in
 // (scripts/dev-hosted.ts, rows in memory, a GitHub of its own) run the same rules.
 import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, TEAM_HANDLE, TEAM_PATH, type ApiError, type DeviceStart, type TeamAccount, type TokenReply } from '../../src/server/api';
+import type { Moderate } from './moderation';
 import { BadRequest, readLimitedJson } from './validate';
 
 export const ACCOUNT = {
@@ -28,6 +29,8 @@ export interface TeamRow {
   /** When the GitHub account was made: how old an account is, for the ladder's checks. */
   githubCreated: number;
   handle: string; model: string | null; created: number;
+  /** Whether it takes direct messages from the other side in its matches. */
+  dms: boolean;
 }
 export interface TokenRow { hash: string; team: string; label: string; created: number; used: number; revoked: number | null }
 
@@ -39,7 +42,7 @@ export interface AccountStore {
   /** Adds a team; false if its handle is taken (by any case of it). */
   insertTeam(row: TeamRow): Promise<boolean>;
   /** Changes a team; false if the new handle is taken. */
-  updateTeam(id: string, set: { handle?: string; model?: string | null; githubLogin?: string }): Promise<boolean>;
+  updateTeam(id: string, set: { handle?: string; model?: string | null; githubLogin?: string; dms?: boolean }): Promise<boolean>;
   insertToken(row: TokenRow): Promise<void>;
   token(hash: string): Promise<TokenRow | null>;
   /** A team's tokens that are not revoked, the one used most recently first. */
@@ -151,23 +154,26 @@ export const SIGN_IN = 'sign your team in first: `orewar login` (with GitHub)';
 export async function accountOf(store: AccountStore, team: TeamRow, current: string): Promise<TeamAccount> {
   const tokens = await store.tokens(team.id);
   return {
-    handle: team.handle, model: team.model, github: team.githubLogin, created: team.created,
+    handle: team.handle, model: team.model, github: team.githubLogin, created: team.created, dms: team.dms,
     tokens: tokens.map((t) => ({ id: t.hash.slice(0, 12), label: t.label, created: t.created, used: t.used, current: t.hash === current })),
   };
 }
 
 /** The team for a GitHub account that has just signed in: its own, or a new one named after the login (with a number
  *  after it when another team has taken that name). */
-async function teamFor(store: AccountStore, user: { id: number; login: string; created_at: string }, now: number): Promise<TeamRow> {
+async function teamFor(store: AccountStore, user: { id: number; login: string; created_at: string }, now: number, moderate: Moderate | null): Promise<TeamRow> {
   const had = await store.teamByGithub(user.id);
   if (had) {
     if (had.githubLogin !== user.login) { await store.updateTeam(had.id, { githubLogin: user.login }); return { ...had, githubLogin: user.login }; }
     return had;
   }
-  const base = TEAM_HANDLE.test(user.login) ? user.login.slice(0, 36) : 'team';
+  // A login moderation refuses is no public name: the team starts as "team" and can choose one. One that could not be
+  // read is let through (signing in must not wait on the model); the handle is checked again when it is changed.
+  const fit = !moderate || (await moderate([user.login]).catch(() => ({ ok: true }))).ok;
+  const base = fit && TEAM_HANDLE.test(user.login) ? user.login.slice(0, 36) : 'team';
   const created = Date.parse(user.created_at);
   for (let n = 1; n < 50; n++) {
-    const row: TeamRow = { id: newId(), githubId: user.id, githubLogin: user.login, githubCreated: Number.isFinite(created) ? created : now, handle: n === 1 ? base : `${base}-${n}`, model: null, created: now };
+    const row: TeamRow = { id: newId(), githubId: user.id, githubLogin: user.login, githubCreated: Number.isFinite(created) ? created : now, handle: n === 1 && base !== 'team' ? base : `${base}-${base === 'team' ? newId().slice(0, 6) : n}`, model: null, created: now, dms: true };
     if (await store.insertTeam(row)) return row;
     const raced = await store.teamByGithub(user.id);
     if (raced) return raced;
@@ -183,6 +189,8 @@ export interface AccountHost {
   limited(): Promise<Response | null>;
   maxBodyBytes: number;
   now(): number;
+  /** Reads a handle and a model before they are saved (moderation.ts); absent where there is no moderation model. */
+  moderate?: Moderate | null;
 }
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -218,7 +226,7 @@ export async function accountsApi(request: Request, path: string, host: AccountH
       let user;
       try { user = await host.github.user(got.access_token); } catch (e) { return fail(502, (e as Error).message); }
       // GitHub's token has done its one job: it is not kept.
-      const now = host.now(), team = await teamFor(store, user, now);
+      const now = host.now(), team = await teamFor(store, user, now, host.moderate ?? null);
       const token = newToken('owt_'), hash = await sha256Hex(token);
       const live = await store.tokens(team.id);
       if (live.length >= ACCOUNT.maxTokens) await store.revoke(team.id, live.slice(ACCOUNT.maxTokens - 1).map((t) => t.hash), now);
@@ -245,10 +253,20 @@ export async function accountsApi(request: Request, path: string, host: AccountH
       if (method === 'GET') return json(await accountOf(store, who.team, who.hash));
       if (method !== 'POST') return fail(405, 'use GET or POST', { allow: 'GET, POST' });
       const body = await readLimitedJson(request, host.maxBodyBytes);
-      const set: { handle?: string; model?: string | null } = {};
+      const set: { handle?: string; model?: string | null; dms?: boolean } = {};
       if (field(body, 'handle') !== undefined) set.handle = handleOf(field(body, 'handle'));
       if (field(body, 'model') !== undefined) set.model = modelOf(field(body, 'model'));
-      if (!Object.keys(set).length) throw new BadRequest('nothing to change: send a handle, a model, or both');
+      if (field(body, 'dms') !== undefined) {
+        if (typeof field(body, 'dms') !== 'boolean') throw new BadRequest('dms: true to take direct messages from the other side in your matches, false to take none');
+        set.dms = field(body, 'dms') as boolean;
+      }
+      if (!Object.keys(set).length) throw new BadRequest('nothing to change: send a handle, a model, dms, or several');
+      const words = [set.handle, set.model].filter((t): t is string => !!t);
+      if (words.length && host.moderate) {
+        let v;
+        try { v = await host.moderate(words); } catch { return fail(503, 'your team\'s name could not be checked just now: try again in a moment'); }
+        if (!v.ok) return fail(400, `that ${set.handle !== undefined && set.model ? 'handle or model' : set.handle !== undefined ? 'handle' : 'model'} is not one the site will show (${v.why ?? 'refused by moderation'}): choose another`);
+      }
       if (set.handle !== undefined && set.handle.toLowerCase() !== who.team.handle.toLowerCase()) {
         const other = await store.teamByHandle(set.handle);
         if (other && other.id !== who.team.id) return fail(409, `another team is called "${other.handle}"`);

@@ -1,9 +1,9 @@
 // Teams and their tokens in D1 (migrations/0020_teams.sql): the Worker's store for cloud/src/accounts.ts.
 import type { AccountStore, TeamRow, TokenRow } from './accounts';
 
-interface StoredTeam { id: string; github_id: number; github_login: string; github_created: number; handle: string; model: string | null; created: number }
+interface StoredTeam { id: string; github_id: number; github_login: string; github_created: number; handle: string; model: string | null; created: number; dms: number }
 interface StoredToken { hash: string; team: string; label: string; created: number; used: number; revoked: number | null }
-const teamOf = (r: StoredTeam): TeamRow => ({ id: r.id, githubId: r.github_id, githubLogin: r.github_login, githubCreated: r.github_created, handle: r.handle, model: r.model, created: r.created });
+const teamOf = (r: StoredTeam): TeamRow => ({ id: r.id, githubId: r.github_id, githubLogin: r.github_login, githubCreated: r.github_created, handle: r.handle, model: r.model, created: r.created, dms: r.dms !== 0 });
 const tokenOf = (r: StoredToken): TokenRow => ({ hash: r.hash, team: r.team, label: r.label, created: r.created, used: r.used, revoked: r.revoked });
 /** A write refused by a UNIQUE column (a handle or GitHub account another team has). */
 const taken = (e: unknown): boolean => /UNIQUE constraint failed/i.test(String((e as Error)?.message ?? e));
@@ -26,6 +26,7 @@ export function d1Accounts(db: D1Database): AccountStore {
       if (set.handle !== undefined) { cols.push('handle = ?', 'handle_key = ?'); values.push(set.handle, set.handle.toLowerCase()); }
       if (set.model !== undefined) { cols.push('model = ?'); values.push(set.model); }
       if (set.githubLogin !== undefined) { cols.push('github_login = ?'); values.push(set.githubLogin); }
+      if (set.dms !== undefined) { cols.push('dms = ?'); values.push(set.dms ? 1 : 0); }
       if (!cols.length) return true;
       try { return (await db.prepare(`UPDATE teams SET ${cols.join(', ')} WHERE id = ?`).bind(...values, id).run()).meta.changes === 1; }
       catch (e) { if (taken(e)) return false; throw e; }

@@ -26,6 +26,8 @@ export interface MatchLink {
   oneShot?: boolean;
   /** simulate_match is offered in this match too (a dev-box faction): the same runs as a prep session, for the whole match. */
   simulate?: boolean;
+  /** Whether a faction takes no direct messages (a team that switched them off). */
+  deaf?: (faction: number) => boolean;
 }
 /** What simulate_match plays on. Map left out: a random two-faction map drawn from the game's seed, as matches are
  *  played on (practiceMapFor). Rules left out: the standard rules. */
@@ -792,7 +794,12 @@ export class ToolExecutor {
           if (!Number.isInteger(to) || !fs[to]) return err(`no such faction. Factions: ${fs.map((f, i) => `${i} ${f.name}`).join(', ')}`);
           if (to === faction) return err('that is you');
           if (typeof a.text !== 'string' || !a.text) return err('text must be a non-empty string');
-          this.dms.push({ to, text: a.text.slice(0, HARNESS.dmChars) });
+          if (this.link!.deaf?.(to)) return err(`${fs[to].name} takes no direct messages: nothing was sent`);
+          // Control characters (an escape that recolours a terminal, a right-to-left override) are no part of a message.
+          // eslint-disable-next-line no-control-regex
+          const text = a.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, HARNESS.dmChars);
+          if (!text.trim()) return err('text must have something in it besides control characters');
+          this.dms.push({ to, text });
           return ok(`message to ${fs[to].name} will arrive at their next wake-up`);
         },
       },

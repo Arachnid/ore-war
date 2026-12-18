@@ -161,7 +161,7 @@ async function pair(host: LobbyHost, team: TeamRow, me: QueueRow): Promise<Lobby
     await deps.store.insert({
       code, created: now, expires: now + LOBBY.readyMs, status: 'accepted', changed: now, ranked: true,
       names: [rows[0][0].handle, rows[1][0].handle.toLowerCase() === rows[0][0].handle.toLowerCase() ? `${rows[1][0].handle} (2)` : rows[1][0].handle],
-      hashes: [rows[0][1].seat, rows[1][1].seat], heard: [0, 0], teams: [rows[0][0].id, rows[1][0].id], matchId: null, error: null,
+      hashes: [rows[0][1].seat, rows[1][1].seat], heard: [0, 0], teams: [rows[0][0].id, rows[1][0].id], quiet: [!rows[0][0].dms, !rows[1][0].dms], matchId: null, error: null,
     });
     await store.remove(me.team);
     return { code, opponent: them.handle, expires: now + LOBBY.readyMs, text: pairedText(them.handle, code) };

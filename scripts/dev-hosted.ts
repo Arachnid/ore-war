@@ -473,6 +473,15 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? 'GET';
     if (path === '/api/ratings' && method === 'GET') return json(res, 200, ratingsPage(ratings()));
+    // A report of a match's text: taken, and only logged here (the Worker keeps it for the admin: cloud/src/listing.ts).
+    const reported = /^\/api\/matches\/([^/]+)\/report$/.exec(path);
+    if (reported && method === 'POST') {
+      if (!matches.has(reported[1])) return fail(res, 404, 'no such match');
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      log(`report of match ${reported[1]}: ${Buffer.concat(chunks).toString('utf8').slice(0, 600)}`);
+      return json(res, 201, { reported: reported[1] });
+    }
     if (path === '/api/ratings/model' && method === 'GET') {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
       const cut = new Set([...matches.values()].filter((m) => m.info.status === 'done' && !!m.info.commentary?.shotsUrl).map((m) => m.info.id));

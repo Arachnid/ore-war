@@ -555,3 +555,8 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 
 /* The team ladder (ladder.html): room above each section below the table. */
 #ladder > section, #team > section { margin-top: 36px; }
+
+/* Reporting a team match's text (match.ts reportControl). */
+.report-text .linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--dim); text-decoration: underline; cursor: pointer; }
+.report-form { display: inline-flex; gap: 8px; align-items: center; }
+.report-form input { font: inherit; padding: 6px 8px; min-width: 16em; }

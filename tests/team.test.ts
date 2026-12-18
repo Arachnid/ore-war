@@ -234,7 +234,7 @@ describe('a team', () => {
     const signed = await a.run('login', '--handle', 'Aces', '--model', 'Claude Opus 5.5');
     expect(signed.code, signed.out).toBe(0);
     expect(a.notes[0]).toMatch(/^To sign your team in, open https:\/\/github\.com\/login\/device and enter the code DEVC-\d{4} \(within 15 minutes\)\.$/);
-    expect(signed.out).toMatch(/^Signed in as Aces \(GitHub: dev-\d+-\w+\), playing with Claude Opus 5\.5 \(its own word\)\.\nSigned in on 1 machine:\n {2}[0-9a-f]{12} {2}\S+ {2}\(this one\)/);
+    expect(signed.out).toMatch(/^Signed in as Aces \(GitHub: dev-\d+-\w+\), playing with Claude Opus 5\.5 \(its own word\)\.\nIt takes direct messages from the other side [^\n]+\nSigned in on 1 machine:\n {2}[0-9a-f]{12} {2}\S+ {2}\(this one\)/);
     const file = JSON.parse(readFileSync(teamFilePath(a.env), 'utf8')) as { account: { token: string; handle: string; site: string } };
     expect(file.account).toMatchObject({ handle: 'Aces', site: s.url });
     expect(file.account.token).toMatch(/^owt_[A-Za-z0-9_-]{43}$/);
@@ -280,6 +280,23 @@ describe('a team', () => {
     const cees = (JSON.parse(readFileSync(teamFilePath(c.env), 'utf8')) as { account: { token: string } }).account.token;
     await fetch(`${s.url}/api/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${cees}` }, body: '{"all":true}' });
     expect((await c.run('whoami')).out).toBe('This machine\'s sign-in was revoked: `orewar login` again.');
+  });
+});
+
+describe('a team that takes no direct messages', () => {
+  it('says so, and its matches are started so', async () => {
+    const s = await site({ full: () => true });
+    const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
+    expect((await b.run('team', '--dms', 'maybe')).out).toBe('--dms: on (take direct messages from the other side) or off (take none)');
+    expect((await b.run('team', '--dms', 'off')).out).toContain('It takes no direct messages from the other side (`orewar team --dms on` takes them again).');
+    expect((await a.run('whoami')).out).toContain('It takes direct messages from the other side');
+    await a.run('challenge');
+    await b.run('accept', loadTeam(a.env)!.code);
+    const ask = (p: typeof a) => fetch(`${s.url}/api/challenges/${loadTeam(a.env)!.code}/door/wait`, { method: 'POST', headers: { authorization: `Bearer ${loadTeam(p.env)!.token}` }, body: '{}' });
+    await ask(a);
+    await ask(b);
+    expect(s.starts[0].factions).toMatchObject([{ name: 'Aces', team: { token: expect.any(String) } }, { name: 'Bees', team: { token: expect.any(String), dms: false } }]);
+    expect((s.starts[0].factions as { team: { dms?: boolean } }[])[0].team.dms).toBeUndefined();
   });
 });
 

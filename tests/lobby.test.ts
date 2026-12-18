@@ -101,7 +101,7 @@ describe('the lobby', () => {
     const a = await player(s.url, 'Aces'), b = await player(s.url, 'Bees');
     expect((await fetch(`${s.url}/api/lobby`, { method: 'POST', headers: { authorization: `Bearer ${tokenOf(a)}`, 'content-type': 'application/json' }, body: '{"seat":"nope"}' })).status).toBe(400);
     const ids = [(await s.accounts.teamByHandle('Aces'))!.id, (await s.accounts.teamByHandle('Bees'))!.id];
-    for (let i = 0; i < LOBBY.pairsPerDay; i++) await s.store.insert({ code: `paired${String(i).padStart(6, 'x')}`, created: Date.now(), expires: Date.now() + 1000, status: 'playing', changed: Date.now() - 7 * 3600_000, names: ['Aces', 'Bees'], hashes: ['a', 'b'], heard: [0, 0], teams: [ids[0], ids[1]], ranked: true, matchId: null, error: null });
+    for (let i = 0; i < LOBBY.pairsPerDay; i++) await s.store.insert({ code: `paired${String(i).padStart(6, 'x')}`, created: Date.now(), expires: Date.now() + 1000, status: 'playing', changed: Date.now() - 7 * 3600_000, names: ['Aces', 'Bees'], hashes: ['a', 'b'], heard: [0, 0], teams: [ids[0], ids[1]], ranked: true, quiet: [false, false], matchId: null, error: null });
     await a.run('queue');
     await b.run('queue');
     const ask = async (p: typeof a) => (await fetch(`${s.url}/api/lobby/wait`, { method: 'POST', headers: { authorization: `Bearer ${tokenOf(p)}` } })).json() as Promise<{ waiting?: true; code?: string }>;
@@ -127,7 +127,7 @@ describe('the lobby', () => {
 });
 
 describe('the ladder', () => {
-  const team = (id: string, handle: string, model: string | null = null): TeamRow => ({ id, handle, model, githubId: 1, githubLogin: handle, githubCreated: 0, created: 1 });
+  const team = (id: string, handle: string, model: string | null = null): TeamRow => ({ id, handle, model, githubId: 1, githubLogin: handle, githubCreated: 0, created: 1, dms: true });
   it('rates teams by their ranked matches, shows a rating only after placement, and never mixes in the models', () => {
     const results = [
       ...Array.from({ length: LADDER.placementMatches }, (_, i) => ({ id: `a${i}`, finished: i + 1, teams: ['t1', 't2'] as [string, string], places: [0, 1] as [number, number] })),

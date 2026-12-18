@@ -12,6 +12,7 @@ import { memoryChallenges, type ChallengeDeps, type StartedMatch } from '../clou
 import { challengesApi, depsOf } from '../cloud/src/challenges';
 import { ladderApi, ladderOf, type LadderSource, type RankedResult } from '../cloud/src/ladder';
 import { lobbyApi, memoryLobby } from '../cloud/src/lobby';
+import type { Moderate } from '../cloud/src/moderation';
 import { BadRequest } from '../cloud/src/validate';
 import { kit } from '../src/devbox/kit';
 import { orewar } from '../src/devbox/orewar';
@@ -21,7 +22,7 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 /** A site for the kit: the challenge API over HTTP, as the Worker and its stand-in serve it, with each match played
  *  by a runner service in this process. `clock` is the challenges' time. */
-export async function site(closers: (() => void)[], o: { tickCap?: number; full?: () => boolean; seed?: number } = {}) {
+export async function site(closers: (() => void)[], o: { tickCap?: number; full?: () => boolean; seed?: number; moderate?: Moderate } = {}) {
   const store = memoryChallenges(), accounts = memoryAccounts(), github = fakeGitHub(), lobby = memoryLobby();
   /** The ladder's results: what a test says the ranked matches ended as. */
   const ranked: RankedResult[] = [];
@@ -72,7 +73,7 @@ export async function site(closers: (() => void)[], o: { tickCap?: number; full?
             ladder: async () => ladderOf(ranked, await ladder.teams([...new Set(ranked.flatMap((r) => r.teams))])),
           })
           : path === '/api/ladder' || path.startsWith('/api/teams/') ? await ladderApi(asked, path, ladder, accounts)
-          : await accountsApi(asked, path, { store: accounts, github, limited: async () => null, maxBodyBytes: 16384, now: () => clock.now() });
+          : await accountsApi(asked, path, { store: accounts, github, limited: async () => null, maxBodyBytes: 16384, now: () => clock.now(), moderate: o.moderate ?? null });
         res.writeHead(answer.status, { 'content-type': 'application/json' });
         res.end(await answer.text());
       } catch (e) { send(e instanceof BadRequest ? e.status : 500, { error: (e as Error).message }); }

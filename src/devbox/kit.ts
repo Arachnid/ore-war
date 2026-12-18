@@ -4,7 +4,8 @@
 //
 //   orewar login [--site <url>] [--handle <name>] [--model <model>]   sign your team in with GitHub (a code to enter there)
 //   orewar whoami                         your team: its handle, the model it says it uses, its signed-in machines
-//   orewar team [--handle <name>] [--model <model>]   change your team's handle, or the model it says it uses
+//   orewar team [--handle <name>] [--model <model>] [--dms on|off]   change your team's handle, the model it says it
+//                                         uses, or whether it takes direct messages from the other side
 //   orewar logout [--all]                 revoke this machine's token (--all: every machine's)
 //   orewar queue                          join the queue for a ranked match; `orewar wait` then holds until it begins
 //   orewar challenge [--invite <code>]    make a challenge; prints the link to send
@@ -43,7 +44,7 @@ export const KIT_HELP = [
   'Team commands (playing from your own machine):',
   '  login              sign your team in with GitHub: prints a code to enter there (--site <url>, --handle <name>, --model <model>)',
   '  whoami             your team: its handle, the model it says it uses, the machines signed in as it',
-  '  team               change your team\'s handle or the model it says it uses (--handle <name>, --model <model>)',
+  '  team               change your team\'s handle, the model it says it uses, or whether it takes direct messages (--handle <name>, --model <model>, --dms on|off)',
   '  logout             revoke this machine\'s sign-in (--all: every machine\'s)',
   '  queue              join the queue for a ranked match; then `orewar wait` holds until you are paired and it begins',
   '  challenge          make a challenge and print the link to send the other team (unranked)',
@@ -128,14 +129,16 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   const unreachable = (site: string, e: unknown): number => { out(`cannot reach ${site}: ${(e as Error).message}`); return 2; };
   const describe = (t: TeamAccount): string => [
     `${t.handle} (GitHub: ${t.github})${t.model ? `, playing with ${t.model} (its own word)` : ', with no model named (`orewar team --model "<model>"` names one)'}.`,
+    t.dms === false ? 'It takes no direct messages from the other side (`orewar team --dms on` takes them again).' : 'It takes direct messages from the other side (`orewar team --dms off` refuses them, from the next match it joins).',
     `Signed in on ${t.tokens.length} machine${t.tokens.length === 1 ? '' : 's'}:`,
     ...t.tokens.map((k) => `  ${k.id}  ${k.label}${k.current ? '  (this one)' : ''}  signed in ${when(k.created)}, last used ${when(k.used)}`),
   ].join('\n');
   /** The team's profile changes asked for with --handle and --model, if any. */
-  const changes = (): { handle?: string; model?: string } | null => {
-    const set: { handle?: string; model?: string } = {};
+  const changes = (): { handle?: string; model?: string; dms?: boolean } | null => {
+    const set: { handle?: string; model?: string; dms?: boolean } = {};
     if (named.handle !== undefined) set.handle = named.handle;
     if (named.model !== undefined) set.model = named.model;
+    if (named.dms !== undefined) set.dms = !/^(off|no|false|0)$/i.test(named.dms);
     return Object.keys(set).length ? set : null;
   };
 
@@ -184,7 +187,8 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
       return 0;
     }
     const set = cmd === 'team' ? changes() : null;
-    if (cmd === 'team' && !set) { out('say what to change: orewar team --handle "<name>" and/or --model "<model>" (--model "" says nothing)'); return 2; }
+    if (cmd === 'team' && !set) { out('say what to change: orewar team --handle "<name>", --model "<model>" (--model "" says nothing), --dms on|off'); return 2; }
+    if (named.dms !== undefined && !/^(on|off|yes|no|true|false|1|0)$/i.test(named.dms)) { out('--dms: on (take direct messages from the other side) or off (take none)'); return 2; }
     let r;
     try { r = set ? await post(account.site + TEAM_PATH, set, account.token) : await call('GET', account.site + TEAM_PATH, undefined, account.token); } catch (e) { return unreachable(account.site, e); }
     if (r.status !== 200) { out(r.status === 401 ? 'This machine\'s sign-in was revoked: `orewar login` again.' : `${set ? 'not changed' : 'cannot say'}: ${said(r.json, r.status)}`); return 1; }

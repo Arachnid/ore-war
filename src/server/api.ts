@@ -394,6 +394,8 @@ export interface TeamAccount {
   /** The GitHub account it signed in with. */
   github: string;
   created: number;
+  /** Whether it takes direct messages from the other side in its matches (from the next match it joins). */
+  dms: boolean;
   tokens: TeamToken[];
 }
 

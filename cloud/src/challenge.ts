@@ -47,6 +47,8 @@ export interface ChallengeRow {
   teams: [string | null, string | null];
   /** Paired by the lobby (cloud/src/lobby.ts), for the ladder; not sent by link. */
   ranked: boolean;
+  /** Whether each side takes no direct messages from the other, as its team had it set when it joined. */
+  quiet: [boolean, boolean];
   matchId: string | null; error: string | null;
 }
 export interface ChallengeStore {
@@ -124,7 +126,7 @@ export async function createChallenge(d: ChallengeDeps, team: TeamRow): Promise<
   if (busy) return json({ error: busy }, 409);
   if ((await d.store.madeSince(team.id, now - 3600_000)) >= CHALLENGE.perTeamHour) return json({ error: `a team may make ${CHALLENGE.perTeamHour} challenges an hour: try again later` }, 429);
   const token = newToken(), code = newCode();
-  await d.store.insert({ code, created: now, expires: now + CHALLENGE.ttlMs, status: 'open', changed: now, names: [team.handle, null], hashes: [await sha256Hex(token), null], heard: [0, 0], teams: [team.id, null], ranked: false, matchId: null, error: null });
+  await d.store.insert({ code, created: now, expires: now + CHALLENGE.ttlMs, status: 'open', changed: now, names: [team.handle, null], hashes: [await sha256Hex(token), null], heard: [0, 0], teams: [team.id, null], ranked: false, quiet: [!team.dms, false], matchId: null, error: null });
   return { code, url: challengePath(code), token, expires: now + CHALLENGE.ttlMs, name: team.handle };
 }
 
@@ -141,7 +143,7 @@ export async function acceptChallenge(d: ChallengeDeps, code: string, team: Team
   // Two teams of one name would be told apart by nobody watching.
   const name = team.handle.toLowerCase() === row.names[0].toLowerCase() ? `${team.handle} (2)` : team.handle;
   const token = newToken();
-  if (!(await d.store.move(code, 'open', { status: 'accepted', names: [row.names[0], name], hashes: [row.hashes[0], await sha256Hex(token)], teams: [row.teams[0], team.id] }, now))) return json({ error: 'this challenge has already been accepted' }, 409);
+  if (!(await d.store.move(code, 'open', { status: 'accepted', names: [row.names[0], name], hashes: [row.hashes[0], await sha256Hex(token)], teams: [row.teams[0], team.id], quiet: [row.quiet[0], !team.dms] }, now))) return json({ error: 'this challenge has already been accepted' }, 409);
   return { code, token, expires: row.expires, name };
 }
 
@@ -220,7 +222,7 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
   if (now - row.heard[other] > CHALLENGE.readyMs) return wait({ waiting: true, retry: CHALLENGE.pollS, text: `Waiting for ${row.names[other]} to run \`orewar wait\`: the match begins when both teams are waiting.` });
   // Both are waiting: this request starts the match, unless another already is.
   if (!(await d.store.move(code, 'accepted', { status: 'starting' }, now))) return wait({ waiting: true, retry: 1, text: 'Both teams are here: the match is starting.' });
-  const factions: FactionRequest[] = [0, 1].map((i) => ({ name: row.names[i]!, adapter: 'team', team: { token: row.hashes[i]! } }));
+  const factions: FactionRequest[] = [0, 1].map((i) => ({ name: row.names[i]!, adapter: 'team', team: { token: row.hashes[i]!, ...(row.quiet[i] ? { dms: false as const } : {}) } }));
   let started: StartedMatch;
   try { started = await d.start(factions, freshMap(CHALLENGE.map)); } catch { started = { ok: false, status: 502, error: 'the match could not be started' }; }
   if (started.ok) {
@@ -239,7 +241,7 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
 /** Challenges kept in memory: the stand-in's store (scripts/dev-hosted.ts), and the tests'. */
 export function memoryChallenges(): ChallengeStore & { rows: Map<string, ChallengeRow> } {
   const rows = new Map<string, ChallengeRow>();
-  const copy = (r: ChallengeRow): ChallengeRow => ({ ...r, names: [...r.names], hashes: [...r.hashes], heard: [...r.heard], teams: [...r.teams] });
+  const copy = (r: ChallengeRow): ChallengeRow => ({ ...r, names: [...r.names], hashes: [...r.hashes], heard: [...r.heard], teams: [...r.teams], quiet: [...r.quiet] });
   return {
     rows,
     get: async (code) => { const r = rows.get(code); return r ? copy(r) : null; },

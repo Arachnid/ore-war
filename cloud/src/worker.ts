@@ -34,6 +34,8 @@ import { ladderApi, ladderOf } from './ladder';
 import { PUBLIC_GIT_PREFIX, publicGitFetch } from './git';
 import { d1Challenges } from './challenge-store';
 import { accountsApi, githubOf } from './accounts';
+import { moderateFinished, reportMatch, reportsPage, setListing } from './listing';
+import { llamaGuard } from './moderation';
 import { d1Accounts } from './account-store';
 
 interface Row {
@@ -678,7 +680,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     const limits = limitsOf(env);
     return accountsApi(request, path, {
       store: d1Accounts(env.DB), maxBodyBytes: limits.maxBodyBytes, now: () => Date.now(),
-      github: env.GITHUB_CLIENT_ID ? githubOf(env.GITHUB_CLIENT_ID) : null,
+      github: env.GITHUB_CLIENT_ID ? githubOf(env.GITHUB_CLIENT_ID) : null, moderate: env.AI ? llamaGuard(env.AI) : null,
       limited: () => rateLimited(request, env, limits, Date.now()),
     });
   }
@@ -692,6 +694,22 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     });
   }
   if (path === LADDER_PATH || path.startsWith('/api/teams/')) return ladderApi(request, path, d1Ladder(env.DB), d1Accounts(env.DB));
+  const reported = /^\/api\/matches\/([^/]+)\/report$/.exec(path);
+  if (reported) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    const ipHash = await sha256(`${env.IP_HASH_SALT ?? ''}|${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
+    return reportMatch(request, env, reported[1], ipHash, Date.now());
+  }
+  if (path === '/api/admin/reports') {
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+    return asAdmin(request, env, () => reportsPage(env));
+  }
+  const listing = /^\/api\/admin\/matches\/([^/]+)\/listing$/.exec(path);
+  if (listing) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(listing[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, () => setListing(request, env, listing[1]));
+  }
   if (path === '/api/matches') {
     if (method === 'POST') return createMatch(request, env, false);
     if (method === 'GET') return gallery(request, env);
@@ -869,6 +887,12 @@ export default {
       if (ran.queued.length || ran.finished.length) console.log(`tournaments: queued ${ran.queued.length}, finished ${ran.finished.length}`);
     } catch (e) {
       console.error(`tournaments: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    try {
+      const read = await moderateFinished(env);
+      if (read.listed.length || read.refused.length) console.log(`moderation: listed ${read.listed.length}, not listed ${read.refused.length}`);
+    } catch (e) {
+      console.error(`moderation: ${e instanceof Error ? e.message : String(e)}`);
     }
     try {
       const ran = await runFixtures(env);

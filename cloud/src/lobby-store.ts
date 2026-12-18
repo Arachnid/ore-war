@@ -27,7 +27,7 @@ export function d1Lobby(db: D1Database): LobbyStore {
 }
 
 interface Joined { id: string; finished: number; factions: string; team_a: string; team_b: string }
-interface StoredTeam { id: string; github_id: number; github_login: string; github_created: number; handle: string; model: string | null; created: number }
+interface StoredTeam { id: string; github_id: number; github_login: string; github_created: number; handle: string; model: string | null; created: number; dms: number }
 
 /** The ladder's results: the ranked challenges whose matches finished with a place for each side and are not void. */
 export function d1Ladder(db: D1Database): LadderSource {
@@ -43,7 +43,7 @@ export function d1Ladder(db: D1Database): LadderSource {
         const part = ids.slice(i, i + 90);
         if (!part.length) break;
         const rows = (await db.prepare(`SELECT * FROM teams WHERE id IN (${part.map(() => '?').join(', ')})`).bind(...part).all<StoredTeam>()).results;
-        out.push(...rows.map((r) => ({ id: r.id, githubId: r.github_id, githubLogin: r.github_login, githubCreated: r.github_created, handle: r.handle, model: r.model, created: r.created })));
+        out.push(...rows.map((r) => ({ id: r.id, githubId: r.github_id, githubLogin: r.github_login, githubCreated: r.github_created, handle: r.handle, model: r.model, created: r.created, dms: r.dms !== 0 })));
       }
       return out;
     },
