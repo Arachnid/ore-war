@@ -1,7 +1,7 @@
 // A tournament as the API shows it (src/server/api.ts TournamentSummary, TournamentView, ModelTournament), from the
 // format's pure logic. Shared by the Worker (cloud/src/tournaments.ts) and the pages' fake API (tests/fake-api.ts).
-import type { ModelTournament, TournamentGame, TournamentSummary, TournamentView } from './api';
-import { places, stageLabel, standings, upcoming, type Game, type Tournament } from './tournament';
+import type { MatchTournament, MatchTournamentSide, ModelTournament, Record4, TournamentGame, TournamentSummary, TournamentView } from './api';
+import { playoffLabel, playoffRounds, stageLabel, stageOrder, standings, places, upcoming, type Game, type Tournament } from './tournament';
 import { tournamentPagePath } from '../pages';
 
 /** How long a match is expected to take, for expected start times: the booking span, about (cloud/src/busy.ts). */
@@ -51,3 +51,76 @@ export function modelEntry(t: Tournament, model: string, now: number, values: Va
 /** Every entrant's name on the site, for the model page's list. */
 export const labelsFor = (ts: readonly Tournament[], labels: Map<string, string>): Record<string, string> =>
   Object.fromEntries([...new Set(ts.flatMap((t) => t.config.entrants))].map((m) => [m, label(labels, m)]));
+
+/** Whether a game counts in the Swiss standings: a decided prior or Swiss game. */
+const counted = (g: Game): boolean => g.stage !== 'playoff' && (g.status === 'done' || g.status === 'dropped');
+/** A game no longer stands: void, or played again. */
+const gone = (t: Tournament, g: Game): boolean => g.status === 'void' || t.games.some((h) => h.replayOf === g.id);
+
+/** `model`'s record over `games`. */
+function recordOf(games: readonly Game[], model: string): Record4 {
+  const r: Record4 = { wins: 0, draws: 0, losses: 0, byes: 0 };
+  for (const g of games) {
+    if (!counted(g) || (g.a !== model && g.b !== model)) continue;
+    if (g.b === null) r.byes++;
+    else if (g.status === 'dropped') { if (g.winner === model) r.wins++; }
+    else if (g.winner === null) r.draws++;
+    else if (g.winner === model) r.wins++;
+    else r.losses++;
+  }
+  return r;
+}
+
+/**
+ * The tournament game match `matchId` plays (the latest one, if a match was counted twice), for the match's page:
+ * each side's record before and after it, its seed once the Swiss rounds are over, where it goes next, and what the
+ * game decides while it is undecided. Null when no game of `t` has that match.
+ */
+export function matchEntry(t: Tournament, matchId: string, values: Values = new Map(), labels: Map<string, string> = new Map()): MatchTournament | null {
+  const game = [...t.games].reverse().find((g) => g.matchId === matchId);
+  if (!game) return null;
+  const size = t.config.playoff, order = stageOrder(game);
+  const decided = game.status === 'done' || game.status === 'dropped';
+  const standing = t.games.filter((g) => !gone(t, g) || g === game);
+  // The Swiss is over once no prior or Swiss game is still to be decided and the last round (or a playoff) is paired.
+  const swissLeft = t.games.some((g) => g.stage !== 'playoff' && !gone(t, g) && !counted(g));
+  const lastRound = t.games.filter((g) => g.stage === 'swiss').reduce((r, g) => Math.max(r, g.round), 0);
+  const swissOver = !swissLeft && (lastRound >= t.config.rounds || t.games.some((g) => g.stage === 'playoff'));
+  const showSeed = swissOver && (game.stage === 'playoff' || (game.stage === 'swiss' && game.round >= lastRound));
+  const seeds = showSeed ? standings({ ...t, games: standing.filter((g) => g.stage !== 'playoff') }, values) : [];
+  const finalRound = playoffRounds(size);
+  const sides: MatchTournamentSide[] = game.status === 'void' ? [] : [game.a, game.b].filter((m): m is string => m !== null).map((model) => {
+    const earlier = standing.filter((g) => g !== game && stageOrder(g) < order);
+    const before = recordOf(earlier, model);
+    const after = decided && game.stage !== 'playoff' ? recordOf([...earlier, game], model) : null;
+    const nextGame = standing.filter((g) => g !== game && stageOrder(g) > order && (g.a === model || g.b === model)).sort((x, y) => stageOrder(x) - stageOrder(y))[0];
+    const seed = seeds.findIndex((r) => r.model === model);
+    const lost = decided && game.stage === 'playoff' && game.winner !== null && game.winner !== model;
+    return {
+      model, before, after, seed: seed >= 0 ? seed + 1 : null,
+      next: nextGame ? { label: stageLabel(nextGame, size), opponent: nextGame.a === model ? nextGame.b : nextGame.a } : null,
+      out: lost, champion: decided && game.stage === 'playoff' && game.round >= finalRound && game.winner === model,
+    };
+  });
+  let stakes: string | null = null;
+  if (!decided && game.status !== 'void') {
+    if (game.stage === 'playoff') {
+      if (game.round >= finalRound) stakes = `The winner takes the ${t.name}.`;
+      else {
+        // The other game feeding the same next-round slot: who the winner meets.
+        const other = standing.find((g) => g.stage === 'playoff' && g.round === game.round && g.slot === (game.slot ^ 1));
+        const next = playoffLabel(game.round + 1, size).toLowerCase(), name = (m: string) => label(labels, m);
+        const meets = !other ? '' : other.winner !== null && (other.status === 'done' || other.status === 'dropped') ? ` meets ${name(other.winner)} in the` : other.b !== null ? ` meets ${name(other.a)} or ${name(other.b)} in the` : '';
+        stakes = meets ? `The winner${meets} ${next}.` : `The winner goes through to the ${next}.`;
+      }
+    } else if (game.stage === 'swiss' && game.round >= t.config.rounds) {
+      stakes = size ? `The last Swiss round: the top ${size} go through to the playoffs.` : `The last round: whoever leads after it wins the ${t.name}.`;
+    }
+  }
+  const again = game.status === 'void' ? t.games.find((h) => h.replayOf === game.id) : undefined;
+  return {
+    tournament: { name: t.name, path: tournamentPagePath(t.series.slug, t.month), playoff: size, rounds: t.config.rounds },
+    stage: game.stage, label: stageLabel(game, size), status: game.status, sides, stakes,
+    replay: game.status === 'void' ? (again ? { matchId: again.matchId, a: again.a, b: again.b, winner: again.winner, decided: again.status === 'done' || again.status === 'dropped' } : { matchId: null, a: game.a, b: game.b, winner: null, decided: false }) : null,
+  };
+}

@@ -4,7 +4,7 @@
 // a game waits while one of its models is busy exactly as any fixture does (busy.ts).
 import {
   ADMIN_TOURNAMENTS_PATH, TOURNAMENTS_PATH, type ApiError, type CreateTournamentBody, type EarlierMatch, type EarlierPage, type MatchStatus,
-  type ModelTournamentsPage, type TournamentSeries, type TournamentView, type TournamentsPage,
+  type MatchTournamentPage, type ModelTournamentsPage, type TournamentSeries, type TournamentView, type TournamentsPage,
 } from '../../src/server/api';
 import type { MatchRequest } from '../../src/server/protocol';
 import type { TournamentContext } from '../../src/commentary/form';
@@ -13,7 +13,7 @@ import {
   type CommentaryPlan, type Game, type GameStatus, type PlayoffSize, type ScheduleSettings, type Stage, type Tournament, type TournamentConfig, type TournamentStatus, type Withdrawal,
 } from '../../src/server/tournament';
 import { fittingCap } from '../../src/harness/estimate';
-import { labelsFor, modelEntry, summaryOf, viewOf, type MatchFacts } from '../../src/server/tournament-view';
+import { labelsFor, matchEntry, modelEntry, summaryOf, viewOf, type MatchFacts } from '../../src/server/tournament-view';
 import { tournamentPagePath } from '../../src/pages';
 import { accessGate } from './admin';
 import { limitsOf, type Env } from './env';
@@ -298,7 +298,7 @@ async function act(request: Request, env: Env, id: string, action: string, now: 
 /** `/api/tournaments...` and `/api/admin/tournaments...`. */
 export async function tournamentsApi(request: Request, env: Env, path: string, now = Date.now()): Promise<Response> {
   const method = request.method, url = new URL(request.url);
-  if (path === TOURNAMENTS_PATH || path === `${TOURNAMENTS_PATH}/model` || path.startsWith(`${TOURNAMENTS_PATH}/`)) {
+  if (path === TOURNAMENTS_PATH || path === `${TOURNAMENTS_PATH}/model` || path === `${TOURNAMENTS_PATH}/match` || path.startsWith(`${TOURNAMENTS_PATH}/`)) {
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     if (path === TOURNAMENTS_PATH) {
       const ts = await load(env, "status != 'cancelled'");
@@ -312,6 +312,7 @@ export async function tournamentsApi(request: Request, env: Env, path: string, n
       const matches = await matchesOf(env, ts), values = valuesOf(matches), labels = await labelsOf(env, matches);
       return json({ tournaments: ts.map((t) => modelEntry(t, model, now, values)), labels: labelsFor(ts, labels) } satisfies ModelTournamentsPage);
     }
+    if (path === `${TOURNAMENTS_PATH}/match`) return json(await matchTournament(env, url.searchParams.get('id') ?? ''));
     const one = /^\/api\/tournaments\/([^/]+)\/([^/]+)$/.exec(path);
     if (!one || !SERIES_SLUG.test(one[1]) || !MONTH_KEY.test(one[2])) return fail(404, 'no such tournament');
     const [t] = await load(env, "series = ? AND month = ? AND status != 'cancelled'", one[1], one[2]);
@@ -338,6 +339,21 @@ export async function tournamentsApi(request: Request, env: Env, path: string, n
   if (!action) return fail(404, 'not found');
   if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
   return act(request, env, action[1], action[2], now);
+}
+
+/** The tournament game a match plays, for its page (MatchTournamentPage): by the game that names the match, else by
+ *  the fixture that started it (a game's match is recorded when the cron run next looks). */
+async function matchTournament(env: Env, id: string): Promise<MatchTournamentPage> {
+  if (!MATCH_ID.test(id)) return { entry: null, labels: {} };
+  const gameId = (await env.DB.prepare('SELECT id FROM tournament_games WHERE match_id = ? ORDER BY created DESC LIMIT 1').bind(id).first<{ id: string }>())?.id
+    ?? (await env.DB.prepare('SELECT tournament_game AS id FROM fixtures WHERE match_id = ? AND tournament_game IS NOT NULL LIMIT 1').bind(id).first<{ id: string }>())?.id ?? null;
+  if (!gameId) return { entry: null, labels: {} };
+  const [t] = await load(env, "id = (SELECT tournament FROM tournament_games WHERE id = ?) AND status != 'cancelled'", gameId);
+  if (!t) return { entry: null, labels: {} };
+  // A fixture's game may not name its match yet: as far as this page goes, it does.
+  for (const g of t.games) if (g.id === gameId && !g.matchId) g.matchId = id;
+  const [matches, labels] = await matchesAndLabels(env, [t]);
+  return { entry: matchEntry(t, id, valuesOf(matches), labels), labels: labelsFor([t], labels) };
 }
 
 /** The tournament and round a fixture plays, for the fixtures lists. */

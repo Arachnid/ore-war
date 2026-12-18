@@ -2,7 +2,7 @@
 // and what the app pages and the viewer's live mode expect. Types and constants only, with nothing from Node or
 // Workers, like protocol.ts beside it, so every side imports this file and there is one description of the wire.
 import type { AdapterName, ErrorReply, FactionSpend, MatchRequest, RunnerEvent } from './protocol';
-import type { CommentaryPlan, Game, PlayoffSize, ScheduleSettings, Slot, StandingRow, TournamentStatus, Withdrawal } from './tournament';
+import type { CommentaryPlan, Game, GameStatus, PlayoffSize, ScheduleSettings, Slot, StandingRow, TournamentStatus, Withdrawal } from './tournament';
 
 /** `POST /api/matches` body: a MatchRequest plus `public` (default true: listed in the gallery when finished). */
 export type CreateMatchBody = MatchRequest & { public?: boolean };
@@ -326,6 +326,39 @@ export type TournamentAction = 'pause' | 'resume' | 'cancel' | 'withdraw';
  *  the given models since then, newest first: what may be counted as Swiss games. */
 export interface EarlierMatch { id: string; finished: number; map: string; a: string; b: string; winner: string | null }
 export interface EarlierPage { matches: EarlierMatch[] }
+/** A Swiss record: wins, draws, losses and byes. */
+export interface Record4 { wins: number; draws: number; losses: number; byes: number }
+/** One side of a tournament game, for its match's page. */
+export interface MatchTournamentSide {
+  model: string;
+  /** Its record in counted games (prior and Swiss) before this game, and after it once it is decided (null before;
+   *  a playoff game changes no record). */
+  before: Record4; after: Record4 | null;
+  /** Its place in the Swiss standings once the Swiss rounds are over and this game is of the last round or a playoff
+   *  game: its playoff seed. Null otherwise. */
+  seed: number | null;
+  /** The game it plays next in the tournament, once known: its round's name and its opponent (null for a bye). */
+  next: { label: string; opponent: string | null } | null;
+  /** A decided playoff game: knocked out by it, or won the tournament with it. */
+  out: boolean; champion: boolean;
+}
+/** `GET /api/tournaments/match?id=<match>`: the tournament game a match plays, for the match's page; `entry` null
+ *  when it plays none. `labels`: each model's name on the site. */
+export interface MatchTournament {
+  tournament: { name: string; path: string; playoff: PlayoffSize; rounds: number };
+  stage: 'prior' | 'swiss' | 'playoff';
+  /** "Round 3", "Semi-final", "Counted from before". */
+  label: string;
+  status: GameStatus;
+  /** In the game's order (a, b); empty for a void game. */
+  sides: MatchTournamentSide[];
+  /** What the game decides, while it is undecided: "The winner takes the Frontier Cup Dec 2026." Null otherwise. */
+  stakes: string | null;
+  /** A void game: the game that plays it again, once it has a match (its winner once decided). */
+  replay: { matchId: string | null; a: string; b: string | null; winner: string | null; decided: boolean } | null;
+}
+export interface MatchTournamentPage { entry: MatchTournament | null; labels: Record<string, string> }
+export const matchTournamentPath = (id: string): string => `${TOURNAMENTS_PATH}/match?id=${encodeURIComponent(id)}`;
 export const TOURNAMENTS_PATH = '/api/tournaments';
 export const ADMIN_TOURNAMENTS_PATH = '/api/admin/tournaments';
 export const tournamentApiPath = (series: string, month: string): string => `${TOURNAMENTS_PATH}/${series}/${month}`;

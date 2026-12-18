@@ -16,7 +16,7 @@ import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, ModelSpend, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 import { monthOf, slugOf, tournamentName, type Game, type Tournament } from '../src/server/tournament';
-import { labelsFor, modelEntry, summaryOf, viewOf, type MatchFacts } from '../src/server/tournament-view';
+import { labelsFor, matchEntry, modelEntry, summaryOf, viewOf, type MatchFacts } from '../src/server/tournament-view';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
 
@@ -331,6 +331,10 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (path === '/api/tournaments/model') {
         const model = url.searchParams.get('name') ?? '', mine = shown.filter((t) => t.config.entrants.includes(model));
         return send(res, 200, { tournaments: mine.map((t) => modelEntry(t, model, now, values)), labels: labelsFor(mine, labels) });
+      }
+      if (path === '/api/tournaments/match') {
+        const id = url.searchParams.get('id') ?? '', t = shown.find((x) => x.games.some((g) => g.matchId === id));
+        return send(res, 200, { entry: t ? matchEntry(t, id, values, labels) : null, labels: t ? labelsFor([t], labels) : {} });
       }
       const t = shown.find((x) => path === `/api/tournaments/${x.series.slug}/${x.month}`);
       if (!t) return send(res, 404, { error: 'no such tournament' });

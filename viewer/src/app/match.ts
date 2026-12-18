@@ -6,7 +6,8 @@ import './admin-nav';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
-import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
+import { ApiError, ROUTES, getMatch, getMatchRatings, getMatchTournament, getNotes, type MatchInfo, type MatchTournamentPage, type NotesFile, type RatingChange } from './api';
+import { tourneyCard, tourneyChip } from './match-tourney';
 import { subtitlesPath } from '../../../src/server/api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { aModel, loadModelNames, modelLabel, plainSideName, sideNames } from './names';
@@ -25,6 +26,8 @@ let score: LiveScore | null = null;
 let crew: (HTMLElement | null)[] = [];
 /** The rating changes the rows were last drawn with, to draw them again with each side's agent. */
 let lastChanges: readonly RatingChange[] = [];
+/** The tournament game the match plays, once asked for; null when none (or not yet known). */
+let tourney: MatchTournamentPage | null = null;
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
@@ -123,6 +126,8 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   kicker.textContent = [m.hidden ? HIDDEN : live ? STATUS[m.status] ?? '' : wrappingUp(m) ? wrapUpWords(m) : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : m.status === 'done' ? 'unranked' : ''].filter(Boolean).join(' · ');
   // A match with a commentary (or a live one that will have one) says so first.
   if (hasCommentary(m) || ((live || wrappingUp(m)) && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
+  // A tournament game says which, before all of that.
+  if (tourney?.entry) kicker.prepend(tourneyChip(tourney.entry), ' ');
   // How rich it is, when it reaches a tier, first of all.
   const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
   if (rich) kicker.prepend(rich, ' ');
@@ -213,11 +218,24 @@ async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> 
   if (shown) head(shown, lastChanges);
 }
 
+/** Asks which tournament game the match plays, and shows it: the label above the headline, the card under the sides. */
+async function showTourney(id: string, m: MatchInfo): Promise<void> {
+  const page = await getMatchTournament(id).catch(() => null);
+  if (!page?.entry) return;
+  tourney = page;
+  const colours = new Map(m.factions.flatMap((f, i) => (f.model ? [[f.model, cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])] as [string, string]] : [])));
+  const box = $('tourney');
+  box.replaceChildren(tourneyCard(page, colours));
+  box.hidden = false;
+  if (shown) head(shown, lastChanges);
+}
+
 /** Shows the match, and what comes with a finished one: its ratings, box score, agents and story. */
 async function fill(id: string, m: MatchInfo): Promise<void> {
   // The ratings and the notes are extras: the report stands without either.
   const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
   show(m, changes);
+  void showTourney(id, m);
   if (m.hidden) whenShown(id);
   // The box score needs the whole replay: fetched and read only here, and the report stands without it.
   if (played(m)) { const url = m.replayUrl!; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }

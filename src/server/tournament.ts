@@ -424,7 +424,7 @@ export function commentaryFor(plan: CommentaryPlan, stage: Stage): { model: stri
 
 // ---- What the commentary is told ---------------------------------------------------------------------------------
 
-const stageOrder = (g: Pick<Game, 'stage' | 'round'>): number => (g.stage === 'prior' ? 0 : g.stage === 'swiss' ? 1 : 2) * 1000 + g.round;
+export const stageOrder = (g: Pick<Game, 'stage' | 'round'>): number => (g.stage === 'prior' ? 0 : g.stage === 'swiss' ? 1 : 2) * 1000 + g.round;
 
 /**
  * Where game `gameId` stands in its tournament, for the writers' room (src/commentary/form.ts): the stage, what it

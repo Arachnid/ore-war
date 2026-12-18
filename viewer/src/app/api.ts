@@ -11,8 +11,8 @@ export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, Fixtur
 
 import { tidyModelId } from './names';
 import { TOURNAMENTS_PAGE, matchPagePath, modelPagePath, seriesPagePath, tournamentPagePath } from '../../../src/pages';
-import { ADMIN_TOURNAMENTS_PATH, TOURNAMENTS_PATH, modelTournamentsPath, tournamentApiPath, type AdminTournamentsPage, type CreateTournamentBody, type EarlierPage, type ModelTournamentsPage, type TournamentAction, type TournamentView, type TournamentsPage } from '../../../src/server/api';
-export type { AdminTournamentsPage, CreateTournamentBody, EarlierMatch, TournamentAction, TournamentSeries, ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentPlace, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
+import { ADMIN_TOURNAMENTS_PATH, TOURNAMENTS_PATH, matchTournamentPath, modelTournamentsPath, type MatchTournamentPage, tournamentApiPath, type AdminTournamentsPage, type CreateTournamentBody, type EarlierPage, type ModelTournamentsPage, type TournamentAction, type TournamentView, type TournamentsPage } from '../../../src/server/api';
+export type { AdminTournamentsPage, MatchTournament, MatchTournamentPage, MatchTournamentSide, Record4, CreateTournamentBody, EarlierMatch, TournamentAction, TournamentSeries, ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentPlace, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
 
 export const API = '/api';
 
@@ -262,4 +262,11 @@ export const tournamentAction = (id: string, action: TournamentAction, body: { m
 export async function earlierMatches(models: readonly string[], since: number, doFetch: Fetch = theFetch): Promise<EarlierPage['matches']> {
   const page = await json<EarlierPage>(doFetch, `${ADMIN_TOURNAMENTS_PATH}/earlier?models=${models.map(encodeURIComponent).join(',')}&since=${since}`, { headers: { accept: 'application/json' } });
   return Array.isArray(page?.matches) ? page.matches : [];
+}
+
+/** The tournament game a match plays, if any: for the match's page. */
+export async function getMatchTournament(id: string, doFetch: Fetch = theFetch): Promise<MatchTournamentPage> {
+  const page = await json<MatchTournamentPage>(doFetch, matchTournamentPath(id), { headers: { accept: 'application/json' } });
+  if (!page || typeof page !== 'object' || !('entry' in page)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
 }

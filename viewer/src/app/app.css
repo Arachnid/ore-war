@@ -529,3 +529,26 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .repo-box .clone button { border: 0; border-left: 2px solid var(--text); background: var(--accent); font-weight: 600; }
 .repo-box .clone button:hover { background: var(--text); color: var(--bg); }
 .repo-more { margin: 8px 0 0; font-size: 14px; }
+
+/* A tournament game on its match's page (match-tourney.ts): the label before the kicker, the card under the sides. */
+.tchip { display: inline-flex; align-items: center; gap: 6px; background: var(--text); color: #fff; font: 600 12px/1.5 var(--mono); padding: 1px 8px 1px 6px; text-decoration: none; letter-spacing: 0.02em; vertical-align: baseline; white-space: nowrap; }
+.tchip:hover { background: #3d342d; color: #fff; }
+.tchip svg { width: 14px; height: 12px; flex: none; }
+.tchip svg path { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.tchip b { color: var(--accent); font-weight: 600; }
+.tchip.void { background: var(--edge); color: var(--text); }
+.tchip.void b { color: var(--dim); }
+.tcard { border: 2px solid var(--text); background: var(--well); margin: 0 0 20px; }
+.tcard header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 10px; background: var(--text); color: #fff; padding: 8px 12px; }
+.tcard header a { color: #fff; font: 700 17px var(--display); text-decoration: none; }
+.tcard header span { font: 12px var(--mono); text-transform: uppercase; color: var(--accent); }
+.tcard ul { list-style: none; margin: 0; padding: 0; }
+.tcard li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 12px; border-left: 6px solid var(--c, var(--edge)); }
+.tcard li + li { border-top: 1px solid var(--edge); }
+.tcard .n { font: 600 15px var(--display); }
+.tcard .rec { font: 600 14px var(--mono); white-space: nowrap; }
+.tcard .then { grid-column: 1 / -1; font: 13px var(--mono); color: var(--dim); }
+.tcard .then a { color: var(--text); }
+.tcard .stake { margin: 0; padding: 9px 12px; font-size: 14px; border-top: 1px solid var(--edge); background: #fff8e0; }
+.tcard header + .stake { border-top: 0; }
+.tcard .foot { display: block; padding: 8px 12px; border-top: 1px solid var(--edge); font: 13px var(--mono); }

@@ -586,6 +586,42 @@ describe('tournaments', () => {
     await page.screenshot({ path: join(root, 'out/app-tournament-open.png'), fullPage: true });
   });
 
+  it("labels a tournament game's match page and says what it meant for each side", async () => {
+    await page.goto(`${api.url}/m/${fakeId(107)}`);
+    const chip = page.locator('#kicker .tchip');
+    await chip.waitFor();
+    expect((await chip.innerText()).replace(/\s+/g, ' ')).toMatch(/Open Weights Cup Dec 2026 · Round 1/i);
+    expect(await chip.getAttribute('href')).toBe('/tournaments/open-weights-cup/2026-12');
+    const card = page.locator('#tourney .tcard');
+    expect(await page.locator('#tourney').isVisible()).toBe(true);
+    expect((await card.locator('header').innerText()).replace(/\s+/g, ' ')).toMatch(/Open Weights Cup Dec 2026 Round 1 of 2/i);
+    const rows = (await card.locator('li').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatch(/^Kimi K3.1 Pro 0-0 → 1-0 Next: Round 2 v GLM 5.3$/);
+    expect(rows[1]).toMatch(/0-0 → 0-1 Next: Round 2 v /);
+    expect(await card.locator('.then a').first().getAttribute('href')).toBe('/models/z-ai/glm-5.3');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-match-tournament.png') });
+  });
+
+  it('says a void tournament game does not count, and that it will be played again', async () => {
+    await page.goto(`${api.url}/m/${fakeId(106)}`);
+    await page.locator('#kicker .tchip.void').waitFor();
+    expect((await page.locator('#kicker .tchip').innerText()).replace(/\s+/g, ' ')).toMatch(/Round 2 · void/i);
+    expect(await page.locator('#tourney li').count()).toBe(0);
+    expect(await page.locator('#tourney .stake').innerText()).toBe('This game was void and does not count. It will be played again.');
+  });
+
+  it('shows nothing of tournaments on the page of a match that played none', async () => {
+    api.tournaments = [];
+    const asked = page.waitForResponse((r) => r.url().includes('/api/tournaments/match'));
+    await page.goto(`${api.url}/m/${fakeId(107)}`);
+    await page.locator('#report:not([hidden])').waitFor();
+    await (await asked).finished();
+    expect(await page.locator('.tchip').count()).toBe(0);
+    expect(await page.locator('#tourney').isHidden()).toBe(true);
+  });
+
   it('shows the bye in every Swiss round with an odd number of models, and when each game to come should start', async () => {
     const [open] = cannedTournaments();
     const extra = 'acme/odd-one-1';
