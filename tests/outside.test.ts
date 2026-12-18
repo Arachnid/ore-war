@@ -317,6 +317,21 @@ describe('agents outside the process', () => {
     expect((await lost('7003: User Input Error')).outage).toBeUndefined();
     expect((await lost('Service Unavailable (HTTP 503)', 2)).outage).toBeUndefined(); // the model had answered
     expect(permanent('Request timeout (HTTP 408)')).toBe(false);
+  });
+
+  it('marks a turn that played and was then broken off by its provider, unless the error would come again', async () => {
+    const broke = async (error: string, played = true) => {
+      const slot = door.slot();
+      return new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000,
+        harness: harness(async () => {
+          if (played) await slot.call('read_map', {});
+          return { error, usage: { calls: 3, input: 100, cacheRead: 0, cacheWrite: 0, output: 10 } };
+        }) }).wake(obs, fakeTools());
+    };
+    const w = await broke('2002: Failed to parse model output (HTTP 502)'); // Vertex, match 4nhhhcz3oe4g9rir
+    expect([w.skipped, w.outage, w.broken]).toEqual([undefined, undefined, '2002: Failed to parse model output (HTTP 502)']);
+    expect((await broke('Bad Request (HTTP 400)')).broken).toBeUndefined();
+    expect((await broke('Service Unavailable (HTTP 503)', false)).broken).toBeUndefined(); // nothing played: skipped
     expect(permanent('OpenCode GET /session/x/message answered 404: no such session')).toBe(true);
   });
 

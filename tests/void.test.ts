@@ -171,6 +171,32 @@ describe('pausing for provider outages', () => {
     expect(counts({ rateable: true, done: true, stopped: 'provider-outage', places: [0, 1] })).toBe(false);
   });
 
+  it('takes a turn its provider broke off up again where it stopped, keeping what it did, after holding the game', async () => {
+    const c = clock(), prompts: string[] = [];
+    const inner = new ScriptedAgent();
+    let n = 0;
+    // Its first wake-up plays, then breaks off twice (one try in between is lost outright); the third try finishes it.
+    const agent: Agent = { model: 'flaky', wake: async (obs, tools) => {
+      prompts.push(obs.text);
+      const k = n++;
+      if (k === 2) return { transcript: [], skipped: 'harness failed: Service Unavailable (HTTP 503)', outage: true, calls: 0, tokens: { input: 0, output: 0 } };
+      const w = await inner.wake(obs, tools);
+      return k <= 1 ? { ...w, calls: 1, usage: { calls: 2, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 }, broken: '2002: Failed to parse model output (HTTP 502)' } : w;
+    } };
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 200 }, pause: { ms: 60 * 60_000, backoffMs: [30_000, 60_000], ...c }, clock: c.now,
+      factions: [scripted('a'), scripted('b', () => agent)] });
+    expect(r.skippedBy).toEqual([0, 0]);
+    expect(r.retries).toEqual([0, 3]);
+    expect(r.pausedMs[1]).toBe(30_000 + 60_000 + 60_000);
+    expect(prompts[1]).toMatch(/^\[Your model's provider failed in the middle of this wake-up \(2002: Failed to parse model output \(HTTP 502\)\)/);
+    expect(prompts[3]).toBe(prompts[1]);
+    const w = parseReplay(r.replay).wakes.find((x) => x.faction === 1 && x.tick === 0)!;
+    expect(w).toMatchObject({ paused: { ms: 150_000, tries: 3 }, usage: { calls: 4, input: 20, output: 10 } });
+    expect(w.skipped).toBeUndefined();
+    expect(w.observation.text).toBe(prompts[0]); // the replay keeps the report it was woken with
+    expect(JSON.stringify(w.transcript)).toContain("the model's provider failed (2002: Failed to parse model output (HTTP 502)); the game was held");
+  });
+
   it('counts a lost wake-up as failed at once when the match does not pause, or the failure is not an outage', async () => {
     const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 200 },
       factions: [scripted('a'), scripted('b', () => outageThen(1))] });
