@@ -1,7 +1,7 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spendsCredits } from '../src/admin';
-import { AI_CALL_MS, AI_HOST, AI_URL, OUTPUT_CAPS, aiFetch, asStream, thoughtsApart, spentAsLength, usageOf, withOutputCap, type AiEnv } from '../src/ai';
+import { AI_CALL_MS, AI_HOST, AI_URL, OUTPUT_CAPS, PROVIDERS, aiFetch, asStream, thoughtsApart, spentAsLength, usageOf, withOutputCap, type AiEnv } from '../src/ai';
 import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
@@ -19,6 +19,15 @@ describe('the runner\'s model endpoint', () => {
   it('is a name that exists only inside the Worker', () => {
     expect(AI_URL).toBe(`http://${AI_HOST}/v1`);
     expect(AI_HOST).toMatch(/\.internal$/);
+  });
+
+  it('keeps a model to the one provider it is pinned to, and leaves the rest to the gateway', async () => {
+    expect(PROVIDERS['google/gemini-4-carbon']).toBe('google-ai-studio');
+    const { env, calls } = fakeAi();
+    await ask(env, { model: 'google/gemini-4-carbon', messages: [] });
+    await ask(env, { model: 'openai/gpt-5.5', messages: [] });
+    expect(calls[0].options).toMatchObject({ extraHeaders: { 'cf-aig-allowed-providers': 'google-ai-studio' } });
+    expect(calls[1].options?.extraHeaders).toBeUndefined();
   });
 
   it('passes a chat completion to the AI binding, through the gateway, and gives back what it answers', async () => {
@@ -204,6 +213,9 @@ describe('thinking put inline', () => {
     expect(thoughtsApart({ role: 'assistant', content: '<think>\n**Plan**\nGo east.\n</think>\n\nMoving east.' })).toEqual({ role: 'assistant', content: 'Moving east.', reasoning_content: '**Plan**\nGo east.' });
     // Only thoughts, then tool calls: no text is left.
     expect(thoughtsApart({ role: 'assistant', content: '<think>Go east.</think>', tool_calls: [] })).toEqual({ role: 'assistant', content: null, reasoning_content: 'Go east.', tool_calls: [] });
+    // Google AI Studio's tag (2026-12-18).
+    expect(thoughtsApart({ role: 'assistant', content: '<thought>**Plan**\nGo east.\n\n</thought>Moving east.' })).toEqual({ role: 'assistant', content: 'Moving east.', reasoning_content: '**Plan**\nGo east.' });
+    expect(thoughtsApart({ content: '<think>a</thought>b' })).toEqual({ content: '<think>a</thought>b' });
     for (const m of [{ content: 'I think <think> is a tag.' }, { content: null }, { content: '<think>a</think>b', reasoning_content: 'kept' }]) expect(thoughtsApart(m)).toBe(m);
     const streamed = await asStream({ choices: [{ message: { role: 'assistant', content: '<think>Go east.</think>Moving east.' } }] }).text();
     expect(streamed).toContain('"content":"Moving east.","reasoning_content":"Go east."');

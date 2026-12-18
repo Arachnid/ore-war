@@ -37,6 +37,15 @@ export const viaCompat = (model: string): boolean => model.startsWith('custom-')
  */
 export const OUTPUT_CAPS: Readonly<Record<string, number>> = { 'google/gemini-4-neon': 8_000 };
 
+/**
+ * The only provider a model's calls may go to, where the gateway's multi-provider routing would otherwise pick among
+ * several (cf-aig-allowed-providers). Gemini 4 Carbon: Vertex answered about 10% of its calls 500 ("Failed to parse
+ * model output") on 16-18 Dec, and the gateway's fallback to Google AI Studio after ~2 minutes refused our thoughts
+ * field, losing wake-ups in matches 4nhhhcz3oe4g9rir and y9308rm09g0e15x3. AI Studio serves it at the same price, with
+ * implicit caching, tools and thought summaries (checked 2026-12-18). Nick, 2026-12-18: "force it to always use AI studio".
+ */
+export const PROVIDERS: Readonly<Record<string, string>> = { 'google/gemini-4-carbon': 'google-ai-studio' };
+
 /** The request with its output ceiling held to the model's cap, if it has one (max_tokens or max_completion_tokens; set when neither is). */
 export function withOutputCap(body: Record<string, unknown>): Record<string, unknown> {
   const cap = typeof body.model === 'string' ? OUTPUT_CAPS[body.model] : undefined;
@@ -118,15 +127,16 @@ function metadataOf(header: string | null): Record<string, string | number> | nu
 
 /**
  * A message's thinking, where the model put it at the start of its text as <think>...</think> (Gemini does, asked to
- * include its thoughts, through the gateway's chat completions; checked 2026-12-16), moved to `reasoning_content`,
+ * include its thoughts, through the gateway's chat completions; checked 2026-12-16; from Google AI Studio it is
+ * <thought>...</thought>, 2026-12-18), moved to `reasoning_content`,
  * where OpenCode and every other model put it: so it is shown as thinking, and not sent back as the model's words.
  */
 export function thoughtsApart(message: Record<string, unknown>): Record<string, unknown> {
   if (typeof message.content !== 'string' || message.reasoning_content) return message;
-  const m = /^\s*<think>([\s\S]*?)<\/think>\s*/.exec(message.content);
+  const m = /^\s*<(think|thought)>([\s\S]*?)<\/\1>\s*/.exec(message.content);
   if (!m) return message;
   const rest = message.content.slice(m[0].length);
-  return { ...message, content: rest || null, reasoning_content: m[1].trim() };
+  return { ...message, content: rest || null, reasoning_content: m[2].trim() };
 }
 
 /**
@@ -204,7 +214,8 @@ async function aiCall(request: Request, env: AiEnv, fetcher: typeof fetch, count
   if (!env.AI) return answer(503, 'this Worker has no AI binding');
   const { model, ...input } = whole;
   try {
-    let out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
+    const only = PROVIDERS[model as string];
+    let out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) }, ...(only ? { extraHeaders: { 'cf-aig-allowed-providers': only } } : {}) });
     if (OUTPUT_CAPS[model as string] !== undefined) out = spentAsLength(out instanceof Response ? await out.json() : out, OUTPUT_CAPS[model as string]);
     if (!counted) {
       if (stream) return asStream(out instanceof Response ? await out.json() : out);

@@ -18,7 +18,7 @@ import type { PrepFile } from '../../src/harness/prep-file';
 import type { ThinkingEffort } from '../../src/server/api';
 import { AGENT_VERSION } from '../../src/harness/releases';
 import { budgetTokens } from '../../src/harness/spend';
-import { AI_HOST, aiFetch, type CompletionUsage } from './ai';
+import { AI_HOST, PROVIDERS, aiFetch, type CompletionUsage } from './ai';
 import type { Env } from './env';
 
 export const BOX_PORT = 4096;
@@ -102,10 +102,13 @@ const SAMPLING = ['temperature', 'top_p', 'top_k'];
  * (ai.ts moves it to `reasoning_content`), when asked to include its thoughts: a field of Google's own, sent to
  * Google's models only, which changes nothing else they do. What the caller set itself is kept.
  */
+/** Gemini's ask to include its thoughts. Vertex takes it as a field of the body; Google AI Studio refuses that ("Unknown
+ *  name \"google\"") and takes it inside `extra_body`, as Google's OpenAI-compatible API documents. */
+const THOUGHTS = { google: { thinking_config: { include_thoughts: true } } };
 export function withThoughtsShown(body: Record<string, unknown>, effort?: ThinkingEffort | null): Record<string, unknown> {
   let out = body;
   if (effort && out.reasoning_effort === undefined) out = { ...out, reasoning_effort: effort };
-  if (String(out.model ?? '').startsWith('google/') && out.google === undefined) out = { ...out, google: { thinking_config: { include_thoughts: true } } };
+  if (String(out.model ?? '').startsWith('google/') && out.google === undefined && out.extra_body === undefined) out = { ...out, ...(PROVIDERS[String(out.model)] === 'google-ai-studio' ? { extra_body: THOUGHTS } : THOUGHTS) };
   return out;
 }
 
@@ -294,8 +297,18 @@ export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig
   const headers = new Headers(request.headers);
   headers.set('cf-aig-metadata', JSON.stringify({ app: 'ore-war', match: cfg.matchId, player: cfg.repo, via: 'devbox' }));
   headers.delete('content-length');
-  return aiFetch(new Request(request.url, { method: request.method, headers, body: JSON.stringify(clean) }), env, fetch, count);
+  const send = (b: Record<string, unknown>) => aiFetch(new Request(request.url, { method: request.method, headers, body: JSON.stringify(b) }), env, fetch, count);
+  const res = await send(clean);
+  // A provider that refuses the thoughts field we add (Google AI Studio refused the `google` field, "Unknown name
+  // \"google\": Cannot find field", the gateway's 7003, when the gateway fell back to it from Vertex: Gemini 4 Carbon
+  // lost a wake-up and its debrief to it in match y9308rm09g0e15x3): the call is sent once more without it, so the
+  // turn goes on with its thinking unshown.
+  const added = (['google', 'extra_body'] as const).filter((k) => clean[k] !== undefined && (body as Record<string, unknown>)[k] === undefined);
+  if (res.status === 400 && added.length && GOOGLE_REFUSED.test(await res.clone().text())) return send(Object.fromEntries(Object.entries(clean).filter(([k]) => !added.includes(k as never))));
+  return res;
 }
+/** What Google AI Studio answers a request carrying the `google` field (withThoughtsShown). */
+export const GOOGLE_REFUSED = /Unknown name \\*"(google|extra_body)\\*"/;
 
 /** The player's repository: git's smart HTTP to Artifacts, with a token minted for this request. */
 /** Where a box keeps its disk between matches: GET and PUT http://store.internal/home.tgz. */
