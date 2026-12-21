@@ -32,6 +32,14 @@ function showLadder(p: LadderPage): void {
   $('placement-box').hidden = !p.placement.length;
   $('placement-note').textContent = `A team's rating is shown once it has played ${p.placementMatches} ranked matches.`;
   $('placement').replaceChildren(...p.placement.map((t) => h('li', {}, h('a', { href: teamPagePath(t.handle) }, h('b', {}, t.handle)), h('span', { class: 'note' }, ` ${ratingText(t, p.placementMatches)}, ${record(t)}`))));
+  $('home-box').hidden = !p.home?.length;
+  $('home-rows').replaceChildren(...(p.home ?? []).map((m, i) => h('tr', {},
+    h('td', { class: 'pos' }, m.rating === null ? '' : String(i + 1)),
+    h('td', { class: 'who' }, m.model, ' ', h('span', { class: 'note digest', title: m.digest ? `weights sha256:${m.digest}` : 'its server gave no digest for the weights' }, m.digest ? m.digest.slice(0, 12) : 'weights not given')),
+    m.rating === null ? h('td', { class: 'num note' }, `placement ${Math.min(m.matches, p.placementMatches)}/${p.placementMatches}`) : h('td', { class: 'num rating' }, String(m.rating), h('small', {}, ` ± ${m.spread}`)),
+    h('td', { class: 'num' }, record(m)),
+    h('td', { class: 'num' }, String(m.machines)),
+  )));
   $('models-box').hidden = !p.models.length;
   $('models').replaceChildren(...p.models.map((m) => h('li', {}, h('b', {}, m.model), h('span', { class: 'note' }, ` ${m.teams} team${m.teams === 1 ? '' : 's'}`))));
   $('ladder').hidden = false;

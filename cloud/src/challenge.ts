@@ -9,6 +9,7 @@ import { CHALLENGE_CODE, challengePath, watchPath, type AcceptChallengeResponse,
 import { freshMap } from '../../src/server/map-pick';
 import type { WaitReply } from '../../src/harness/team';
 import type { TeamRow } from './accounts';
+import type { HomeModel } from '../../src/server/api';
 import { newToken, sha256Hex } from './accounts';
 
 export { sha256Hex };
@@ -49,6 +50,8 @@ export interface ChallengeRow {
   ranked: boolean;
   /** Whether each side takes no direct messages from the other, as its team had it set when it joined. */
   quiet: [boolean, boolean];
+  /** An @home match (cloud/src/lobby.ts): the local model each side plays with, as its machine reported it. */
+  home?: [HomeModel, HomeModel] | null;
   matchId: string | null; error: string | null;
 }
 export interface ChallengeStore {
@@ -241,7 +244,7 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
 /** Challenges kept in memory: the stand-in's store (scripts/dev-hosted.ts), and the tests'. */
 export function memoryChallenges(): ChallengeStore & { rows: Map<string, ChallengeRow> } {
   const rows = new Map<string, ChallengeRow>();
-  const copy = (r: ChallengeRow): ChallengeRow => ({ ...r, names: [...r.names], hashes: [...r.hashes], heard: [...r.heard], teams: [...r.teams], quiet: [...r.quiet] });
+  const copy = (r: ChallengeRow): ChallengeRow => ({ ...r, names: [...r.names], hashes: [...r.hashes], heard: [...r.heard], teams: [...r.teams], quiet: [...r.quiet], ...(r.home ? { home: [{ ...r.home[0] }, { ...r.home[1] }] } : {}) });
   return {
     rows,
     get: async (code) => { const r = rows.get(code); return r ? copy(r) : null; },

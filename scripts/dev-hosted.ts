@@ -139,7 +139,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const ladderSource: LadderSource = {
     results: async () => [...challenges.rows.values()].filter((c) => c.ranked && c.matchId && c.teams[0] && c.teams[1]).flatMap((c) => {
       const m = matches.get(c.matchId!);
-      return m && m.info.status === 'done' && m.info.finished && !m.info.void ? rankedResult(m.info.id, m.info.finished, [c.teams[0]!, c.teams[1]!], m.info.factions) : [];
+      return m && m.info.status === 'done' && m.info.finished && !m.info.void ? rankedResult(m.info.id, m.info.finished, [c.teams[0]!, c.teams[1]!], m.info.factions, c.home) : [];
     }).sort((a, b) => a.finished - b.finished),
     teams: async (ids) => (await Promise.all(ids.map((id) => accounts.team(id)))).filter((t) => t !== null),
     queued: async () => [...lobby.rows.values()].filter((r) => r.code === null).length,

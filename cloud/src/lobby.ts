@@ -8,12 +8,12 @@
 // its own, and gives the other back if its own was claimed first. Two waits pairing at once lose a round, not a team.
 //
 // Nothing from Workers or Node is used here, so the Worker (rows in D1: lobby-store.ts) and its stand-in run it.
-import { LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, challengePath, type ApiError, type LobbyReply } from '../../src/server/api';
+import { HOME_MODEL_NAME, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, challengePath, homeKey, type ApiError, type HomeModel, type LobbyReply } from '../../src/server/api';
 import { RATING } from '../../src/server/ratings';
 import { SIGN_IN, signedIn, type AccountStore, type TeamRow } from './accounts';
 import { busyWith, newCode, type ChallengeDeps } from './challenge';
 import { outdated } from './kit-version';
-import { skillOf, type Ladder } from './ladder';
+import { homeSkillOf, skillOf, type Ladder } from './ladder';
 import { BadRequest, readLimitedJson } from './validate';
 
 export const LOBBY = {
@@ -43,6 +43,8 @@ export interface QueueRow {
   mu: number;
   /** The challenge it was paired into; null while it waits. */
   code: string | null;
+  /** In the @home pool: the local model its machine plays with (`orewar home`). Null: a team in the ranked queue. */
+  home: HomeModel | null;
 }
 export interface LobbyStore {
   get(team: string): Promise<QueueRow | null>;
@@ -78,6 +80,16 @@ const json = (body: LobbyReply, status = 200): Response => Response.json(body, {
 const fail = (status: number, error: string): Response => Response.json({ error } satisfies ApiError, { status, headers: { 'cache-control': 'no-store' } });
 const SEAT = /^[0-9a-f]{64}$/;
 
+/** The local model an @home machine says it plays with, checked: a name of the usual shape, and a digest of 64 hex
+ *  digits or none. Absent: not an @home machine. */
+function homeOf(value: unknown): HomeModel | null {
+  if (value === undefined || value === null) return null;
+  const v = value as { model?: unknown; digest?: unknown };
+  if (typeof v !== 'object' || typeof v.model !== 'string' || !HOME_MODEL_NAME.test(v.model)) throw new BadRequest('home.model: the local model\'s name, as its model server lists it (1 to 100 letters, digits and . _ : / @ + -)');
+  if (v.digest !== null && v.digest !== undefined && (typeof v.digest !== 'string' || !/^[0-9a-f]{64}$/.test(v.digest))) throw new BadRequest('home.digest: the SHA-256 of its weights (64 hex digits), or null');
+  return { model: v.model, digest: typeof v.digest === 'string' ? v.digest : null };
+}
+
 /** The rating band, in points either side, for a pair the longer-waiting of which has waited `ms`. */
 export const bandOf = (ms: number): number => (ms >= LOBBY.band.openAfterMs ? Infinity : LOBBY.band.start + LOBBY.band.widen * Math.floor(ms / LOBBY.band.everyMs));
 /** Two skills apart, in the points the ladder shows. */
@@ -103,14 +115,18 @@ export async function lobbyApi(request: Request, path: string, host: LobbyHost):
       const body = await readLimitedJson(request, host.maxBodyBytes);
       const seat = typeof body === 'object' && body !== null ? (body as { seat?: unknown }).seat : undefined;
       if (typeof seat !== 'string' || !SEAT.test(seat)) throw new BadRequest('seat: the SHA-256 (64 hex digits) of the token your kit made for the match');
+      const home = homeOf(typeof body === 'object' && body !== null ? (body as { home?: unknown }).home : undefined);
       const why = unfit(team, now) ?? await busyWith(host.challenges, team.id);
       if (why) return fail(409, why);
       const had = await store.get(team.id);
       if (had?.code) return json(await paired(host, had));
-      const mu = skillOf(await host.ladder(), team.id).mu;
-      await store.put({ team: team.id, joined: had?.joined ?? now, heard: now, seat, mu, code: null });
+      const ladder = await host.ladder();
+      const mu = (home ? homeSkillOf(ladder, home) : skillOf(ladder, team.id)).mu;
+      await store.put({ team: team.id, joined: had?.joined ?? now, heard: now, seat, mu, code: null, home });
       const others = (await store.sweep(now - LOBBY.stayMs)) - 1;
-      return json({ waiting: true, retry: LOBBY.pollS, text: `${team.handle} is in the queue for a ranked match${others > 0 ? `, with ${others} other team${others === 1 ? '' : 's'}` : ''}. \`orewar wait\` holds until you are paired and your match begins.` });
+      return json({ waiting: true, retry: LOBBY.pollS, text: home
+        ? `${team.handle} is in the @home queue with ${home.model}${others > 0 ? `; ${others} other team${others === 1 ? ' is' : 's are'} queued` : ''}. It is paired only with other @home machines.`
+        : `${team.handle} is in the queue for a ranked match${others > 0 ? `, with ${others} other team${others === 1 ? '' : 's'}` : ''}. \`orewar wait\` holds until you are paired and your match begins.` });
     }
     if (path === LOBBY_LEAVE_PATH) {
       await request.body?.cancel().catch(() => {});
@@ -156,9 +172,12 @@ const pairedText = (opponent: string, code: string): string => `Paired with ${op
 /** Pairs the team with the nearest team waiting within the band, if there is one. */
 async function pair(host: LobbyHost, team: TeamRow, me: QueueRow): Promise<LobbyReply | null> {
   const { store } = host, now = host.now(), deps = host.challenges;
+  // Each pool pairs only within itself: teams with teams, @home machines with @home machines. At home, two machines
+  // with the same local model come last: a model against itself rates nothing.
+  const same = (c: QueueRow): number => (me.home && c.home && homeKey(c.home) === homeKey(me.home) ? 1 : 0);
   const near = (await store.waiting(now - LOBBY.heardMs))
-    .filter((c) => c.team !== me.team && apart(c.mu, me.mu) <= bandOf(now - Math.min(c.joined, me.joined)))
-    .sort((a, b) => apart(a.mu, me.mu) - apart(b.mu, me.mu) || a.joined - b.joined);
+    .filter((c) => c.team !== me.team && !c.home === !me.home && apart(c.mu, me.mu) <= bandOf(now - Math.min(c.joined, me.joined)))
+    .sort((a, b) => same(a) - same(b) || apart(a.mu, me.mu) - apart(b.mu, me.mu) || a.joined - b.joined);
   for (const other of near) {
     if ((await deps.store.pairedSince(me.team, other.team, now - 24 * 3600_000)) >= LOBBY.pairsPerDay) continue;
     const them = await host.accounts.team(other.team);
@@ -175,6 +194,7 @@ async function pair(host: LobbyHost, team: TeamRow, me: QueueRow): Promise<Lobby
       code, created: now, expires: now + LOBBY.readyMs, status: 'accepted', changed: now, ranked: true,
       names: [rows[0][0].handle, rows[1][0].handle.toLowerCase() === rows[0][0].handle.toLowerCase() ? `${rows[1][0].handle} (2)` : rows[1][0].handle],
       hashes: [rows[0][1].seat, rows[1][1].seat], heard: [0, 0], teams: [rows[0][0].id, rows[1][0].id], quiet: [!rows[0][0].dms, !rows[1][0].dms], matchId: null, error: null,
+      ...(rows[0][1].home && rows[1][1].home ? { home: [rows[0][1].home, rows[1][1].home] as [HomeModel, HomeModel] } : {}),
     });
     await store.remove(me.team);
     return { code, opponent: them.handle, expires: now + LOBBY.readyMs, text: pairedText(them.handle, code) };
@@ -188,7 +208,7 @@ export function memoryLobby(): LobbyStore & { rows: Map<string, QueueRow> } {
   return {
     rows,
     get: async (t) => (rows.has(t) ? { ...rows.get(t)! } : null),
-    put: async (r) => { rows.set(r.team, { ...r }); },
+    put: async (r) => { rows.set(r.team, { ...r, home: r.home ?? null }); },
     heard: async (t, at) => { const r = rows.get(t); if (r) r.heard = at; },
     waiting: async (since) => [...rows.values()].filter((r) => r.code === null && r.heard > since).map((r) => ({ ...r })),
     claim: async (t, code) => { const r = rows.get(t); if (!r || r.code !== null) return false; r.code = code; return true; },

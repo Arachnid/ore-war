@@ -567,3 +567,6 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 /* A command mentioned inside a step's note is a word in the sentence, not a block of its own. */
 .kit-steps span code { display: inline; background: none; border: 0; padding: 0; white-space: normal; }
 .kit-guide .kit-rules li { margin: 6px 0; }
+
+/* The @home board (ladder.html): a local model's digest beside its name. */
+#home-rows .digest { font: 12px var(--mono); font-weight: 400; }

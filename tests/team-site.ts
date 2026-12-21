@@ -14,7 +14,7 @@ import { ladderApi, ladderOf, type LadderSource, type RankedResult } from '../cl
 import { lobbyApi, memoryLobby } from '../cloud/src/lobby';
 import type { Moderate } from '../cloud/src/moderation';
 import { BadRequest } from '../cloud/src/validate';
-import { kit } from '../src/devbox/kit';
+import { kit, type KitOptions } from '../src/devbox/kit';
 import { orewar } from '../src/devbox/orewar';
 import { serve } from '../src/server/http';
 
@@ -89,9 +89,11 @@ export async function player(url: string, handle?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'orewar-team-'));
   const env = { OREWAR_CONFIG: join(dir, 'team.json'), OREWAR_SITE: url };
   const notes: string[] = [];
-  const run = async (cmd: string, ...args: string[]): Promise<{ code: number; out: string }> => {
+  /** A command; a last argument that is not a string is options for the kit (`orewar home`'s probes and model). */
+  const run = async (cmd: string, ...args: (string | KitOptions)[]): Promise<{ code: number; out: string }> => {
     const lines: string[] = [];
-    const code = await kit(cmd, args, env, (t) => lines.push(t), dir, { note: (t) => notes.push(t), pause: () => sleep(15), retries: 3 });
+    const extra = typeof args.at(-1) === 'object' ? args.pop() as KitOptions : {};
+    const code = await kit(cmd, args as string[], env, (t) => lines.push(t), dir, { note: (t) => notes.push(t), pause: () => sleep(15), retries: 3, ...extra });
     return { code, out: lines.join('\n') };
   };
   /** Through `orewar` itself, as at a shell: the game's commands, and the kit's. */

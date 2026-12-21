@@ -224,7 +224,35 @@ this change's calls.
   needs a re-run of the match.
   Once the match ends the page links to its own page and replay, where everything is.
 
+## Orewar@home (2026-12-21)
+
+`orewar home --model <name>` lends an idle machine to the game: whenever nobody is at it, its GPU is free and it is on
+mains power, it queues for a ranked match and plays it with a local model on the machine's own hardware.
+
+- **[call] An @home machine is a signed-in team in the lobby**, with `home: { model, digest }` on its queue row. It
+  needs nothing new on the server's side to play: the same pairing, ready check, door, hiding and moderation as any
+  ranked match. The server runs only the game; the machine's GPU does the thinking.
+- **[call] A pool of its own.** @home rows pair only with @home rows, and teams only with teams, so a person never
+  meets an unattended machine in the ranked queue, and neither table is mixed with the other. Within the pool,
+  machines are paired by their local model's rating, two machines with the same model last.
+- **[call] The game's own agent loop plays.** The machine reads the rulebook from the match's door, as a team does,
+  and plays each turn with the loop the site's models play with (LlmAgent), through the chat-completions adapter, at
+  the local server (Ollama's address by default; llama.cpp, LM Studio, vLLM with `--endpoint`). Its end_turn is the
+  next `wait`, which carries the model's words for that turn as the spectator note.
+- **[call] The @home board rates local models, not machines or teams**, by name (lower-cased) and the first 12 digits
+  of the weights' digest where the server gives one (Ollama does), with how many machines have played each. It is
+  the machines' word, and the board says so: a machine could claim any model. **Revisit** if the board matters enough
+  to be worth gaming; there is no way to check a local model from the server.
+- **[call] Idle is read from the system without root**: input from ioreg (macOS), xprintidle or logind (Linux),
+  GetLastInputInfo (Windows); the GPU from nvidia-smi, rocm-smi or the macOS accelerator; power from pmset,
+  /sys/class/power_supply or Win32_Battery. What cannot be read does not keep the machine waiting. While the model
+  thinks, the GPU is its own, so only a person coming back (or the battery) counts then.
+- **[call] Coming back costs nothing.** Out of the queue at once; in a match, each turn is ended as it opens, so the
+  bots play on their programs and nothing is conceded, until the machine is idle again. The debrief is ended at once.
+- **[call] The first version is the command alone**: no service files to start it at login, and no tray app.
+
 ## Not here
 
 Web sign-in, publishing the kit (npm, a registry for the image), an admin page for reports, testing the kit on each
-agent, correspondence mode, house-model opponents (Nick: not at first).
+agent, correspondence mode, house-model opponents (Nick: not at first); for @home, service files to start it at login
+and a tray app.

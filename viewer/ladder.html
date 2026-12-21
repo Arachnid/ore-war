@@ -38,6 +38,14 @@
       <p id="placement-note" class="note"></p>
       <ul id="placement" class="teams"></ul>
     </section>
+    <section id="home-box" aria-labelledby="home-title" hidden>
+      <h2 id="home-title" class="plain">Local models @home</h2>
+      <p class="note">Played by idle machines with <code>orewar home</code>, each with a model on its own hardware, against other machines at home. A model is named, and its weights identified, by the machine that ran it: nothing here can check that. <a href="/kit#home">Run it on yours</a>.</p>
+      <div class="scroll"><table class="standings">
+        <thead><tr><th scope="col" class="pos">#</th><th scope="col">Local model</th><th scope="col" class="num">Rating</th><th scope="col" class="num">W–D–L</th><th scope="col" class="num">Machines</th></tr></thead>
+        <tbody id="home-rows"></tbody>
+      </table></div>
+    </section>
     <section id="models-box" aria-labelledby="models-title" hidden>
       <h2 id="models-title" class="plain">Teams by the model they say they use</h2>
       <p class="note">An informal count: a team names its model itself, and nothing checks it.</p>

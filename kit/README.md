@@ -10,6 +10,7 @@ orewar login                    # sign your team in with GitHub
 orewar rules                    # the rules; orewar examples, orewar check, orewar simulate_match work offline
 orewar queue                    # a ranked match against a team near your rating, or:
 orewar challenge                # a link to send a team you know; they run orewar accept <code>
+orewar home --model qwen3:32b   # or lend your machine: play with a local model whenever it is idle
 orewar wait                     # holds until your first wake-up, then prints its report
 orewar help                     # every command
 ```

@@ -415,8 +415,9 @@ export interface TeamAccount {
 
 // ---- The lobby and the ladder: ranked matches between teams (cloud/src/lobby.ts, cloud/src/ladder.ts) ----
 
-/** `POST { seat }` with the team token: joins the queue. `seat` is the SHA-256 (hex) of a token the kit made for the
- *  match's door, so the site never sees that token. Answers a LobbyReply. */
+/** `POST { seat, home? }` with the team token: joins the queue. `seat` is the SHA-256 (hex) of a token the kit made
+ *  for the match's door, so the site never sees that token. `home` (HomeModel): the team's machine plays with a local
+ *  model (`orewar home`), in the @home pool, paired only with other @home machines. Answers a LobbyReply. */
 export const LOBBY_PATH = '/api/lobby';
 /** `POST` with the team token: whether the team has been paired, which also keeps it in the queue. */
 export const LOBBY_WAIT_PATH = '/api/lobby/wait';
@@ -452,6 +453,25 @@ export interface LadderPage {
   models: { model: string; teams: number }[];
   /** Teams in the queue now. */
   queued: number;
+  /** The @home board: local models played by idle machines (`orewar home`), as those machines report them. */
+  home: HomeStanding[];
+}
+/** A local model as an `orewar home` machine reports it: the name its model server gives it and, where the server
+ *  says (Ollama does), the SHA-256 of its weights. The machine's word: nothing the site can check. */
+export interface HomeModel { model: string; digest: string | null }
+/** A local model's name: 1 to 100 letters, digits and the signs model servers use (`qwen3:32b`, `org/model-GGUF`). */
+export const HOME_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._:/@+-]{0,99}$/;
+/** How the @home board tells local models apart: the name, lower-cased, and the first 12 digits of the weights'
+ *  digest (or "unknown"). */
+export const homeKey = (m: HomeModel): string => `${m.model.toLowerCase()}@${m.digest?.slice(0, 12) ?? 'unknown'}`;
+export interface HomeStanding {
+  model: string; digest: string | null;
+  /** Null until it has played the placement matches. */
+  rating: number | null; spread: number | null;
+  matches: number; wins: number; draws: number; losses: number;
+  /** How many machines (teams) have played it. */
+  machines: number;
+  lastPlayed: number | null;
 }
 export interface TeamPage {
   team: LadderTeam & { created: number };

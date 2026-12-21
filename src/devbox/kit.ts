@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path';
 import { KIT_HEADER, KIT_UPDATE, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type GitHubSignIn, type TeamAccount, type TokenReply } from '../server/api';
 import type { WaitReply } from '../harness/team';
 import { AGENT_VERSION } from '../harness/releases';
+import type { HomeOptions } from './home';
 
 type Out = (text: string) => void;
 export interface KitEnv { OREWAR_SITE?: string; OREWAR_CONFIG?: string; XDG_CONFIG_HOME?: string; HOME?: string }
@@ -40,7 +41,7 @@ export interface TeamFile { site: string; code: string; token: string; name: str
 interface KitFile { account?: Account; challenge?: TeamFile }
 
 export const DEFAULT_SITE = 'https://orewars.ai';
-export const KIT_COMMANDS = new Set(['version', 'login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
+export const KIT_COMMANDS = new Set(['home', 'version', 'login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
 export const KIT_HELP = [
   'Team commands (playing from your own machine):',
   '  version            which release of the game this kit was built at (the site refuses a kit behind it, and says what changed)',
@@ -55,6 +56,7 @@ export const KIT_HELP = [
   '  ping               say you are still there: keeps your turn open while you think',
   '  view               print the private link to your own viewer of the match: what your side knows, live',
   '  leave              leave the queue, or the challenge on this machine (taking it back, if nobody has accepted it yet)',
+  '  home               Ore Wars at home: play ranked matches with a local model whenever this machine is idle (--model <name>, --endpoint <url>, --idle-minutes <n>, --gpu-busy <percent>, --context <tokens>, --check)',
 ].join('\n');
 
 export const teamFilePath = (env: KitEnv): string => env.OREWAR_CONFIG || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config'), 'orewar', 'team.json');
@@ -115,6 +117,8 @@ export interface KitOptions {
   retries?: number;
   /** Stands in for the pause between two tries. For tests. */
   pause?: (ms: number) => Promise<void>;
+  /** For `orewar home`: what is read of the machine, and the local model's fetch (tests). */
+  home?: Pick<HomeOptions, 'probes' | 'fetchModel' | 'signal' | 'pollMs'>;
 }
 
 /** Runs one of KIT_COMMANDS. Exit status as `orewar`'s: 0 done, 1 refused (the text says why), 2 nothing was run. */
@@ -143,6 +147,25 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     if (named.dms !== undefined) set.dms = !/^(off|no|false|0)$/i.test(named.dms);
     return Object.keys(set).length ? set : null;
   };
+
+  if (cmd === 'home') {
+    const num = (key: string): number | undefined | null => (named[key] === undefined ? undefined : Number.isFinite(Number(named[key])) && Number(named[key]) > 0 ? Number(named[key]) : null);
+    if (!named.model) { out('say which local model: orewar home --model <name> (as your model server lists it: `ollama list`)'); return 2; }
+    const idleMinutes = num('idle_minutes'), gpuBusyPercent = num('gpu_busy'), contextTokens = num('context');
+    if (idleMinutes === null || gpuBusyPercent === null || contextTokens === null) { out('--idle-minutes, --gpu-busy and --context take a positive number'); return 2; }
+    const { home } = await import('./home');
+    // Ctrl-C once: out of the queue, or the match's turns ended as they open, and then out. Twice: out at once.
+    const stop = new AbortController();
+    const onInt = (): void => { if (stop.signal.aborted) process.exit(130); (o.note ?? out)('Stopping: out of the queue, or the turns of the match in hand ended for the bots. Ctrl-C again to stop at once.'); stop.abort(); };
+    if (!o.home?.signal) process.on('SIGINT', onInt);
+    try {
+      return await home(account ?? null, {
+        model: named.model, ...(named.endpoint ? { endpoint: named.endpoint } : {}), ...(named.check !== undefined ? { check: true } : {}), ...(named.once !== undefined ? { once: true } : {}),
+        idle: { ...(idleMinutes ? { idleMinutes } : {}), ...(gpuBusyPercent ? { gpuBusyPercent } : {}) }, ...(contextTokens ? { contextTokens } : {}),
+        signal: o.home?.signal ?? stop.signal, ...(o.pause ? { pause: o.pause } : {}), ...(o.home ?? {}),
+      }, (t) => (o.note ?? out)(t));
+    } finally { process.off('SIGINT', onInt); }
+  }
 
   if (cmd === 'version') {
     out(`orewar kit, built at release ${AGENT_VERSION} of the game. \`${KIT_UPDATE}\` updates it.`);
