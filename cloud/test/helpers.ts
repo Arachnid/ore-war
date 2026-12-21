@@ -48,9 +48,9 @@ export async function post(path: string, body: unknown, headers: Record<string, 
   }));
 }
 export const get = (path: string): Promise<Response> => app.fetch(new Request(`${BASE}${path}`));
-/** Signs a team in (the test GitHub approves the code at once, as the account it names) and answers its team token. */
+/** Signs a team in (with a token the test GitHub reads as the account it names) and answers its team token. */
 export async function signIn(login: string): Promise<string> {
-  const r = await (await post('/api/auth/token', { device_code: login, label: 'test' })).json() as { token?: string; error?: string };
+  const r = await (await post('/api/auth/token', { github_token: `gho_${login}`, label: 'test' })).json() as { token?: string; error?: string };
   if (!r.token) throw new Error(`not signed in: ${r.error}`);
   return r.token;
 }

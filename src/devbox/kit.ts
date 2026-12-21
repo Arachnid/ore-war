@@ -25,7 +25,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { KIT_HEADER, KIT_UPDATE, AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type TeamAccount, type TokenReply } from '../server/api';
+import { KIT_HEADER, KIT_UPDATE, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type GitHubSignIn, type TeamAccount, type TokenReply } from '../server/api';
 import type { WaitReply } from '../harness/team';
 import { AGENT_VERSION } from '../harness/releases';
 
@@ -152,34 +152,56 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
   if (cmd === 'login') {
     const site = (named.site || env.OREWAR_SITE || account?.site || DEFAULT_SITE).replace(/\/$/, '');
     if (!siteOf(site)) { out(`--site: "${site}" is not an http(s) address`); return 2; }
-    let start;
-    try { start = await post(site + AUTH_DEVICE_PATH, {}); } catch (e) { return unreachable(site, e); }
-    if (start.status !== 200) { out(`cannot sign in: ${said(start.json, start.status)}`); return 1; }
-    const d = start.json as unknown as DeviceStart;
+    // GitHub's device flow is run from here, not by the site: GitHub limits unauthenticated calls by address, and the
+    // site shares its addresses with much of Cloudflare. The site only says which app to sign in to.
+    let how;
+    try { how = await call('GET', site + AUTH_GITHUB_PATH); } catch (e) { return unreachable(site, e); }
+    if (how.status !== 200) { out(`cannot sign in: ${said(how.json, how.status)}`); return 1; }
+    const { client_id: clientId, web } = how.json as unknown as GitHubSignIn;
+    const github = new URL(web, `${site}/`).href.replace(/\/$/, '');
+    const ask = async (path: string, fields: Record<string, string>): Promise<Record<string, unknown>> => {
+      const res = await fetch(github + path, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'orewar-kit' }, body: new URLSearchParams({ client_id: clientId, ...fields }).toString() });
+      if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+      return (await res.json()) as Record<string, unknown>;
+    };
+    let d: DeviceStart;
+    try {
+      const r = await ask('/login/device/code', { scope: '' });
+      if (typeof r.device_code !== 'string' || typeof r.user_code !== 'string') { out(`cannot sign in: GitHub gave no code (${String(r.error_description ?? r.error ?? 'no reason given')})`); return 1; }
+      d = { device_code: r.device_code, user_code: r.user_code, verification_uri: String(r.verification_uri ?? 'https://github.com/login/device'), interval: Number(r.interval ?? 5), expires_in: Number(r.expires_in ?? 900) };
+    } catch (e) { out(`cannot sign in: GitHub could not start a sign-in (${(e as Error).message}); try again in a minute.`); return 1; }
     // The person has to see this now, not when the command ends.
     (o.note ?? out)(`To sign your team in, open ${d.verification_uri} and enter the code ${d.user_code} (within ${Math.round(d.expires_in / 60)} minutes).`);
-    let interval = Math.max(1, d.interval), failures = 0;
+    let interval = Math.max(1, d.interval), failures = 0, githubToken: string;
     const until = Date.now() + d.expires_in * 1000;
     for (;;) {
       if (Date.now() > until) { out('The code expired before it was approved: run `orewar login` again.'); return 1; }
       await pause(interval * 1000);
       let r;
-      try { r = await post(site + AUTH_TOKEN_PATH, { device_code: d.device_code, label: hostname().slice(0, 60) || 'orewar' }); }
-      catch (e) { if (++failures > (o.retries ?? 20)) return unreachable(site, e); continue; }
-      const reply = r.json as TokenReply;
-      if (reply.pending) { if (reply.interval) interval = reply.interval; continue; }
-      if (r.status !== 200 || !reply.token || !reply.team) { out(`not signed in: ${said(r.json, r.status)}`); return 1; }
-      let team = reply.team;
-      saveFile(env, { ...loadFile(env), account: { site, token: reply.token, handle: team.handle } });
-      const set = changes();
-      if (set) {
-        const c = await post(site + TEAM_PATH, set, reply.token).catch(() => null);
-        if (c?.status === 200) { team = c.json as unknown as TeamAccount; saveFile(env, { ...loadFile(env), account: { site, token: reply.token, handle: team.handle } }); }
-        else out(`(signed in, but the team was not changed: ${c ? said(c.json, c.status) : 'the site could not be reached'})`);
-      }
-      out([`Signed in as ${describe(team)}`, '', 'Next: `orewar challenge` makes a challenge to send another team; `orewar accept <code>` takes one up.'].join('\n'));
-      return 0;
+      try { r = await ask('/login/oauth/access_token', { device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }); }
+      catch (e) { if (++failures > (o.retries ?? 20)) { out(`not signed in: GitHub could not be asked (${(e as Error).message})`); return 1; } continue; }
+      if (typeof r.access_token === 'string') { githubToken = r.access_token; break; }
+      if (r.error === 'authorization_pending') continue;
+      if (r.error === 'slow_down') { interval = typeof r.interval === 'number' ? r.interval : interval + 5; continue; }
+      out(r.error === 'expired_token' ? 'The code expired before it was approved: run `orewar login` again.'
+        : r.error === 'access_denied' ? 'not signed in: the sign-in was refused at GitHub' : `not signed in: GitHub refused the sign-in (${String(r.error ?? 'no reason given')})`);
+      return 1;
     }
+    // The site reads who the account is with GitHub's token, once, and gives the team a token of its own.
+    let r;
+    try { r = await post(site + AUTH_TOKEN_PATH, { github_token: githubToken, label: hostname().slice(0, 60) || 'orewar' }); } catch (e) { return unreachable(site, e); }
+    const reply = r.json as TokenReply;
+    if (r.status !== 200 || !reply.token || !reply.team) { out(`not signed in: ${said(r.json, r.status)}`); return 1; }
+    let team = reply.team;
+    saveFile(env, { ...loadFile(env), account: { site, token: reply.token, handle: team.handle } });
+    const set = changes();
+    if (set) {
+      const c = await post(site + TEAM_PATH, set, reply.token).catch(() => null);
+      if (c?.status === 200) { team = c.json as unknown as TeamAccount; saveFile(env, { ...loadFile(env), account: { site, token: reply.token, handle: team.handle } }); }
+      else out(`(signed in, but the team was not changed: ${c ? said(c.json, c.status) : 'the site could not be reached'})`);
+    }
+    out([`Signed in as ${describe(team)}`, '', 'Next: `orewar challenge` makes a challenge to send another team; `orewar accept <code>` takes one up.'].join('\n'));
+    return 0;
   }
 
   if (cmd === 'whoami' || cmd === 'team' || cmd === 'logout') {

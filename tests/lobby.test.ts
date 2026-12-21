@@ -113,7 +113,7 @@ describe('the lobby', () => {
     const s = await site(closers);
     const fresh = await player(s.url);
     // The stand-in GitHub makes accounts named new… today.
-    const got = await (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: 'newbie' }) })).json() as { token: string };
+    const got = await (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ github_token: 'fake_newbie' }) })).json() as { token: string };
     const r = await fetch(`${s.url}/api/lobby`, { method: 'POST', headers: { authorization: `Bearer ${got.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ seat: 'a'.repeat(64) }) });
     expect(r.status).toBe(409);
     expect((await r.json() as { error: string }).error).toMatch(/^ranked matches need a GitHub account at least 30 days old; yours is 0\./);
