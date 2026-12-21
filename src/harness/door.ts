@@ -29,8 +29,8 @@ const IN_THE_BOX: Record<string, string> = {
 
 /** The debrief's questions about the match just played: `orewar sim <query> --match` asks them, so that one set of
  *  commands reads practice matches and the real one alike (agents rarely found unit_history and match_events: 2 and
- *  13 uses in 32 debriefs). Not listed to a faction that plays from its repository, and not counted: they change
- *  nothing. */
+ *  13 uses in 32 debriefs). Not listed to a dev-box faction, and not counted: they change nothing. A team's are
+ *  listed, and kept in its debrief's transcript like the rest of what it runs. */
 export const RECORD_QUERIES = new Set(['match_record', 'unit_history', 'match_events', 'match_report']);
 
 /** save_design for a faction whose designs come from its repository. */
@@ -95,7 +95,7 @@ export class DoorSlot {
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name) && !RECORD_QUERIES.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && !Object.hasOwn(IN_THE_BOX, d.name) && !(RECORD_QUERIES.has(d.name) && !this.seat)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -106,7 +106,7 @@ export class DoorSlot {
     if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
     // Questions about the match just played (`orewar sim ... --match`): answered whatever the turn has left, uncounted.
-    if (this.repo && RECORD_QUERIES.has(name)) { const r = await tools.call(name, input ?? {}); return { status: 200, text: r.text + footerText(this.footer), ...(r.isError ? { isError: true } : {}) }; }
+    if (this.repo && !this.seat && RECORD_QUERIES.has(name)) { const r = await tools.call(name, input ?? {}); return { status: 200, text: r.text + footerText(this.footer), ...(r.isError ? { isError: true } : {}) }; }
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
     // Arguments that do not fit the command are refused before it is counted, saying what it takes: a wrong guess at
     // an argument's name must not cost a command (Muse spent all 12 of its first wake-up's on them, 2026-12-15).
@@ -128,7 +128,7 @@ export class DoorSlot {
   private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<ToolResult> {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
     // Practice matches and tests are played in the box, from its working tree, with no ration.
-    if (Object.hasOwn(IN_THE_BOX, name)) return { isError: true, text: IN_THE_BOX[name] };
+    if (Object.hasOwn(IN_THE_BOX, name)) return { isError: true, text: this.seat ? IN_THE_BOX[name].replace('in your dev box', 'on your own machine') : IN_THE_BOX[name] };
     if (name === 'set_livery') return this.livery(tools, repo, input);
     if (name !== 'save_design') {
       const r = await tools.call(name, input);
@@ -142,6 +142,8 @@ export class DoorSlot {
     try { d = await designFromRepo(repo(a.commit), a.name); } catch (e) {
       return { isError: true, text: `not saved: ${e instanceof RepoError ? e.message : `the repository could not be read: ${(e as Error).message}`}` };
     }
+    // A team's program is held to a size before it is compiled, as when it was sent as text.
+    if (this.seat && Buffer.byteLength(d.source) > HARNESS.team.sourceBytes) return { isError: true, text: `not saved: ${d.origin.path} is ${Buffer.byteLength(d.source)} bytes, and a program may be at most ${HARNESS.team.sourceBytes}` };
     // A design saved with no look in orewar.json gets the default look, whatever it had before: the file is the record.
     const r = await tools.call('save_design', { name: d.name, kind: d.kind, source: d.source, ...(d.kind === 'bot' ? { parts: d.parts, look: d.look ?? null } : { slots: d.slots ?? [] }) }, { origin: d.origin });
     return r.isError ? r : { text: `${d.origin.path} at ${d.origin.commit.slice(0, 12)}: ${r.text}`, ...(r.png ? { png: r.png } : {}) };

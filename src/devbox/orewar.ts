@@ -33,7 +33,8 @@ import { EXAMPLES } from '../harness/examples';
 import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
 import { setupRulebook } from '../harness/prompt';
-import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadTeam, type KitEnv } from './kit';
+import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadAccount, loadTeam, type KitEnv } from './kit';
+import { gitCredential, pushToMatch } from './team-git';
 import { KIT_HEADER } from '../server/api';
 import { AGENT_VERSION } from '../harness/releases';
 import { PROFILE_HELP, profileHere } from './profile';
@@ -63,6 +64,8 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   };
 
   const [cmd, ...rest] = argv;
+  // Asked by git, not by a person: the password to the team's repository (src/devbox/team-git.ts).
+  if (!inBox && cmd === 'git-credential') { const answer = gitCredential(rest[0], stdin(), loadAccount(env)); if (answer) out(answer); return 0; }
   if (!inBox && cmd && KIT_COMMANDS.has(cmd)) return kit(cmd, rest, env, out, cwd, { note });
   const LOCAL = inBox ? LOCAL_COMMANDS : `${LOCAL_COMMANDS}\n\n${KIT_HELP}`;
   if (cmd === 'examples') return examples(rest[0], out);
@@ -155,7 +158,9 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   // A command that reads your repository at a commit (save_design, when designs come from the repository) is given
   // your branch head, once what it reads is committed and pushed.
   if ((def?.schema as Schema | undefined)?.properties?.commit && input.commit === undefined) {
-    try { input.commit = pushedHead(cwd, typeof input.name === 'string' ? input.name : null, env.OREWAR_BRANCH); }
+    const account = team ? loadAccount(env) : null;
+    if (team && account?.site !== team.site) { out(`not run: you are not signed in to ${team.site} on this machine, so your commit cannot be pushed: \`orewar login --site ${team.site}\``); return 2; }
+    try { input.commit = pushedHead(cwd, typeof input.name === 'string' ? input.name : null, env.OREWAR_BRANCH, !!team); if (team && account) await pushToMatch(cwd, account, team.code, String(input.commit)); }
     catch (e) { out(`not run: ${(e as Error).message}`); return 2; }
   }
   // end_turn first checks that what is in play is what the agent meant (src/devbox/status.ts), and refuses once if not.
@@ -293,12 +298,13 @@ export function writeRepoFiles(cwd: string, files: RepoFile[]): RepoFile[] {
 /**
  * The commit at the head of the repository around `cwd`, after checking that orewar.json and the named design's source
  * file have no uncommitted changes, that this is the match's branch, and pushing it (so the game can read it, and it
- * is kept). Throws, saying what to do, if any of that is not so.
+ * is kept). Throws, saying what to do, if any of that is not so. `team`: a team's own machine, whatever
+ * branch it works on: the commit is only looked up, and its caller pushes it (src/devbox/team-git.ts pushToMatch).
  */
-export function pushedHead(cwd: string, design: string | null, branch?: string): string {
+export function pushedHead(cwd: string, design: string | null, branch?: string, team = false): string {
   // design null: the whole setup (orewar.json and every source it names) must be committed.
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-  try { git('rev-parse', '--show-toplevel'); } catch { throw new Error(`${cwd} is not in your repository: cd to it (/work) first`); }
+  try { git('rev-parse', '--show-toplevel'); } catch { throw new Error(team ? `${cwd} is not in a git repository, and only committed work can play: \`orewar repo\` clones your team's, then run this there` : `${cwd} is not in your repository: cd to it (/work) first`); }
   const on = git('branch', '--show-current');
   if (branch && on !== branch) throw new Error(`you are on ${on ? `branch ${on}` : 'no branch'}; this match plays from ${branch}. git checkout ${branch} (and merge or cherry-pick what you need) first`);
   const files = ['orewar.json'];
@@ -309,6 +315,7 @@ export function pushedHead(cwd: string, design: string | null, branch?: string):
   } catch { /* the game says what is wrong with orewar.json */ }
   const dirty = git('status', '--porcelain', '--', ...files.map((f) => `:(top)${f}`));
   if (dirty) throw new Error(`these have changes that are not committed, and only committed work can play:\n${dirty}\ngit add them and git commit, then run this again`);
+  if (team) return git('rev-parse', 'HEAD');
   try { git('push', '-q', 'origin', 'HEAD'); } catch (e) { throw new Error(`could not push ${on}: ${String((e as { stderr?: string }).stderr ?? (e as Error).message).trim().slice(0, 300)}`); }
   return git('rev-parse', 'HEAD');
 }

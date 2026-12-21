@@ -62,8 +62,9 @@ describe('strangers\' text', () => {
 
   it('is a team\'s to refuse, in its faction request', () => {
     const token = 'a'.repeat(32);
+    const repo = 'http://team.internal/team-0123456789abcdef01/abcdefghjkmn';
     const check = (team: unknown) => validateMatchRequest({ map: 'faultline', factions: [{ name: 'Aces', adapter: 'team', team }, { name: 'blue', adapter: 'scripted' }] }, { mapsDir: join(__dirname, '../maps'), models: false });
-    expect(check({ token, dms: false }).factions[0].team).toEqual({ token, dms: false });
-    expect(() => check({ token, dms: true })).toThrow(/team\.dms: false/);
+    expect(check({ token, repo, dms: false }).factions[0].team).toEqual({ token, repo, dms: false });
+    expect(() => check({ token, repo, dms: true })).toThrow(/team\.dms: false/);
   });
 });

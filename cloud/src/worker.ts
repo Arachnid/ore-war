@@ -26,7 +26,7 @@ import { validateShots } from '../../src/commentary/shots';
 import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
-import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_GIT_PATH, TEAM_PATH } from '../../src/server/api';
 import { challengesApi, depsOf, type ChallengeHost } from './challenges';
 import { lobbyApi } from './lobby';
 import { d1Ladder, d1Lobby } from './lobby-store';
@@ -37,6 +37,7 @@ import { accountsApi, githubOf } from './accounts';
 import { moderateFinished, reportMatch, reportsPage, setListing } from './listing';
 import { llamaGuard } from './moderation';
 import { d1Accounts } from './account-store';
+import { teamGitFetch, teamRepoUrl } from './team-repo';
 
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
@@ -140,6 +141,7 @@ function challengeHost(request: Request, env: Env): ChallengeHost {
     start: (factions, map) => startMatch(env, limits, { map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, spendCapUsd: limits.defaultSpendCapUsd }, false, Date.now()),
     door: (id, onward) => env.RUNNER.get(env.RUNNER.idFromName(id)).fetch(onward),
     match: async (id) => { const row = await rowOf(env, id); return row ? { over: row.status !== 'running', failed: row.status === 'failed', error: row.error } : null; },
+    repo: env.ARTIFACTS ? teamRepoUrl : null,
     limited: () => rateLimited(request, env, limits, Date.now()),
   };
 }
@@ -684,6 +686,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
       limited: () => rateLimited(request, env, limits, Date.now()),
     });
   }
+  if (path.startsWith(`${TEAM_GIT_PATH}/`)) return teamGitFetch(request, env.ARTIFACTS, d1Accounts(env.DB), Date.now());
   if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`)) return challengesApi(request, env, path, challengeHost(request, env));
   if (path === LOBBY_PATH || path === LOBBY_WAIT_PATH || path === LOBBY_LEAVE_PATH) {
     if (env.CHALLENGES !== 'open') { await request.body?.cancel().catch(() => {}); return fail(503, 'ranked matches are not open on this server'); }
