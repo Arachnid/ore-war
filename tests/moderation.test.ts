@@ -74,7 +74,7 @@ describe('a team\'s name', () => {
     expect((await a.run('team', '--model', 'rude model')).out).toBe('not changed: that model is not one the site will show (hate): choose another');
     expect((await a.run('team', '--handle', 'Polite')).out).toMatch(/^Changed\. Your team: Polite/);
     // A GitHub login moderation refuses is not used as a handle.
-    const got = await (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: 'rude-login' }) })).json() as { team: { handle: string } };
+    const got = await (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ github_token: 'fake_rude-login' }) })).json() as { team: { handle: string } };
     expect(got.team.handle).toMatch(/^team-[0-9a-f]{6}$/);
   });
 });

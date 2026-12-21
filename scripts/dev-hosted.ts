@@ -32,7 +32,7 @@ import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, movedTo, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../src/server/api';
 import type { MatchRequest } from '../src/server/protocol';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type AgentsPage, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
@@ -488,7 +488,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       return found ? json(res, 200, { ...found, commentated: found.matches.map((c) => c.match).filter((id) => cut.has(id)) }) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
-    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`) || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH
+    if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`) || path === AUTH_GITHUB_PATH || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path.startsWith('/api/fake-github/') || path === AUTH_LOGOUT_PATH || path === TEAM_PATH
       || path === LOBBY_PATH || path === LOBBY_WAIT_PATH || path === LOBBY_LEAVE_PATH || path === LADDER_PATH || path.startsWith('/api/teams/')) return challengeApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });

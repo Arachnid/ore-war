@@ -26,7 +26,7 @@ import { validateShots } from '../../src/commentary/shots';
 import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
-import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../../src/server/api';
 import { challengesApi, depsOf, type ChallengeHost } from './challenges';
 import { lobbyApi } from './lobby';
 import { d1Ladder, d1Lobby } from './lobby-store';
@@ -676,7 +676,7 @@ async function endpointsApi(request: Request, env: Env, path: string): Promise<R
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) return endpointsApi(request, env, path);
-  if (path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH) {
+  if (path === AUTH_GITHUB_PATH || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path === AUTH_LOGOUT_PATH || path === TEAM_PATH) {
     const limits = limitsOf(env);
     return accountsApi(request, path, {
       store: d1Accounts(env.DB), maxBodyBytes: limits.maxBodyBytes, now: () => Date.now(),

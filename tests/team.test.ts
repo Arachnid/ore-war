@@ -228,7 +228,7 @@ describe('a match request with teams', () => {
 const site = (o?: Parameters<typeof teamSite>[1]) => teamSite(closers, o);
 
 describe('a team', () => {
-  it('signs in with GitHub through the site, which keeps no GitHub token, and can sign out anywhere', async () => {
+  it('signs in with GitHub (the kit runs the device flow), the site keeps no GitHub token, and it can sign out anywhere', async () => {
     const s = await site();
     const a = await player(s.url);
     const signed = await a.run('login', '--handle', 'Aces', '--model', 'Claude Opus 5.5');
@@ -252,9 +252,15 @@ describe('a team', () => {
     expect((await b.run('whoami')).out).toMatch(/^Bees /);
 
     // Signing in again with the same GitHub account is the same team, on another machine.
-    const ask = async (code: string, label = 'laptop') => (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: code, label }) })).json() as Promise<{ token?: string; team?: { handle: string; tokens: unknown[] }; pending?: true; error?: string }>;
-    expect(await ask('pending-1')).toEqual({ pending: true });
-    expect(await ask('denied-1')).toEqual({ error: 'the sign-in was refused at GitHub' });
+    const ask = async (code: string, label = 'laptop') => (await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ github_token: `fake_${code}`, label }) })).json() as Promise<{ token?: string; team?: { handle: string; tokens: unknown[] }; error?: string }>;
+    // Only a token GitHub made for this site's app signs in.
+    const other = await fetch(`${s.url}/api/auth/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ github_token: 'gho_otherapp' }) });
+    expect(other.status).toBe(401);
+    expect(await other.json()).toEqual({ error: 'not signed in: that GitHub token was not made by this site\'s sign-in' });
+    // A kit from before the kit ran GitHub's device flow itself is told to update.
+    const old = await fetch(`${s.url}/api/auth/device`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    expect(old.status).toBe(426);
+    expect((await old.json() as { error: string }).error).toMatch(/^Your orewar kit signs in the old way.*npm install -g orewar@latest/);
     const first = await ask('alice'), again = await ask('alice', 'desktop');
     expect(first.team!.handle).toBe('alice');
     expect(again.team!.handle).toBe('alice');

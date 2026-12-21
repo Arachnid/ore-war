@@ -34,23 +34,18 @@ export default defineConfig(async () => {
             STUDIO: { className: 'Studio', useSQLite: true },
             RENDERER: { className: 'FakeRenderer', useSQLite: true },
           },
-          // The Worker's outbound calls: the Access keys, and GitHub for a team's sign-in. The GitHub here approves any
-          // device code at once, as the account named by the code (`pending…` codes wait, `denied…` ones are refused).
+          // The Worker's outbound calls: the Access keys, and GitHub for a team's sign-in. The GitHub here knows any token
+          // `gho_<login>` as that account, made for the test app (`Iv1.test-client`); a `gho_other…` one was made for
+          // another app, and a `gho_gone…` one it does not know.
           outboundService: async (request: Request) => {
             const url = request.url;
             if (url === 'https://test-team.cloudflareaccess.com/cdn-cgi/access/certs') return new Response(accessCerts, { headers: { 'content-type': 'application/json' } });
-            if (url === 'https://github.com/login/device/code') return Response.json({ device_code: 'test-device', user_code: 'TEST-0001', verification_uri: 'https://github.com/login/device', interval: 5, expires_in: 900 });
-            if (url === 'https://github.com/login/oauth/access_token') {
-              const code = new URLSearchParams(await request.text()).get('device_code') ?? '';
-              if (code.startsWith('pending')) return Response.json({ error: 'authorization_pending' });
-              if (code.startsWith('denied')) return Response.json({ error: 'access_denied' });
-              return Response.json({ access_token: `gho_${code}`, token_type: 'bearer', scope: '' });
-            }
             if (url === 'https://api.github.com/user') {
               const login = (request.headers.get('authorization') ?? '').replace(/^Bearer gho_/, '');
+              if (login.startsWith('gone')) return Response.json({ message: 'Bad credentials' }, { status: 401 });
               let id = 7;
               for (const c of login) id = (id * 31 + c.charCodeAt(0)) % 2_000_000_000;
-              return Response.json({ id, login, created_at: login.startsWith('new') ? new Date().toISOString() : '2019-01-01T00:00:00Z' });
+              return Response.json({ id, login, created_at: login.startsWith('new') ? new Date().toISOString() : '2019-01-01T00:00:00Z' }, { headers: { 'x-oauth-client-id': login.startsWith('other') ? 'Iv1.another-app' : 'Iv1.test-client' } });
             }
             return new Response('no such host in tests', { status: 502 });
           },

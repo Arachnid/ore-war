@@ -1,15 +1,22 @@
 // Teams and their sign-in (the centaur arena, docs/decisions-centaur.md). A team is one GitHub account and whatever
 // agent it brings; it plays under a public handle and says which model it uses, which nothing can check.
 //
-// `orewar login` signs in by GitHub's device flow, through this server: it asks for a code (`POST /api/auth/device`),
-// the person enters it at github.com/login/device and approves the app, and the kit asks until it is approved
-// (`POST /api/auth/token`). The server then reads who the GitHub account is, once, and forgets GitHub's token: what
-// it keeps is the team and the hash of a team token of its own, which the kit holds and which `orewar logout`
-// revokes. The app asks GitHub for no scope, so the token it is lent can read the public profile and nothing else.
+// `orewar login` signs in by GitHub's device flow, run by the kit itself from the player's machine: it asks this
+// server for the app's client id (`GET /api/auth/github`), asks GitHub for a code, the person enters it at
+// github.com/login/device and approves the app, and the kit asks GitHub until it is approved. It then brings the
+// GitHub token to this server (`POST /api/auth/token`), which reads who the account is, once, and forgets the token:
+// what it keeps is the team and the hash of a team token of its own, which the kit holds and which `orewar logout`
+// revokes. The app asks GitHub for no scope, so the token can read the public profile and nothing else.
+//
+// Why the kit and not the server talks to github.com: GitHub limits unauthenticated calls by address, and a Worker
+// shares its outgoing addresses with much of Cloudflare, so the server's own device-flow calls were mostly answered
+// 429. Reading the account with the token is authenticated, so it is limited by the token instead. The server checks
+// GitHub's `X-OAuth-Client-Id` on that answer: only a token made for this site's app signs in, not one lent to
+// another app.
 //
 // Nothing from Workers or Node is used here, so the Worker (rows in D1: account-store.ts) and its stand-in
 // (scripts/dev-hosted.ts, rows in memory, a GitHub of its own) run the same rules.
-import { AUTH_DEVICE_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, TEAM_HANDLE, TEAM_PATH, type ApiError, type DeviceStart, type TeamAccount, type TokenReply } from '../../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, KIT_UPDATE, TEAM_HANDLE, TEAM_PATH, type ApiError, type DeviceStart, type GitHubSignIn, type TeamAccount, type TokenReply } from '../../src/server/api';
 import { outdated } from './kit-version';
 import type { Moderate } from './moderation';
 import { BadRequest, readLimitedJson } from './validate';
@@ -53,35 +60,27 @@ export interface AccountStore {
   used(hash: string, at: number): Promise<void>;
 }
 
-/** GitHub, as the sign-in uses it. `poll` answers GitHub's own words: `access_token`, or an `error` such as
- *  `authorization_pending`, `slow_down` (with the new interval), `expired_token` or `access_denied`. */
+/** GitHub, as the sign-in uses it: the app's client id, GitHub's address for the kit's device flow, and who a token
+ *  is (throwing NotOurs for a token made for another app). The stand-in's own GitHub also `serve`s that device flow. */
 export interface GitHub {
-  deviceCode(): Promise<DeviceStart>;
-  poll(deviceCode: string): Promise<{ access_token?: string; error?: string; interval?: number }>;
+  clientId: string;
+  web: string;
   user(accessToken: string): Promise<{ id: number; login: string; created_at: string }>;
+  serve?(request: Request, path: string): Promise<Response>;
 }
+/** A GitHub token that was not made for this site's app. */
+export class NotOurs extends Error {}
 
 /** GitHub itself, for an OAuth app with the device flow switched on. Only its client id is needed: the device flow
- *  has no secret. `web` and `api` are GitHub's addresses (other ones for GitHub Enterprise). */
+ *  has no secret, and GitHub names the app a token was made for in the `X-OAuth-Client-Id` of its answers. */
 export function githubOf(clientId: string, fetcher: typeof fetch = fetch, web = 'https://github.com', api = 'https://api.github.com'): GitHub {
-  const form = async (url: string, fields: Record<string, string>): Promise<Record<string, unknown>> => {
-    const res = await fetcher(url, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'ore-war' }, body: new URLSearchParams(fields).toString() });
-    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    return (await res.json()) as Record<string, unknown>;
-  };
   return {
-    async deviceCode() {
-      const r = await form(`${web}/login/device/code`, { client_id: clientId, scope: '' });
-      if (typeof r.device_code !== 'string' || typeof r.user_code !== 'string') throw new Error(String(r.error_description ?? r.error ?? 'GitHub gave no code'));
-      return { device_code: r.device_code, user_code: r.user_code, verification_uri: String(r.verification_uri ?? `${web}/login/device`), interval: Number(r.interval ?? 5), expires_in: Number(r.expires_in ?? 900) };
-    },
-    async poll(deviceCode) {
-      const r = await form(`${web}/login/oauth/access_token`, { client_id: clientId, device_code: deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' });
-      return { ...(typeof r.access_token === 'string' ? { access_token: r.access_token } : {}), ...(typeof r.error === 'string' ? { error: r.error } : {}), ...(typeof r.interval === 'number' ? { interval: r.interval } : {}) };
-    },
+    clientId, web,
     async user(token) {
       const res = await fetcher(`${api}/user`, { headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'user-agent': 'ore-war' } });
-      if (!res.ok) throw new Error(`GitHub answered ${res.status} for the account`);
+      if (res.status === 401) { await res.body?.cancel(); throw new NotOurs('GitHub does not know that token'); }
+      if (!res.ok) { await res.body?.cancel(); throw new Error(`GitHub answered ${res.status} for the account`); }
+      if (res.headers.get('x-oauth-client-id') !== clientId) { await res.body?.cancel(); throw new NotOurs('that GitHub token was not made by this site\'s sign-in'); }
       const u = (await res.json()) as { id?: unknown; login?: unknown; created_at?: unknown };
       if (typeof u.id !== 'number' || typeof u.login !== 'string') throw new Error('GitHub did not say who the account is');
       return { id: u.id, login: u.login, created_at: typeof u.created_at === 'string' ? u.created_at : new Date(0).toISOString() };
@@ -89,22 +88,34 @@ export function githubOf(clientId: string, fetcher: typeof fetch = fetch, web = 
   };
 }
 
-/** A GitHub for the stand-in and the tests: every code is approved at once, by an account named after it.
- *  `pending-…` codes stay pending, `denied-…` are refused; a code's account is `<code>` with id from its letters. */
+/** A GitHub for the stand-in and the tests, served by the site itself under `/api/fake-github`: every code is approved at
+ *  once, by an account named after it. A code's account is `<code>`, with an id from its letters; `pending-…` codes
+ *  stay pending and `denied-…` ones are refused. Its tokens are `fake_<login>`; any other is another app's. */
 export function fakeGitHub(): GitHub & { started: number } {
   const g = {
-    started: 0,
-    async deviceCode() { const n = ++g.started; return { device_code: `dev-${n}-${crypto.randomUUID().slice(0, 8)}`, user_code: `DEVC-${String(n).padStart(4, '0')}`, verification_uri: 'https://github.com/login/device', interval: 1, expires_in: 900 }; },
-    async poll(code: string) {
-      if (code.startsWith('pending')) return { error: 'authorization_pending' };
-      if (code.startsWith('denied')) return { error: 'access_denied' };
-      return { access_token: `fake_${code}` };
-    },
+    started: 0, clientId: 'fake-client', web: '/api/fake-github',
     async user(token: string) {
+      if (!token.startsWith('fake_')) throw new NotOurs('that GitHub token was not made by this site\'s sign-in');
       const login = token.replace(/^fake_/, '').replace(/[^A-Za-z0-9-]/g, '-').slice(0, 39);
       let id = 7;
       for (const c of login) id = (id * 31 + c.charCodeAt(0)) % 2_000_000_000;
       return { id, login, created_at: login.startsWith('new') ? new Date().toISOString() : '2019-01-01T00:00:00Z' };
+    },
+    async serve(request: Request, path: string): Promise<Response> {
+      const text = await request.text();
+      const fields = (request.headers.get('content-type') ?? '').includes('json') ? new Map(Object.entries(JSON.parse(text || '{}') as Record<string, string>)) : new URLSearchParams(text);
+      if (fields.get('client_id') !== g.clientId) return Response.json({ error: 'incorrect_client_credentials' });
+      if (path === '/api/fake-github/login/device/code') {
+        const n = ++g.started;
+        return Response.json({ device_code: `dev-${n}-${crypto.randomUUID().slice(0, 8)}`, user_code: `DEVC-${String(n).padStart(4, '0')}`, verification_uri: 'https://github.com/login/device', interval: 1, expires_in: 900 } satisfies DeviceStart);
+      }
+      if (path === '/api/fake-github/login/oauth/access_token') {
+        const code = fields.get('device_code') ?? '';
+        if (code.startsWith('pending')) return Response.json({ error: 'authorization_pending' });
+        if (code.startsWith('denied')) return Response.json({ error: 'access_denied' });
+        return Response.json({ access_token: `fake_${code}`, token_type: 'bearer', scope: '' });
+      }
+      return Response.json({ error: 'not found' }, { status: 404 });
     },
   };
   return g;
@@ -186,7 +197,7 @@ export interface AccountHost {
   store: AccountStore;
   /** GitHub, or null on a server where sign-in is not set up. */
   github: GitHub | null;
-  /** The caller's rate limit (null when it is within it), for starting a sign-in. */
+  /** The caller's rate limit (null when it is within it), for signing in. */
   limited(): Promise<Response | null>;
   maxBodyBytes: number;
   now(): number;
@@ -198,36 +209,33 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 const fail = (status: number, error: string, headers: Record<string, string> = {}): Response => Response.json({ error } satisfies ApiError, { status, headers: { 'cache-control': 'no-store', ...headers } });
 const field = (body: unknown, key: string): unknown => (typeof body === 'object' && body !== null ? (body as Record<string, unknown>)[key] : undefined);
 
-/** The sign-in and team API: AUTH_DEVICE_PATH, AUTH_TOKEN_PATH, AUTH_LOGOUT_PATH and TEAM_PATH. */
+/** The sign-in and team API: AUTH_GITHUB_PATH, AUTH_TOKEN_PATH, AUTH_LOGOUT_PATH and TEAM_PATH (and AUTH_DEVICE_PATH,
+ *  which only tells an old kit to update). */
 export async function accountsApi(request: Request, path: string, host: AccountHost): Promise<Response> {
   const stale = outdated(request);
   if (stale) { await request.body?.cancel().catch(() => {}); return stale; }
   const { store } = host, method = request.method;
   try {
-    if (path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH) {
-      if (method !== 'POST') return fail(405, 'use POST', { allow: 'POST' });
+    if (host.github?.serve && path.startsWith(`${host.github.web}/`)) return await host.github.serve(request, path);
+    if (path === AUTH_DEVICE_PATH) {
+      await request.body?.cancel().catch(() => {});
+      return fail(426, `Your orewar kit signs in the old way, which this site no longer takes. Update it with \`${KIT_UPDATE}\` and run \`orewar login\` again.`);
+    }
+    if (path === AUTH_GITHUB_PATH || path === AUTH_TOKEN_PATH) {
       if (!host.github) { await request.body?.cancel().catch(() => {}); return fail(503, 'signing in is not set up on this server'); }
-      if (path === AUTH_DEVICE_PATH) {
-        await request.body?.cancel().catch(() => {});
-        const limited = await host.limited();
-        if (limited) return limited;
-        try { return json(await host.github.deviceCode()); } catch (e) { return fail(502, `GitHub could not start a sign-in: ${(e as Error).message}`); }
+      if (path === AUTH_GITHUB_PATH) {
+        if (method !== 'GET') { await request.body?.cancel().catch(() => {}); return fail(405, 'use GET', { allow: 'GET' }); }
+        return json({ client_id: host.github.clientId, web: host.github.web } satisfies GitHubSignIn);
       }
+      if (method !== 'POST') { await request.body?.cancel().catch(() => {}); return fail(405, 'use POST', { allow: 'POST' }); }
+      const limited = await host.limited();
+      if (limited) { await request.body?.cancel().catch(() => {}); return limited; }
       const body = await readLimitedJson(request, host.maxBodyBytes);
-      const code = field(body, 'device_code');
-      if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(code)) throw new BadRequest('device_code: the code `POST /api/auth/device` gave');
+      const githubToken = field(body, 'github_token');
+      if (typeof githubToken !== 'string' || !/^[A-Za-z0-9_-]{1,255}$/.test(githubToken)) throw new BadRequest('github_token: the token GitHub gave your kit at the end of its device flow');
       const label = plain(typeof field(body, 'label') === 'string' ? String(field(body, 'label')) : '', ACCOUNT.labelChars) || 'orewar';
-      let got;
-      try { got = await host.github.poll(code); } catch (e) { return fail(502, `GitHub could not be asked: ${(e as Error).message}`); }
-      if (!got.access_token) {
-        if (got.error === 'authorization_pending') return json({ pending: true } satisfies TokenReply);
-        if (got.error === 'slow_down') return json({ pending: true, interval: got.interval ?? 10 } satisfies TokenReply);
-        const why = got.error === 'expired_token' ? 'the code expired before it was approved: run `orewar login` again'
-          : got.error === 'access_denied' ? 'the sign-in was refused at GitHub' : `GitHub refused the sign-in (${got.error ?? 'no reason given'})`;
-        return json({ error: why } satisfies TokenReply, 400);
-      }
       let user;
-      try { user = await host.github.user(got.access_token); } catch (e) { return fail(502, (e as Error).message); }
+      try { user = await host.github.user(githubToken); } catch (e) { return e instanceof NotOurs ? json({ error: `not signed in: ${e.message}` } satisfies TokenReply, 401) : fail(502, (e as Error).message); }
       // GitHub's token has done its one job: it is not kept.
       const now = host.now(), team = await teamFor(store, user, now, host.moderate ?? null);
       const token = newToken('owt_'), hash = await sha256Hex(token);

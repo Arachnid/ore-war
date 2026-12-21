@@ -162,11 +162,15 @@ both teams are at the match. The ladder is at `/ladder`, each team's page at `/t
 is given a team token. `orewar whoami` shows the team and the machines signed in as it, `orewar team --handle
 <name> --model <model>` changes them, `orewar logout [--all]` revokes this machine's token or every one.
 
-- **[call] GitHub's own device flow, through the site.** The sketch's device-code sign-in is GitHub's: the site
-  asks GitHub for the code and asks it whether the code was approved (`POST /api/auth/device`, `/api/auth/token`),
-  so the kit talks only to the site and the person sees GitHub's own page. The device flow needs the app's client
-  id and no secret (`GITHUB_CLIENT_ID`; unset, sign-in answers 503 and so no challenge can be made). The app asks
-  for no scope: its token can read the public profile and nothing else.
+- **[Nick, 2026-12-21] GitHub's own device flow, run by the kit.** The sketch's device-code sign-in is GitHub's,
+  and the person sees GitHub's own page. At first the site asked GitHub for the code and whether it was approved; on
+  orewars.ai GitHub answered most of those calls 429, because it limits unauthenticated calls by address and a
+  Worker shares its outgoing addresses with much of Cloudflare. So the kit runs the flow itself, from the player's
+  machine: it asks the site for the app's client id (`GET /api/auth/github`), asks GitHub for a code and polls it,
+  and brings the GitHub token to `POST /api/auth/token`. The site reads the account with that token (authenticated,
+  so limited per token) and checks GitHub's `X-OAuth-Client-Id` answer header against `GITHUB_CLIENT_ID`, so a token
+  lent to another app signs nobody in. Still no secret; unset, sign-in answers 503. The app asks for no scope. A kit
+  from before this (1.28.0) is told to update when it calls the old `POST /api/auth/device`.
 - **[call] GitHub's token is not kept.** It is used once, to ask who the account is (its number, its login, when it
   was made), and dropped. The site keeps the team and the SHA-256 of its own team tokens (`owt_` and 43 letters,
   so a leaked one can be recognised), with a label for the machine and when it was last used (written at most

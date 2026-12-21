@@ -376,19 +376,25 @@ export const KIT_UPDATE = `npm install -g ${KIT_PACKAGE}@latest`;
 // One GitHub account is one team, with a public handle and a model it says it uses (shown as its own claim: nothing
 // checks it). The kit signs in by GitHub's device flow and is given a team token, revocable.
 
-/** `POST`: starts a sign-in. Answers a DeviceStart: the code to enter at GitHub's page. */
-export const AUTH_DEVICE_PATH = '/api/auth/device';
-/** `POST { device_code, label? }`: asks whether the person has approved it there. Answers a TokenReply. */
+/** `GET`: how to sign in with GitHub (GitHubSignIn): the OAuth app's client id and GitHub's address. The kit runs
+ *  GitHub's device flow itself, from the player's machine, and brings the token it is given to AUTH_TOKEN_PATH. */
+export const AUTH_GITHUB_PATH = '/api/auth/github';
+/** `POST { github_token, label? }`: a GitHub token from the device flow of this site's app. Answers a TokenReply. */
 export const AUTH_TOKEN_PATH = '/api/auth/token';
+/** Where kits before release 29 started a sign-in; now answers only that the kit is out of date. */
+export const AUTH_DEVICE_PATH = '/api/auth/device';
 /** `POST { all?, token? }` with the team token: revokes it (or every token, or the one with that id). */
 export const AUTH_LOGOUT_PATH = '/api/auth/logout';
 /** `GET` with the team token: the team (TeamAccount). `POST { handle?, model? }`: changes them. */
 export const TEAM_PATH = '/api/team';
 /** A team's handle: 1 to 40 letters, digits, spaces, `.`, `_` or `-`, starting with a letter or digit. */
 export const TEAM_HANDLE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/;
+/** `web` is GitHub's address (relative to the site on a stand-in, which plays GitHub too). */
+export interface GitHubSignIn { client_id: string; web: string }
+/** GitHub's answer to `POST <web>/login/device/code`. */
 export interface DeviceStart { device_code: string; user_code: string; verification_uri: string; interval: number; expires_in: number }
-/** Exactly one of: `pending` (ask again in `interval` seconds), `token` with the team, or `error` (start again). */
-export interface TokenReply { pending?: true; interval?: number; token?: string; team?: TeamAccount; error?: string }
+/** Either `token` with the team, or `error`. */
+export interface TokenReply { token?: string; team?: TeamAccount; error?: string }
 export interface TeamToken {
   /** The first 12 characters of its hash: enough to name it, nothing to use it with. */
   id: string; label: string; created: number; used: number;

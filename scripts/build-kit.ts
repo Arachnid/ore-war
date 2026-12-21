@@ -15,8 +15,11 @@ import { KIT_PACKAGE } from '../src/server/api';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
+/** A change to the kit within one release (npm will not take the same version twice). Back to 0 at the next release.
+ *  1: the kit runs GitHub's device flow itself (2026-12-21). */
+export const KIT_PATCH = 1;
 /** The kit's version: its release (the game's AGENT_VERSION, which the site checks), as npm's minor number. */
-export const kitVersion = (patch = 0): string => `1.${AGENT_VERSION}.${patch}`;
+export const kitVersion = (patch = KIT_PATCH): string => `1.${AGENT_VERSION}.${patch}`;
 
 export async function buildKit(out = join(ROOT, 'kit', 'dist')): Promise<{ dir: string; version: string }> {
   rmSync(out, { recursive: true, force: true });
