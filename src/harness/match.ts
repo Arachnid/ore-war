@@ -66,6 +66,9 @@ export interface MatchSetup {
   shouldStop?: () => string | false | undefined;
   /** Called after every tick. A promise is waited for, which lets a server answer requests during a long match. */
   onTick?: (tick: number) => void | Promise<void>;
+  /** After each tick, once every side's view of the match has been brought up to it: the match, and each side's view
+   *  by faction. Read what is needed at once; for a team's own viewer (src/replay/team-view.ts). */
+  onTracked?: (match: Match, views: readonly FactionView[]) => void;
   /** End the match at tick 0, with `stopped` 'harness-failed', when any faction's first wake-up fails: a match one side
    *  never played is void, and going on would only spend the other side's money. */
   stopOnFailedStart?: boolean;
@@ -295,6 +298,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     if (beat || due.length) setup.onProgress?.(tick, () => writer.bytes());
     rec.tick(match.tick());
     for (const side of sides) side.view.track(match);
+    setup.onTracked?.(match, sides.map((side) => side.view));
     if (!oneShot) for (const sched of schedules) sched.afterTick(match);
     const wait = setup.onTick?.(match.state.tick);
     if (wait) await wait;

@@ -179,11 +179,15 @@ export class Controller {
 
   /** Draw the map as the truth, or as one faction knew it (see `factionView`). Anything else is ignored. */
   setView(view: MapView): void {
+    if (this.viewLocked) return;
     if (view !== 'truth' && !(Number.isInteger(view) && view >= 0 && view < this.factions)) return;
     if (view === this.state.view) return;
     this.state.view = view;
     this.changed();
   }
+  /** Draw the map as one faction knew it, for good: a team's own viewer, which has nothing else to show. */
+  lockView(faction: number): void { this.setView(faction); this.viewLocked = true; }
+  private viewLocked = false;
   /** Step through the views: truth, faction 0, faction 1, … and round again (the `v` key). */
   cycleView(): void {
     const v = this.state.view, next = v === 'truth' ? 0 : v + 1;

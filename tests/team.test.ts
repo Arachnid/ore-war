@@ -7,10 +7,11 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { CHALLENGE, acceptChallenge, challengeDoor, challengeInfo, createChallenge, memoryChallenges, type ChallengeDeps, type StartedMatch } from '../cloud/src/challenge';
+import { CHALLENGE, acceptChallenge, challengeDoor, challengeInfo, challengeView, createChallenge, memoryChallenges, type ChallengeDeps, type StartedMatch } from '../cloud/src/challenge';
 import { BadRequest } from '../cloud/src/validate';
 import { HARNESS } from '../src/config';
-import { kit, loadTeam, teamFilePath } from '../src/devbox/kit';
+import { kit, loadTeam, teamFilePath, viewKey } from '../src/devbox/kit';
+import type { TeamViewReply } from '../src/server/team-feed';
 import { orewar } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
@@ -246,7 +247,7 @@ async function site(o: { tickCap?: number; full?: () => boolean } = {}) {
     door: async (id, request) => {
       const s = runners.get(id);
       if (!s || !s.server.listening) throw new Error('no runner');
-      return fetch(`http://127.0.0.1:${s.port}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, ...(request.method === 'POST' ? { body: await request.text() } : {}) });
+      return fetch(`http://127.0.0.1:${s.port}${new URL(request.url).pathname}${new URL(request.url).search}`, { method: request.method, headers: request.headers, ...(request.method === 'POST' ? { body: await request.text() } : {}) });
     },
     match: async (id) => { const s = runners.get(id); return s ? { over: s.runner.finished, failed: s.runner.phase === 'failed' } : null; },
   };
@@ -256,12 +257,13 @@ async function site(o: { tickCap?: number; full?: () => boolean } = {}) {
     req.on('end', () => void (async () => {
       const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
       const path = new URL(req.url ?? '/', 'http://site').pathname, text = Buffer.concat(chunks).toString('utf8');
-      const m = /^\/api\/challenges(?:\/([^/]+)(\/accept|\/door\/.*)?)?$/.exec(path);
+      const m = /^\/api\/challenges(?:\/([^/]+)(\/accept|\/view|\/door\/.*)?)?$/.exec(path);
       try {
         if (!m) return send(404, { error: 'not found' });
         if (!m[1]) return send(201, await createChallenge(deps, JSON.parse(text)));
         if (!m[2]) { const info = await challengeInfo(deps, m[1]); return info ? send(200, info) : send(404, { error: 'no such challenge' }); }
         const answer = m[2] === '/accept' ? await acceptChallenge(deps, m[1], JSON.parse(text))
+          : m[2] === '/view' ? await challengeView(deps, m[1], String(req.headers.authorization ?? '').replace(/^Bearer /, ''), new URL(req.url ?? '/', 'http://site').searchParams)
           : await challengeDoor(deps, m[1], String(req.headers.authorization ?? '').replace(/^Bearer /, ''), m[2].slice('/door'.length), new Request(`http://site${path}`, { method: req.method, ...(req.method === 'POST' ? { body: text } : {}) }));
         if (!(answer instanceof Response)) return send(200, answer);
         res.writeHead(answer.status, { 'content-type': 'application/json' });
@@ -478,5 +480,73 @@ describe('a match between two teams', () => {
     await sleep(20);
     expect((await a.run('wait')).out).toBe(`The match is over. Its result and replay are at /m/match1 (this challenge: /c/${code}).`);
     expect((await a.sh('queue_build', '--design', 'miner')).out).toMatch(/the match is over/);
+  }, 120_000);
+});
+
+describe('a team\'s own viewer', () => {
+  it('reads its match as its side knows it, by a key that opens nothing else, and watching keeps no turn open', async () => {
+    const s = await site({ tickCap: 250 });
+    const a = player(s.url), b = player(s.url);
+    await a.run('challenge', '--name', 'Aces');
+    const code = loadTeam(a.env)!.code;
+    await b.run('accept', code, '--name', 'Bees');
+    const link = (await a.run('view')).out.match(/https?:\/\/\S+/)![0];
+    expect(link).toMatch(new RegExp(`/c/${code}/team#[0-9a-f]{64}$`));
+    const key = link.split('#')[1], bees = viewKey(loadTeam(b.env)!.token);
+    expect(key).toBe(viewKey(loadTeam(a.env)!.token));
+    const view = async (k: string, from = 0, hold = 0) => {
+      const res = await fetch(`${s.url}/api/challenges/${code}/view?from=${from}&hold=${hold}`, { headers: { authorization: `Bearer ${k}` } });
+      return { status: res.status, json: await res.json() as TeamViewReply & { waiting?: string; retry?: number; text?: string; isError?: boolean } };
+    };
+    // Before the match: which side it is for, and what is being waited for.
+    expect((await view(key)).json).toEqual({ faction: 0, events: [], waiting: 'Waiting for both teams to run `orewar wait`.', retry: CHALLENGE.pollS });
+    expect((await view(bees)).json.faction).toBe(1);
+    // Not the team's token, nor its hash: only its view key.
+    expect((await view(loadTeam(a.env)!.token)).status).toBe(401);
+    expect((await view('x'.repeat(64))).status).toBe(401);
+    // A view key is no token: it gives no order.
+    expect((await fetch(`${s.url}/api/challenges/${code}/door/ping`, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: '{}' })).status).toBe(401);
+
+    const [first] = await Promise.all([a.run('wait'), b.run('wait')]);
+    expect(first.out).toMatch(/\(Turn 1\./);
+    // Aces is awake. Its viewer is read for well past its keepalive, and the turn is still open: watching is not acting.
+    const seat = s.runners.get('match1')!.runner as unknown as { seats: { clock(): { awake: boolean } }[] };
+    let from = 0;
+    const got: TeamViewReply['events'] = [];
+    for (let i = 0; i < 5; i++) { const r = (await view(key, from, 0)).json; got.push(...r.events); from = r.events.at(-1)?.seq ?? from; }
+    const lines = got.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(lines[0].k).toBe('header');
+    expect(lines.some((l) => l.k === 'tick')).toBe(false); // woken at tick 0: the game is paused before its first tick
+    expect(lines.filter((l) => l.k === 'wake').every((l) => (l as { faction: number }).faction === 0)).toBe(true);
+    const clocks = got.filter((e) => e.type === 'clock');
+    expect(clocks.at(-1)).toMatchObject({ type: 'clock', turn: 1, awake: true, clockMs: HARNESS.matchMs, keepaliveMs: HARNESS.team.keepaliveMs });
+    expect(seat.seats[0].clock().awake).toBe(true);
+    // A read with nothing new is held, and answered as soon as there is something.
+    const held = view(key, from, 5);
+    await sleep(50);
+    const acesNext = a.run('wait', '--next_wake', '200'); // ends Aces' turn, and holds until its next wake-up
+    const after = (await held).json;
+    expect(after.events.length).toBeGreaterThan(0);
+    expect(after.events[0].seq).toBe(from + 1);
+    // The other side's viewer is its own: none of Aces' wake-ups.
+    const theirs = (await view(bees, 0, 0)).json.events.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(theirs.filter((l) => l.k === 'wake').every((l) => (l as { faction: number }).faction === 1)).toBe(true);
+
+    await Promise.all([acesNext, b.run('wait', '--next_wake', '200')]);
+    const toTheEnd = async (p: ReturnType<typeof player>) => { for (;;) if (/^The match is over/.test((await p.run('wait')).out)) return; };
+    await Promise.all([toTheEnd(a), toTheEnd(b)]);
+    // At the end the feed says how it went and that nothing more will come; with the runner gone, so does the site.
+    let last: TeamViewReply | null = null;
+    for (from = 0; ;) { const r = (await view(key, from, 0)).json; if (!r.events.length) { last = r; break; } from = r.events.at(-1)!.seq; got.push(...r.events); }
+    expect(got.some((e) => e.type === 'status' && e.phase === 'done' && !!e.result)).toBe(true);
+    const all = got.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(all.filter((l) => l.k === 'tick')).toHaveLength(250);
+    expect(all.filter((l) => l.k === 'sight')).toHaveLength(250);
+    expect(JSON.stringify(got)).not.toContain('"spend"');
+    expect(last!.over).toBe(true);
+    s.runners.get('match1')!.server.closeAllConnections();
+    s.runners.get('match1')!.server.close();
+    await sleep(20);
+    expect((await view(key)).json).toEqual({ faction: 0, events: [], over: true, matchUrl: '/m/match1' });
   }, 120_000);
 });
