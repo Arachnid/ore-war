@@ -33,8 +33,10 @@ import { EXAMPLES } from '../harness/examples';
 import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
 import { setupRulebook } from '../harness/prompt';
-import { KIT_COMMANDS, KIT_HELP, doorOf, kit, loadAccount, loadTeam, type KitEnv } from './kit';
+import { KIT_COMMANDS, KIT_HELP, doorOf, flags, kit, loadAccount, loadTeam, type KitEnv } from './kit';
 import { gitCredential, pushToMatch } from './team-git';
+import { PLAY_HELP, play } from './play';
+import { createInterface } from 'node:readline/promises';
 import { KIT_HEADER } from '../server/api';
 import { AGENT_VERSION } from '../harness/releases';
 import { PROFILE_HELP, profileHere } from './profile';
@@ -67,6 +69,12 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   // Asked by git, not by a person: the password to the team's repository (src/devbox/team-git.ts).
   if (!inBox && cmd === 'git-credential') { const answer = gitCredential(rest[0], stdin(), loadAccount(env)); if (answer) out(answer); return 0; }
   if (!inBox && cmd && KIT_COMMANDS.has(cmd)) return kit(cmd, rest, env, out, cwd, { note });
+  if (!inBox && cmd === 'play') {
+    if (env.OREWAR_PLAY) { out('not run: `orewar play` is running you already.'); return 2; }
+    if (rest.includes('--help')) { out(PLAY_HELP); return 0; }
+    return playHere(rest, env, out, cwd, note);
+  }
+  if (!inBox && (cmd === 'help' || cmd === '--help') && rest[0] === 'play') { out(PLAY_HELP); return 0; }
   const LOCAL = inBox ? LOCAL_COMMANDS : `${LOCAL_COMMANDS}\n\n${KIT_HELP}`;
   if (cmd === 'examples') return examples(rest[0], out);
   if (cmd === 'check') return check(rest, cwd, out);
@@ -370,6 +378,27 @@ function value(p: SchemaProp | undefined, raw: string): unknown {
     return raw.trim().replace(/^\[([\s\S]*)\]$/, '$1').split(',').map((n) => n.trim().replace(/^["']|["']$/g, '')).filter((n) => n);
   }
   return v;
+}
+
+/** `orewar play` at a shell: its questions asked where there is a person, and Ctrl-C to stop. */
+async function playHere(args: string[], env: Env, out: Out, cwd: string, note: Out): Promise<number> {
+  const { named, bare } = flags(args);
+  if (bare.length) { out(`orewar play takes no "${bare[0]}" (a command with spaces goes in quotes)\n\n${PLAY_HELP}`); return 2; }
+  const stop = new AbortController();
+  const interrupted = (): void => {
+    if (stop.signal.aborted) process.exit(130);
+    note('Stopping your agent. A match under way is played out by your bots; Ctrl-C again quits now.');
+    stop.abort();
+  };
+  const ask = process.stdin.isTTY && process.stderr.isTTY ? async (question: string, otherwise: string): Promise<string> => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    rl.on('SIGINT', () => process.exit(130));
+    try { return (await rl.question(`${question}${otherwise ? ` [${otherwise}]` : ''} `)).trim() || otherwise; } finally { rl.close(); }
+  } : undefined;
+  process.on('SIGINT', interrupted);
+  process.on('SIGTERM', interrupted);
+  try { return await play(named, { ...process.env, ...env }, out, cwd, { note, stop: stop.signal, ...(ask ? { ask } : {}) }); }
+  finally { process.off('SIGINT', interrupted); process.off('SIGTERM', interrupted); }
 }
 
 const firstSentence = (s: string) => { const m = /^(.+?[.!?])(\s|$)/s.exec(s); return (m ? m[1] : s).replace(/\s+/g, ' ').slice(0, 100); };

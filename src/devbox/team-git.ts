@@ -80,6 +80,14 @@ export async function pushToMatch(cwd: string, a: GitAccount, code: string, comm
   catch (e) { throw new Error(`could not push to the match's branch: ${why(e)}`); }
 }
 
+/** After a match: what is committed goes to the repository's main, for the next. What there is to say of it, if anything. */
+export async function pushMain(cwd: string, a: GitAccount): Promise<string> {
+  try { await git(cwd, ['push', '-q', '--no-verify', remoteOf(a.site), 'HEAD:refs/heads/main'], gitEnv(a)); }
+  catch (e) { return `main was not pushed (your work is still committed in ${cwd}): ${why(e)}`; }
+  const left = await git(cwd, ['status', '--porcelain']);
+  return left ? `Not committed, so only on this machine:\n${left.split('\n').slice(0, 10).join('\n')}` : '';
+}
+
 /** `orewar git-credential get`: git asking for the password to the site. Answers for the team's own site and no other. */
 export function gitCredential(verb: string | undefined, asked: string, a: GitAccount | null): string {
   if (verb !== 'get' || !a) return '';
