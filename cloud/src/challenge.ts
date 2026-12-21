@@ -72,6 +72,12 @@ export interface ChallengeDeps {
   now(): number;
   /** Starts a match of these two team factions on this map, unlisted. */
   start(factions: FactionRequest[], map: string): Promise<StartedMatch>;
+  /** Where the match's runner reads a team's programs, by the team's id and the challenge's code: a match takes them
+   *  from there and nowhere else. Null on a server with no repositories, where no match between teams can start. */
+  repo: ((team: string, code: string) => string) | null;
+  /** The model a team says it plays with (null: it names none), told to it as the match begins, so an agent whose model
+   *  has changed puts it right. */
+  model(team: string): Promise<string | null>;
   /** Sends a request on to the door of a match's runner. Throws, or answers 5xx, when the runner is not there. */
   door(matchId: string, request: Request): Promise<Response>;
   /** How a match stands: null if there is none, `places` (0 best) once it is done. */
@@ -220,9 +226,13 @@ export async function challengeDoor(d: ChallengeDeps, code: string, token: strin
   if (row.status === 'open') return wait({ waiting: true, retry: CHALLENGE.pollS, text: `Waiting for another team to accept your challenge: send them ${challengePath(code)} on this site.` });
   if (row.status === 'starting') return wait({ waiting: true, retry: 1, text: 'Both teams are here: the match is starting.' });
   if (now - row.heard[other] > CHALLENGE.readyMs) return wait({ waiting: true, retry: CHALLENGE.pollS, text: `Waiting for ${row.names[other]} to run \`orewar wait\`: the match begins when both teams are waiting.` });
+  if (!d.repo || !row.teams[0] || !row.teams[1]) return wait({ over: 'The match could not be started: this server has no repositories for teams\' programs.' });
+  const repos = row.teams.map((t) => d.repo!(t!, code));
   // Both are waiting: this request starts the match, unless another already is.
   if (!(await d.store.move(code, 'accepted', { status: 'starting' }, now))) return wait({ waiting: true, retry: 1, text: 'Both teams are here: the match is starting.' });
-  const factions: FactionRequest[] = [0, 1].map((i) => ({ name: row.names[i]!, adapter: 'team', team: { token: row.hashes[i]!, ...(row.quiet[i] ? { dms: false as const } : {}) } }));
+  // Not worth failing a match over: a team whose model cannot be read is told nothing of it.
+  const models = await Promise.all(row.teams.map((t) => d.model(t!).catch(() => undefined)));
+  const factions: FactionRequest[] = [0, 1].map((i) => ({ name: row.names[i]!, adapter: 'team', team: { token: row.hashes[i]!, repo: repos[i], ...(models[i] !== undefined ? { model: models[i] } : {}), ...(row.quiet[i] ? { dms: false as const } : {}) } }));
   let started: StartedMatch;
   try { started = await d.start(factions, freshMap(CHALLENGE.map)); } catch { started = { ok: false, status: 502, error: 'the match could not be started' }; }
   if (started.ok) {

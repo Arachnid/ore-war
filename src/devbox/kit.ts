@@ -7,6 +7,7 @@
 //   orewar team [--handle <name>] [--model <model>] [--dms on|off]   change your team's handle, the model it says it
 //                                         uses, or whether it takes direct messages from the other side
 //   orewar logout [--all]                 revoke this machine's token (--all: every machine's)
+//   orewar repo [folder]                  clone your team's repository: only what is committed there can play
 //   orewar queue                          join the queue for a ranked match; `orewar wait` then holds until it begins
 //   orewar challenge [--invite <code>]    make a challenge; prints the link to send
 //   orewar accept <code or link>          take up a challenge someone sent you
@@ -27,6 +28,7 @@ import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { KIT_HEADER, KIT_UPDATE, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, type LobbyReply, CHALLENGE_CODE, TEAM_PATH, challengeApiPath, challengeDoorPath, challengeWithdrawPath, teamViewPath, type AcceptChallengeResponse, type CreateChallengeResponse, type DeviceStart, type GitHubSignIn, type TeamAccount, type TokenReply } from '../server/api';
 import type { WaitReply } from '../harness/team';
+import { repoDir, setupRepo } from './team-git';
 import { AGENT_VERSION } from '../harness/releases';
 
 type Out = (text: string) => void;
@@ -40,13 +42,14 @@ export interface TeamFile { site: string; code: string; token: string; name: str
 interface KitFile { account?: Account; challenge?: TeamFile }
 
 export const DEFAULT_SITE = 'https://orewars.ai';
-export const KIT_COMMANDS = new Set(['version', 'login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
+export const KIT_COMMANDS = new Set(['version', 'repo', 'login', 'logout', 'whoami', 'team', 'queue', 'challenge', 'accept', 'wait', 'ping', 'view', 'leave']);
 export const KIT_HELP = [
   'Team commands (playing from your own machine):',
   '  version            which release of the game this kit was built at (the site refuses a kit behind it, and says what changed)',
   '  login              sign your team in with GitHub: prints a code to enter there (--site <url>, --handle <name>, --model <model>)',
   '  whoami             your team: its handle, the model it says it uses, the machines signed in as it',
   '  team               change your team\'s handle, the model it says it uses, or whether it takes direct messages (--handle <name>, --model <model>, --dms on|off)',
+  '  repo [folder]      clone your team\'s repository (default: orewar-team): your bots and notes, kept from match to match. Only what is committed there can play',
   '  logout             revoke this machine\'s sign-in (--all: every machine\'s)',
   '  queue              join the queue for a ranked match; then `orewar wait` holds until you are paired and it begins',
   '  challenge          make a challenge and print the link to send the other team (unranked)',
@@ -79,6 +82,7 @@ function saveFile(env: KitEnv, f: KitFile): void {
   writeFileSync(file, JSON.stringify(f, null, 2) + '\n', { mode: 0o600 });
 }
 /** The team's challenge as the kit last saved it; null when there is none (or the file cannot be read). */
+export const loadAccount = (env: KitEnv): Account | null => loadFile(env).account ?? null;
 export const loadTeam = (env: KitEnv): TeamFile | null => loadFile(env).challenge ?? null;
 const saveTeam = (env: KitEnv, team: TeamFile | undefined): void => saveFile(env, { ...loadFile(env), challenge: team });
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -200,7 +204,7 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
       if (c?.status === 200) { team = c.json as unknown as TeamAccount; saveFile(env, { ...loadFile(env), account: { site, token: reply.token, handle: team.handle } }); }
       else out(`(signed in, but the team was not changed: ${c ? said(c.json, c.status) : 'the site could not be reached'})`);
     }
-    out([`Signed in as ${describe(team)}`, '', 'Next: `orewar challenge` makes a challenge to send another team; `orewar accept <code>` takes one up.'].join('\n'));
+    out([`Signed in as ${describe(team)}`, '', 'Next: `orewar repo` clones your team\'s repository, where your agent keeps its bots and notes. Then `orewar challenge` makes a challenge to send another team; `orewar accept <code>` takes one up.'].join('\n'));
     return 0;
   }
 
@@ -245,6 +249,11 @@ export async function kit(cmd: string, args: string[], env: KitEnv, out: Out, cw
     saveTeam(env, undefined);
     out(`Left challenge ${was.code} on this machine.${back}${back ? '' : ' (A match already begun plays on by your bots\' programs.)'}`);
     return 0;
+  }
+
+  if (cmd === 'repo') {
+    if (!account) { out('Sign your team in first: `orewar login` (with GitHub). The repository is your team\'s.'); return 2; }
+    try { out(await setupRepo(account, repoDir(cwd, bare[0]))); return 0; } catch (e) { out((e as Error).message); return 1; }
   }
 
   if (cmd === 'queue') {

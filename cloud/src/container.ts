@@ -2,7 +2,8 @@
 // Kept apart from the room so the room has its own alarms and can be tested without a Container.
 import { Container } from '@cloudflare/containers';
 import { AI_HOST, AI_URL, aiFetch } from './ai';
-import { BOX_HOST, boxFetch } from './devbox';
+import { BOX_HOST, boxFetch, type DevBoxEnv } from './devbox';
+import { TEAM_REPO_HOST, teamRepoRead } from './team-repo';
 import { limitsOf, type Env } from './env';
 import { HARNESS } from '../../src/config';
 import type { RunnerTarget } from './runner';
@@ -54,5 +55,6 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
 
 // The runner's model calls: plain HTTP to a name that exists only here, answered by the Worker with its AI binding.
 // (`ContainerProxy`, exported from index.ts, is what carries the request out of the Container to this handler.)
+// And its teams' programs, read at a commit of their repositories (team-repo.ts).
 // And its dev-box factions' harnesses: http://box.internal/<match>/<faction>/ is that faction's OpenCode.
-RunnerContainer.outboundByHost = { [AI_HOST]: (request, env) => aiFetch(request, env as Env), [BOX_HOST]: (request, env) => boxFetch(request, env as Env) };
+RunnerContainer.outboundByHost = { [AI_HOST]: (request, env) => aiFetch(request, env as Env), [BOX_HOST]: (request, env) => boxFetch(request, env as Env), [TEAM_REPO_HOST]: (request, env) => teamRepoRead(new URL(request.url), (env as Env & DevBoxEnv).ARTIFACTS) };

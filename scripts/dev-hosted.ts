@@ -14,7 +14,8 @@
 // Gateway in the environment (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
@@ -22,6 +23,8 @@ import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spendsCredits } from '../cloud/src/admin';
 import { memoryChallenges, type StartedMatch } from '../cloud/src/challenge';
+import { teamGitFetch } from '../cloud/src/team-repo';
+import { devGit, nodeRequest } from './dev-git';
 import { challengesApi, depsOf, type ChallengeHost } from '../cloud/src/challenges';
 import { lobbyApi, memoryLobby } from '../cloud/src/lobby';
 import { ladderApi, ladderOf, rankedResult, type LadderSource } from '../cloud/src/ladder';
@@ -32,7 +35,7 @@ import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, movedTo, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_PATH } from '../src/server/api';
+import { AUTH_DEVICE_PATH, AUTH_GITHUB_PATH, AUTH_LOGOUT_PATH, AUTH_TOKEN_PATH, CHALLENGES_PATH, LADDER_PATH, LOBBY_LEAVE_PATH, LOBBY_PATH, LOBBY_WAIT_PATH, TEAM_GIT_PATH, TEAM_PATH } from '../src/server/api';
 import type { MatchRequest } from '../src/server/protocol';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type AgentsPage, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
@@ -136,6 +139,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const accounts = memoryAccounts(), github = o.github ?? fakeGitHub();
   /** The lobby's queue, and the ladder read from the ranked challenges' finished matches. */
   const lobby = memoryLobby();
+  /** Teams' repositories, as the Worker keeps them in Artifacts: bare ones here, behind git's own HTTP server. They last
+   *  as long as the teams do, which are in memory. */
+  const gits = await devGit(mkdtempSync(join(tmpdir(), 'orewar-git-')));
   const ladderSource: LadderSource = {
     results: async () => [...challenges.rows.values()].filter((c) => c.ranked && c.matchId && c.teams[0] && c.teams[1]).flatMap((c) => {
       const m = matches.get(c.matchId!);
@@ -367,7 +373,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     let answer: Response;
     try {
       const host: ChallengeHost = {
-        store: challenges, accounts, maxBodyBytes: limits.maxBodyBytes, limited: async () => null,
+        store: challenges, accounts, repo: gits.repo, maxBodyBytes: limits.maxBodyBytes, limited: async () => null,
         start: (factions, map) => begin({ map, seed: 1 + Math.floor(Math.random() * 0x7ffffffe), factions, ...(o.challengeTickCap ? { rules: { tickCap: o.challengeTickCap } } : {}) }, false),
         door: (id, onward) => { const m = matches.get(id); if (!m || isOver(m)) throw new Error('no runner'); return m.target.fetch(onward); },
         match: async (id) => { const m = matches.get(id); return m ? { over: isOver(m), failed: m.info.status === 'failed', error: m.info.error } : null; },
@@ -385,6 +391,13 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
     res.writeHead(answer.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(await answer.text());
+  }
+
+  /** A team's git, as the Worker's (cloud/src/team-repo.ts): bytes in and out, untouched. */
+  async function gitApi(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const answer = await teamGitFetch(nodeRequest(req), gits.ns, accounts, Date.now());
+    res.writeHead(answer.status, Object.fromEntries(answer.headers));
+    res.end(Buffer.from(await answer.arrayBuffer()));
   }
 
   /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it;
@@ -488,6 +501,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       return found ? json(res, 200, { ...found, commentated: found.matches.map((c) => c.match).filter((id) => cut.has(id)) }) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
+    if (path.startsWith(`${TEAM_GIT_PATH}/`)) return gitApi(req, res);
     if (path === CHALLENGES_PATH || path.startsWith(`${CHALLENGES_PATH}/`) || path === AUTH_GITHUB_PATH || path === AUTH_DEVICE_PATH || path === AUTH_TOKEN_PATH || path.startsWith('/api/fake-github/') || path === AUTH_LOGOUT_PATH || path === TEAM_PATH
       || path === LOBBY_PATH || path === LOBBY_WAIT_PATH || path === LOBBY_LEAVE_PATH || path === LADDER_PATH || path.startsWith('/api/teams/')) return challengeApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
@@ -584,6 +598,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   return {
     url: `http://127.0.0.1:${port}`, port, outDir,
     close: async () => {
+      gits.close();
       for (const m of matches.values()) { for (const ws of m.sockets) ws.close(); await m.target.halt(); }
       await new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections(); });
     },

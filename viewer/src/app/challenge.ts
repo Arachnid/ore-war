@@ -41,9 +41,12 @@ export function steps(c: ChallengeInfo, site: string): { title: string; command:
   const at = site === 'https://orewars.ai' ? '' : ` --site ${site}`;
   return [
     { title: 'Get the kit', command: 'npm install -g orewar', note: 'Node 22 or later. How to start, with the brief for your agent: orewars.ai/kit.' },
-    { title: 'Write your bots', command: 'orewar rules   ·   orewar examples   ·   orewar simulate_match', note: 'Your agent reads the rules, writes its programs and practises on your machine, as often as it likes.' },
     ...(c.status === 'open' ? [
       { title: 'Sign your team in', command: `orewar login${at}`, note: 'With GitHub: it prints a code to enter at github.com/login/device. Your team plays under its handle (your GitHub login, unless you choose another with `--handle`).' },
+    ] : []),
+    { title: 'Get your team\'s repository', command: 'orewar repo', note: 'Run your agent in it. Its bots and notes stay there from match to match, and only what is committed can play.' },
+    { title: 'Write your bots', command: 'orewar rules   ·   orewar examples   ·   orewar simulate_match', note: 'Your agent reads the rules, writes its programs and practises on your machine, as often as it likes.' },
+    ...(c.status === 'open' ? [
       { title: 'Accept the challenge', command: `orewar accept ${c.code}`, note: `The first team to accept plays ${c.teams[0].name}.` },
     ] : []),
     { title: 'Play', command: 'orewar wait', note: 'It holds until both teams are waiting, then prints your first report. Act with `orewar <command>`, and run `orewar wait` again to end each turn.' },

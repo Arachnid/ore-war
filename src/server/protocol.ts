@@ -18,8 +18,11 @@ export const TEAM = 'team';
 /** A team's faction: the token its `orewar` commands reach the door with, as the hosted app passes them on (a hash
  *  of the team's own token, which never comes here). Filled in by the hosted app, never by a caller. */
 /** A team faction: the token its `orewar` commands carry (the hash of its seat's, as the hosted app keeps it), and
- *  `dms: false` when it takes no direct messages from the other side (`orewar team --dms off`). */
-export interface TeamRef { token: string; dms?: false }
+ *  `dms: false` when it takes no direct messages from the other side (`orewar team --dms off`). `repo`: where the
+ *  runner reads its programs, `?commit=&path=`: only what is committed on the match's branch of the team's own
+ *  repository can play (cloud/src/team-repo.ts). `model`: the model it says it plays with, or null for none, for its
+ *  first report to ask whether that is still so; absent when not known. */
+export interface TeamRef { token: string; repo: string; model?: string | null; dms?: false }
 /** Where a dev-box faction's harness is, the token its `orewar` commands carry, and its setup (read from the
  *  player's repository at the commit it starts from). Filled in by the hosted app, never by a caller. */
 export interface DevBoxRef {
