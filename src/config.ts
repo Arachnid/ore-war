@@ -349,7 +349,9 @@ export const HARNESS = {
   // 30 (Nick, 2026-12-16; the bounds are my choice). holdMs: how long one `orewar wait` request is held before it is
   // answered "nothing yet" and asked again, short of what proxies allow an idle connection. sourceBytes: the most
   // source one saved design may have (Nick: "for example 64 KB per design").
-  team: { keepaliveMs: 5 * 60_000, keepaliveMinMs: 60_000, keepaliveMaxMs: 30 * 60_000, holdMs: 25_000, sourceBytes: 64 * 1024 },
+  // A team's turns (src/harness/team.ts): keepalive, how long a wait is held, the largest design source, the longest note
+  // for spectators (`orewar wait --note`), and how long its debrief after the match may last.
+  team: { keepaliveMs: 5 * 60_000, keepaliveMinMs: 60_000, keepaliveMaxMs: 30 * 60_000, holdMs: 25_000, sourceBytes: 64 * 1024, noteChars: 1_000, debriefMs: 10 * 60_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image

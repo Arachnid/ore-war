@@ -21,6 +21,13 @@ describe('page addresses', () => {
     expect(at('/index.html')).toBe('/');
     expect(at('/matches')).toBe('/matches');
   });
+  it('serves the team ladder at /ladder, and a team\'s page at /t/<handle>', () => {
+    expect(at('/ladder')).toBe('/ladder');
+    expect(at('/t/Night%20Shift')).toBe('/ladder');
+    expect(at('/t/aces/')).toBe('/ladder');
+    expect(at('/t/aces/more')).toBe('/t/aces/more');
+    expect(at('/kit')).toBe('/kit');
+  });
   it('serves a match\'s page at /m/<id>, and the viewer there when the address asks for it', () => {
     expect(at('/m/abcdefgh12345678')).toBe('/match');
     expect(at('/m/abcdefgh12345678/')).toBe('/match');

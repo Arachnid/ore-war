@@ -28,6 +28,10 @@ export interface FactionSetup {
   price?: Price;
   /** Overrides the match's `examples` setting for this faction (the scripted baseline always needs them). */
   examples?: boolean;
+  /** It takes no direct messages: a team that switched them off. Whoever sends one is told, and it is not delivered. */
+  noDms?: boolean;
+  /** A team playing from its own machine: what reaches it from another side is marked as strangers' text. */
+  strangers?: boolean;
   /** A fresh agent for one match. Agents carry nothing between matches except their prep file. */
   makeAgent: (system: string) => Agent;
 }
@@ -157,7 +161,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     const examples = f.examples ?? setup.examples ?? true;
     const lib = f.prep ? await Library.fromFile(f.prep) : examples ? await Library.withExamples() : new Library();
     const system = systemPrompt({ mode: 'match', budgets, rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot, ...(f.simulate ? { simulate: true } : {}), ...(f.repo ? { repo: true } : {}) });
-    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot, ...(f.simulate ? { simulate: true } : {}) }, { rules }), agent: f.makeAgent(system) };
+    const view = new FactionView(i);
+    view.strangers = !!f.strangers;
+    return { setup: f, lib, view, tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot, ...(f.simulate ? { simulate: true } : {}), deaf: (to) => !!setup.factions[to]?.noDms }, { rules }), agent: f.makeAgent(system) };
   }));
 
   sides.forEach((s, i) => rec.style(i, s.lib.livery, s.lib.baseLook));
@@ -274,7 +280,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); side.view.failed.push(tick); } // what it was shown is shown again next time
         else side.view.failed = [];
         if (record.compacted) side.view.notesShown = undefined;
-        for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick, ...(dm.parting ? { parting: true as const } : {}) });
+        for (const dm of side.tools.dms) if (!setup.factions[dm.to]?.noDms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick, ...(dm.parting ? { parting: true as const } : {}) });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },

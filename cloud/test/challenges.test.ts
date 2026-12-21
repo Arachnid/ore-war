@@ -7,7 +7,8 @@ import { CHALLENGE, sha256Hex, viewKeyOf } from '../src/challenge';
 const createHashHex = (t: string): Promise<string> => sha256Hex(t);
 import { d1Challenges } from '../src/challenge-store';
 import { challengesApi, type ChallengeHost } from '../src/challenges';
-import { BASE, CLOSING, E, app, cleanUp, created, fake, get, info, post, push, until } from './helpers';
+import { BASE, CLOSING, E, app, cleanUp, created, fake, get, info, post, postAs, push, signIn, until } from './helpers';
+import { d1Accounts } from '../src/account-store';
 
 afterEach(async () => { await cleanUp(); await E.DB.exec("DELETE FROM challenges"); });
 
@@ -19,14 +20,14 @@ const door = (code: string, token: string, path: string, body?: unknown): Promis
 const wait = async (code: string, token: string): Promise<WaitReply & { retry?: number }> => (await door(code, token, '/wait', {})).json();
 const challenge = async (code: string): Promise<ChallengeInfo> => (await get(`/api/challenges/${code}`)).json();
 /** A challenge made by Aces and accepted by Bees. */
-async function accepted(): Promise<{ code: string; aces: string; bees: string }> {
-  const made = await (await post('/api/challenges', { name: 'Aces' })).json() as CreateChallengeResponse;
-  const took = await (await post(`/api/challenges/${made.code}/accept`, { name: 'Bees' })).json() as { token: string };
+async function accepted(a = 'Aces', b = 'Bees'): Promise<{ code: string; aces: string; bees: string }> {
+  const made = await (await postAs(await signIn(a), '/api/challenges')).json() as CreateChallengeResponse;
+  const took = await (await postAs(await signIn(b), `/api/challenges/${made.code}/accept`)).json() as { token: string };
   return { code: made.code, aces: made.token, bees: took.token };
 }
 /** The same, with both teams waiting and its match begun. */
-async function playing(): Promise<{ code: string; aces: string; bees: string; id: string }> {
-  const c = await accepted();
+async function playing(a?: string, b?: string): Promise<{ code: string; aces: string; bees: string; id: string }> {
+  const c = await accepted(a, b);
   await wait(c.code, c.aces);
   expect((await wait(c.code, c.bees)).text).toBe('Both teams are here: the match is starting.');
   const id = (await challenge(c.code)).matchId!;
@@ -36,7 +37,7 @@ async function playing(): Promise<{ code: string; aces: string; bees: string; id
 
 describe('challenges', () => {
   it('makes a challenge that is open for a day, and keeps no team\'s token', async () => {
-    const response = await post('/api/challenges', { name: 'Aces' });
+    const response = await postAs(await signIn('Aces'), '/api/challenges');
     expect(response.status).toBe(201);
     const made = await response.json() as CreateChallengeResponse;
     expect(made.code).toMatch(/^[a-hjkmnp-z2-9]{12}$/);
@@ -52,15 +53,18 @@ describe('challenges', () => {
   });
 
   it('refuses what is not a challenge request', async () => {
-    expect((await post('/api/challenges', { name: '' })).status).toBe(400);
-    expect((await post('/api/challenges', { name: '../etc' })).status).toBe(400);
-    expect((await post('/api/challenges', 'not json')).status).toBe(400);
+    // Made and accepted only by a signed-in team.
+    expect((await post('/api/challenges', {})).status).toBe(401);
+    expect((await postAs('owt_' + 'x'.repeat(43), '/api/challenges')).status).toBe(401);
+    const aces = await signIn('Aces');
+    expect((await postAs(aces, '/api/challenges', 'not json')).status).toBe(400);
     expect((await get('/api/challenges')).status).toBe(405);
     expect((await get('/api/challenges/abcdefghjkmn')).status).toBe(404);
     expect((await get('/api/challenges/nonsense')).status).toBe(404);
-    expect((await post('/api/challenges/abcdefghjkmn/accept', { name: 'Bees' })).status).toBe(404);
+    expect((await post('/api/challenges/abcdefghjkmn/accept', {})).status).toBe(401);
+    expect((await postAs(await signIn('Bees'), '/api/challenges/abcdefghjkmn/accept')).status).toBe(404);
     expect((await door('abcdefghjkmn', 'x', '/wait', {})).status).toBe(404);
-    const made = await (await post('/api/challenges', { name: 'Aces' })).json() as CreateChallengeResponse;
+    const made = await (await postAs(aces, '/api/challenges')).json() as CreateChallengeResponse;
     expect((await post(`/api/challenges/${made.code}`, {})).status).toBe(405);
     expect((await get(`/api/challenges/${made.code}/accept`)).status).toBe(405);
     expect((await app.fetch(new Request(`${BASE}/api/challenges/${made.code}/door/wait`, { method: 'DELETE' }))).status).toBe(405);
@@ -70,21 +74,36 @@ describe('challenges', () => {
 
   it('counts making a challenge against the address\'s rate limit, as a match is', async () => {
     const from = { 'cf-connecting-ip': '198.51.100.77' };
-    for (let i = 0; i < 3; i++) expect((await post('/api/challenges', { name: 'Aces' }, from)).status).toBe(201);
-    const refused = await post('/api/challenges', { name: 'Aces' }, from);
+    for (let i = 0; i < 3; i++) expect((await postAs(await signIn(`Team${i}`), '/api/challenges', {}, from)).status).toBe(201);
+    const refused = await postAs(await signIn('Team3'), '/api/challenges', {}, from);
     expect(refused.status).toBe(429);
     expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
   });
 
-  it('is accepted once, by a team with another name', async () => {
-    const made = await (await post('/api/challenges', { name: 'Aces' })).json() as CreateChallengeResponse;
-    expect((await post(`/api/challenges/${made.code}/accept`, { name: 'ACES' })).status).toBe(400);
-    const took = await post(`/api/challenges/${made.code}/accept`, { name: 'Bees' });
+  it('is accepted once, by another team, and taken back only while open', async () => {
+    const aces = await signIn('Aces');
+    const made = await (await postAs(aces, '/api/challenges')).json() as CreateChallengeResponse;
+    expect(made.name).toBe('Aces');
+    // One open challenge a team.
+    expect((await postAs(aces, '/api/challenges')).status).toBe(409);
+    expect((await postAs(aces, `/api/challenges/${made.code}/accept`)).status).toBe(409);
+    expect((await postAs(await signIn('Bees'), `/api/challenges/${made.code}/withdraw`)).status).toBe(404);
+    const took = await postAs(await signIn('Bees'), `/api/challenges/${made.code}/accept`);
     expect(took.status).toBe(200);
     const { token } = await took.json() as { token: string };
     expect(token).not.toBe(made.token);
-    expect((await post(`/api/challenges/${made.code}/accept`, { name: 'Cees' })).status).toBe(409);
+    expect((await postAs(await signIn('Cees'), `/api/challenges/${made.code}/accept`)).status).toBe(409);
     expect(await challenge(made.code)).toMatchObject({ status: 'accepted', teams: [{ name: 'Aces' }, { name: 'Bees' }] });
+    expect((await postAs(aces, `/api/challenges/${made.code}/withdraw`)).status).toBe(409);
+    // A challenge still open is taken back, and then nobody can take it up.
+    const cees = await signIn('Cees');
+    const other = await (await postAs(cees, '/api/challenges')).json() as CreateChallengeResponse;
+    expect(await (await postAs(cees, `/api/challenges/${other.code}/withdraw`)).json()).toEqual({ withdrawn: other.code });
+    expect((await postAs(await signIn('Dees'), `/api/challenges/${other.code}/accept`)).status).toBe(410);
+    expect((await challenge(other.code)).status).toBe('expired');
+    const row = await E.DB.prepare('SELECT team_a, team_b, status FROM challenges WHERE code = ?').bind(made.code).first<Record<string, unknown>>();
+    expect(row!.team_a).toMatch(/^[0-9a-f]{18}$/);
+    expect(row!.team_b).toMatch(/^[0-9a-f]{18}$/);
   });
 
   it('answers a team before the match, when there is no game to ask', async () => {
@@ -167,8 +186,8 @@ describe('challenges', () => {
   });
 
   it('waits for a free place when the server is full, and tries again', async () => {
-    const first = await playing(), second = await playing();
-    const c = await accepted();
+    const first = await playing(), second = await playing('Cees', 'Dees');
+    const c = await accepted('Eees', 'Fees');
     await wait(c.code, c.aces);
     expect(await wait(c.code, c.bees)).toEqual({ waiting: true, retry: 15, text: 'The server is running as many matches as it allows: waiting for a free place.' });
     expect((await challenge(c.code)).status).toBe('accepted');
@@ -211,29 +230,30 @@ describe('challenges', () => {
     expect((await challenge(c.code)).status).toBe('expired');
     expect((await wait(c.code, c.aces)).over).toMatch(/^This challenge expired before both teams were waiting/);
     expect((await door(c.code, c.aces, '/tools')).status).toBe(410);
-    const open = await (await post('/api/challenges', { name: 'Aces' })).json() as CreateChallengeResponse;
+    const open = await (await postAs(await signIn('Cees'), '/api/challenges')).json() as CreateChallengeResponse;
     await E.DB.prepare('UPDATE challenges SET expires = ? WHERE code = ?').bind(Date.now() - 1, open.code).run();
-    expect((await post(`/api/challenges/${open.code}/accept`, { name: 'Bees' })).status).toBe(410);
+    expect((await postAs(await signIn('Dees'), `/api/challenges/${open.code}/accept`)).status).toBe(410);
   });
 
   it('is off unless the server opens it, and by invitation when it has an invite code', async () => {
     const host: ChallengeHost = {
-      store: d1Challenges(E.DB), maxBodyBytes: 4096, limited: async () => null,
+      store: d1Challenges(E.DB), accounts: d1Accounts(E.DB), maxBodyBytes: 4096, limited: async () => null,
       start: async () => ({ ok: false, status: 502, error: 'not in this test' }), door: async () => new Response(null, { status: 503 }), match: async () => null,
     };
-    const make = (vars: { CHALLENGES?: string; CHALLENGE_INVITE?: string }, body: unknown) => challengesApi(new Request(`${BASE}/api/challenges`, { method: 'POST', body: JSON.stringify(body) }), vars, '/api/challenges', host);
-    const off = await make({}, { name: 'Aces' });
+    const aces = await signIn('Aces'), bees = await signIn('Bees');
+    const make = (vars: { CHALLENGES?: string; CHALLENGE_INVITE?: string }, body: unknown) => challengesApi(new Request(`${BASE}/api/challenges`, { method: 'POST', headers: { authorization: `Bearer ${aces}` }, body: JSON.stringify(body) }), vars, '/api/challenges', host);
+    const off = await make({}, {});
     expect(off.status).toBe(503);
     expect(await off.json()).toEqual({ error: 'challenges are not open on this server' });
-    expect((await make({ CHALLENGES: 'closed' }, { name: 'Aces' })).status).toBe(503);
+    expect((await make({ CHALLENGES: 'closed' }, {})).status).toBe(503);
     const invited = { CHALLENGES: 'open', CHALLENGE_INVITE: 'come-and-play' };
-    expect((await make(invited, { name: 'Aces' })).status).toBe(403);
-    expect((await make(invited, { name: 'Aces', invite: 'come-and-pla' })).status).toBe(403);
-    expect((await make(invited, { name: 'Aces', invite: 'come-and-play!' })).status).toBe(403);
-    const made = await make(invited, { name: 'Aces', invite: 'come-and-play' });
+    expect((await make(invited, {})).status).toBe(403);
+    expect((await make(invited, { invite: 'come-and-pla' })).status).toBe(403);
+    expect((await make(invited, { invite: 'come-and-play!' })).status).toBe(403);
+    const made = await make(invited, { invite: 'come-and-play' });
     expect(made.status).toBe(201);
     // Accepting needs only the link.
-    const took = await challengesApi(new Request(`${BASE}/x`, { method: 'POST', body: JSON.stringify({ name: 'Bees' }) }), invited, `/api/challenges/${(await made.json() as CreateChallengeResponse).code}/accept`, host);
+    const took = await challengesApi(new Request(`${BASE}/x`, { method: 'POST', headers: { authorization: `Bearer ${bees}` } }), invited, `/api/challenges/${(await made.json() as CreateChallengeResponse).code}/accept`, host);
     expect(took.status).toBe(200);
   });
 });

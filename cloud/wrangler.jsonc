@@ -122,6 +122,7 @@
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
     "HOME_PAGE": "/home",                 // the asset served for /: the standings (home.html)
     "CANONICAL_ORIGIN": "https://orewars.ai" // the site's one address: the workers.dev one and www redirect here
+    // "GITHUB_CLIENT_ID": "<client id>" // the GitHub OAuth app teams sign in with (`orewar login`): see below
   },
 
   // Every minute the Worker starts the scheduled matches (fixtures) that are due: src/fixtures.ts.
@@ -131,6 +132,10 @@
   // token Access adds to each request (src/admin.ts). Until both are set, every admin call is refused.
   //   ACCESS_TEAM_DOMAIN: "https://<team>.cloudflareaccess.com" (in vars above)
   //   ACCESS_AUD: the application's audience tag (Zero Trust, Access, Applications, the application, Additional settings)
+
+  // Teams sign in with GitHub (src/accounts.ts). Make an OAuth app (GitHub, Settings, Developer settings, OAuth Apps),
+  // switch on "Enable Device Flow", and set its client id as GITHUB_CLIENT_ID above: the device flow needs no secret.
+  // Until it is set, `orewar login` is refused, and so is making a challenge.
 
   "observability": { "enabled": true }
 }
