@@ -29,6 +29,10 @@ export const LOBBY = {
   pairsPerDay: 3,
   /** How long a pairing's ready check lasts: both teams' waits must reach its door within it. */
   readyMs: 5 * 60_000,
+  /** How long a claimed row may wait for its challenge to be written: another wait claims both rows, then writes the
+   *  challenge, so a team that asks in between finds its row claimed and no challenge yet. Past this, the pairing is
+   *  taken as lost (the wait that claimed it failed before writing it). */
+  claimGraceMs: 30_000,
 } as const;
 
 export interface QueueRow {
@@ -135,9 +139,15 @@ export async function lobbyApi(request: Request, path: string, host: LobbyHost):
 
 /** A team the lobby has paired is told its challenge, once: its row goes. */
 async function paired(host: LobbyHost, row: QueueRow): Promise<LobbyReply> {
-  await host.store.remove(row.team);
   const c = await host.challenges.store.get(row.code!);
-  if (!c) return { over: true, text: 'Your pairing was lost: `orewar queue` again.' };
+  if (!c) {
+    // Claimed by another team's wait that has not written the challenge yet (or that has just given the claim back):
+    // keep the row and ask again. Its `heard` stopped moving when it was claimed, so it says how long that has been.
+    if (host.now() - row.heard < LOBBY.claimGraceMs) return { waiting: true, retry: LOBBY.pollS, text: 'Being paired with another team: asking again.' };
+    await host.store.remove(row.team);
+    return { over: true, text: 'Your pairing was lost: `orewar queue` again.' };
+  }
+  await host.store.remove(row.team);
   const side = c.teams[0] === row.team ? 1 : 0;
   return { code: c.code, opponent: c.names[side] ?? 'a team', expires: c.expires, text: pairedText(c.names[side] ?? 'a team', c.code) };
 }

@@ -64,6 +64,26 @@ describe('the lobby', () => {
     expect(await ask(a)).toEqual({ over: true, text: 'You are not in the queue: `orewar queue` joins it.' });
   });
 
+  it('keeps a team whose row another wait has claimed but whose challenge is not written yet', async () => {
+    const s = await site(closers);
+    const a = await player(s.url, 'Aces');
+    await a.run('queue');
+    const id = (await s.accounts.teamByHandle('Aces'))!.id;
+    const ask = async () => (await fetch(`${s.url}/api/lobby/wait`, { method: 'POST', headers: { authorization: `Bearer ${tokenOf(a)}` } })).json() as Promise<{ waiting?: true; over?: true; text?: string }>;
+    // Another team's wait has claimed Aces's row and is about to write the challenge.
+    s.lobby.rows.get(id)!.code = 'claimedbutnot';
+    expect(await ask()).toMatchObject({ waiting: true, text: 'Being paired with another team: asking again.' });
+    expect(s.lobby.rows.has(id)).toBe(true);
+    // It gave the claim back: Aces is simply waiting again.
+    s.lobby.rows.get(id)!.code = null;
+    expect((await ask()).text).toMatch(/^In the queue for/);
+    // A claim whose challenge never comes is given up after a while.
+    s.lobby.rows.get(id)!.code = 'claimedbutnot';
+    s.clock.now = () => Date.now() + LOBBY.claimGraceMs + 1000;
+    expect(await ask()).toEqual({ over: true, text: 'Your pairing was lost: `orewar queue` again.' });
+    expect(s.lobby.rows.has(id)).toBe(false);
+  });
+
   it('pairs by rating within a band that widens, and the same two at most so often a day', async () => {
     const s = await site(closers);
     const teams = await Promise.all(['Top', 'Mid', 'Low'].map((h) => player(s.url, h)));
