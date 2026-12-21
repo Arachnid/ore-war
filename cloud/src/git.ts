@@ -1,6 +1,6 @@
 // The box's way to its own repository (http://git.internal/repo.git): the Worker adds a short-lived token on the way
 // out, and keeps branches from being lost. No Workers-only imports here, so it can be tried against a real repository.
-import type { ArtifactsRepo } from './devbox';
+import type { ArtifactsRepo } from './artifacts';
 
 const refuse = (status: number, message: string) => new Response(message, { status });
 /** How far back a commit may be on a branch and still be found there. */
@@ -76,6 +76,8 @@ async function keepRef(target: string, headers: Headers, ref: string, commit: st
 export const PUBLIC_GIT_PREFIX = '/git/';
 /** A player's repository, as repoName makes it. */
 const PUBLIC_REPO = /^[a-z0-9][a-z0-9-]{0,62}$/;
+/** A team's repository (team-repo.ts teamRepoName), which only its team reads. */
+export const TEAM_REPO = /^team-[0-9a-f]{18}$/;
 /** What a public read is sent on with: git's own headers, never the caller's credentials or cookies. */
 const PUBLIC_HEADERS = ['accept', 'accept-encoding', 'content-type', 'content-encoding', 'git-protocol', 'user-agent'];
 
@@ -94,6 +96,8 @@ export function publicGitPath(pathname: string): { repo: string; rest: string } 
 export async function publicGitFetch(request: Request, open: (repo: string) => Promise<ArtifactsRepo>, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
   const at = publicGitPath(url.pathname);
+  // A team's repository is its own: what it plays is public in its replays, and what it is still working on is not.
+  if (at && TEAM_REPO.test(at.repo)) return refuse(404, `no player's repository is called ${at.repo}`);
   if (!at) return refuse(404, 'clone a player\'s repository from https://orewars.ai/git/<repo>.git: the repos are listed at https://orewars.ai/api/players');
   const service = url.searchParams.get('service');
   const reading = (request.method === 'GET' && at.rest === '/info/refs' && service === 'git-upload-pack')

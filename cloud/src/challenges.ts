@@ -40,6 +40,8 @@ export interface ChallengeHost {
   start(factions: FactionRequest[], map: string): Promise<StartedMatch>;
   door(matchId: string, request: Request): Promise<Response>;
   match: ChallengeDeps['match'];
+  /** Where a match's runner reads a team's programs (team-repo.ts teamRepoUrl); null on a server with no repositories. */
+  repo: ChallengeDeps['repo'];
   limited(): Promise<Response | null>;
   maxBodyBytes: number;
   /** The time. Default: the clock's. */
@@ -58,7 +60,7 @@ function sameText(a: string, b: string): boolean {
 }
 
 /** The challenge rules' view of a server (challenge.ts), from what the server lends. */
-export const depsOf = (host: ChallengeHost): ChallengeDeps => ({ store: host.store, now: host.now ?? (() => Date.now()), start: host.start, door: host.door, match: host.match });
+export const depsOf = (host: ChallengeHost): ChallengeDeps => ({ store: host.store, now: host.now ?? (() => Date.now()), start: host.start, door: host.door, match: host.match, repo: host.repo, model: async (team) => (await host.accounts.team(team))?.model ?? null });
 
 export async function challengesApi(request: Request, vars: ChallengeVars, path: string, host: ChallengeHost): Promise<Response> {
   const stale = outdated(request);

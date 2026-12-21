@@ -209,17 +209,23 @@ describe('a team\'s seat', () => {
 
 describe('a match request with teams', () => {
   const check = (factions: unknown[]) => validateMatchRequest({ map: 'faultline', factions }, { mapsDir: join(__dirname, '../maps'), models: false });
-  const token = 'a'.repeat(64);
+  const token = 'a'.repeat(64), repo = 'http://team.internal/team-0123456789abcdef01/abcdefghjkmn';
   it('takes a team with its token, and nothing of a model', () => {
-    const m = check([{ name: 'Aces', adapter: 'team', team: { token } }, { name: 'blue', adapter: 'scripted' }]);
-    expect(m.factions[0]).toEqual({ name: 'Aces', adapter: 'team', team: { token } });
+    const m = check([{ name: 'Aces', adapter: 'team', team: { token, repo } }, { name: 'blue', adapter: 'scripted' }]);
+    expect(m.factions[0]).toEqual({ name: 'Aces', adapter: 'team', team: { token, repo } });
     expect(() => check([{ name: 'Aces', adapter: 'team' }, { name: 'blue', adapter: 'scripted' }])).toThrow(/a team faction needs one/);
-    expect(() => check([{ name: 'Aces', adapter: 'scripted', team: { token } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/only a team faction has one/);
-    expect(() => check([{ name: 'Aces', adapter: 'team', model: 'anthropic/claude-opus-5.5', team: { token } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/a team faction has no model/);
-    expect(() => check([{ name: 'Aces', adapter: 'team', team: { token: 'short' } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/team\.token: must be 16 to 200/);
-    expect(() => check([{ name: 'Aces', adapter: 'team', team: { token, extra: 1 } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/"extra" is not a setting/);
+    expect(() => check([{ name: 'Aces', adapter: 'scripted', team: { token, repo } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/only a team faction has one/);
+    expect(() => check([{ name: 'Aces', adapter: 'team', model: 'anthropic/claude-opus-5.5', team: { token, repo } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/a team faction has no model/);
+    expect(() => check([{ name: 'Aces', adapter: 'team', team: { token: 'short', repo } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/team\.token: must be 16 to 200/);
+    expect(() => check([{ name: 'Aces', adapter: 'team', team: { token, repo, extra: 1 } }, { name: 'blue', adapter: 'scripted' }])).toThrow(/"extra" is not a setting/);
     expect(() => check([{ name: 'Aces', adapter: 'team', team: 'x' }, { name: 'blue', adapter: 'scripted' }])).toThrow(/team: must be an object/);
-    expect(() => check([{ name: 'Aces', adapter: 'team', team: { token } }, { name: 'Bees', adapter: 'team', team: { token } }])).toThrow(/two teams have the same token/);
+    expect(() => check([{ name: 'Aces', adapter: 'team', team: { token, repo } }, { name: 'Bees', adapter: 'team', team: { token, repo } }])).toThrow(/two teams have the same token/);
+    // Its programs come from its repository: a team without one could play what nobody has a record of.
+    const team = (t: object) => check([{ name: 'Aces', adapter: 'team', team: { token, ...t } }, { name: 'blue', adapter: 'scripted' }]).factions[0].team;
+    for (const r of [undefined, '', 'file:///etc', 'http://x/?a=1', 7]) expect(() => team({ repo: r })).toThrow(/team\.repo: must be the address/);
+    expect(team({ repo, model: 'Claude Opus 5.6' })).toEqual({ token, repo, model: 'Claude Opus 5.6' });
+    expect(team({ repo, model: null })).toEqual({ token, repo, model: null });
+    for (const m of ['', 'two\nlines', 'x'.repeat(101), 7]) expect(() => team({ repo, model: m })).toThrow(/team\.model/);
   });
 });
 

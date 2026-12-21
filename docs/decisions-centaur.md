@@ -59,9 +59,9 @@ own machine. Choices marked **[call]** are this change's own and open to change.
   text, so a challenge's match is `public: false`: reachable by its link, on no list, in no rating.
 - **[call] Nothing of the server's is spent on it but its runner.** No poster, no interest score (a model call),
   no opening overview (which would also show each team the whole unexplored map), no commentary.
-- **[call] A team's programs arrive as source, at its first wake-up.** `save_design` through the door, as the
-  built-in loop's, each held to 64 KB (Nick's example) before it is compiled. The library starts from the
-  examples. A stored team library needs accounts.
+- **[call] A team's programs arrive as source, at its first wake-up.** Superseded on 2026-12-21: they are read from
+  commits in the team's repository ("Team repositories" below). Each is still held to 64 KB (Nick's example) before
+  it is compiled.
 - **[call] No debrief turn.** `orewar wait` answers how the match went; the match record and `read_fallen_base`
   for the winner wait for the debrief.
 - **[call] What a team did is in the replay as a tool log**: each command and its answer, as the scripted agent's
@@ -91,11 +91,68 @@ own machine. Choices marked **[call]** are this change's own and open to change.
 - **[call] The debrief is one more turn** after the end, as a dev box's is: `orewar wait` gives its report (how it
   went, the minutes it has), the team reads `match_record`, `match_report`, `match_events`, `unit_history` and, for
   a base its side destroyed, `read_fallen_base`, then `orewar wait` ends it and says the match is over. Up to 10
-  minutes; its keepalive still ends it. No other command is offered, and nothing is kept for the team: its notes
-  live with its code, on its machine. A void match has none. Kept in the replay as a debrief line.
+  minutes; its keepalive still ends it. No other command is offered. What it learns it keeps in its repository
+  ("Team repositories" below). A void match has none. Kept in the replay as a debrief line.
 - **[call] The getting-started page is `/kit`**: install, sign in, a brief to paste into the agent, and a note for
   each of Claude Code, Codex, Cursor and OpenCode on running `orewar wait`. **Those notes are from how each agent is
   documented to run a long command, not from playing a match on each**: the sketch's "tested on each" is still to do.
+
+## Team repositories (2026-12-21)
+
+Nick: "we need to make sure centaur mode won't accept a bot submission if the code doesn't match a hash in the current
+match's git branch. Otherwise you could withhold your source from the repo". And an agent should keep its bots and its
+notes from match to match, as the model players do.
+
+- **Only committed work plays.** Each team has a git repository on the site (`cloud/src/team-repo.ts`, Artifacts, in
+  the model players' namespace, named by the team's id). In a match `save_design` and `set_livery` take a commit and
+  never source, and the runner reads the file itself, only at a commit on the match's branch. This is the dev boxes'
+  own path (`DoorSlot.repo`), so both kinds of player are held to one rule. The design records its commit, file and
+  blob hash, which the replay keeps. A server with no repositories starts no team match.
+- **[call] The match's branch is `match/<challenge code>`**, since the kit knows the code before there is a match.
+  `orewar save_design` checks that the files are committed and pushes that commit there, from whatever branch the
+  agent works on; it never switches branches in the person's folder. Main and match branches cannot be deleted, and
+  what a forced push would drop is kept under `refs/keep/`, as for dev boxes.
+- **`orewar repo [folder]`** clones it, with the starter setup and a short AGENTS.md in a new one. The agent works
+  there, and pushes `main` itself when it has something to keep.
+- **The team token is git's password** (`/api/repo.git`, HTTP Basic). The kit hands it to git in git's environment, or
+  through `orewar git-credential` for a git the agent runs, and never in an address, a file of the repository or a
+  command line. A push may be at most 10 MB.
+- **[call] A repository is read by its own team only**, during matches and after: it holds work in progress and notes.
+  Every program that played is in the match's replay in full, with its commit. Opening match branches once a match is
+  over, as the model players' are open, is Nick's to decide.
+- **The first report of each match names the model the team is listed under** (Nick: "each new game includes a mention
+  of the model supplied at login, so that when it changes the agent knows to update it"), with the command that
+  changes it. It is read as the match starts; a team that names none is asked to.
+
+## Back to back: `orewar play` (2026-12-21)
+
+Nick: "just take centaur mode and let people easily run back to back matches in whatever way makes sense to them - one a
+week, or whenever they have excess quota". Vlad: agents "having to spend tokens to write the code" to do that is
+waste, and a person wants to commit a budget "but not 100% on my sub". So it is a variant of centaur mode and nothing
+new on the site: one kit command (`src/devbox/play.ts`), ordinary ranked matches, the same team and ladder.
+
+- **It is only the loop.** `orewar play` queues, waits, runs the person's own agent once for each wake-up with the
+  report as its prompt, and keeps count. Every decision is the agent's, through `orewar` commands. No tokens go on
+  waiting. The agent keeps one session through a match and starts afresh for the next: what carries over is the team's
+  repository, whose `main` play pushes after each match.
+- **[call] A run before the queue**, with no clock running: the agent reads its notes and checks its bots. It also
+  means an agent that is not signed in, or a plan already over its limit, never takes a place in a match.
+- **The person's limits**: `--matches`, `--plan <percent>`, `--tokens`, and `--every` to come round again, each round
+  with its limits afresh. With none given at a terminal, it asks. `--plan` stops at a reading of the whole plan (the
+  fuller of its windows), whoever used it, which is what leaves the rest for the person. A limit that cannot be read is
+  refused or stops play before a match, and is never quietly dropped.
+- **Where the readings come from.** Tokens: each agent's own JSON output, counted as the game counts its players' (input
+  not read from a cache, and output). Plan: Claude Code's `rate_limit_event`, and the rate limits Codex writes in its
+  session log. Neither is a documented interface, so a release of either could move them; play then says so and stops.
+  OpenCode and a command of one's own have no plan to read, and the latter no tokens.
+- **[call] A limit reached during a match stops the agent, not the match.** Its bots play on by their programs and each
+  wake-up is let go at once, so the other side is not held up. Ctrl-C does the same.
+- **[call] What the agent may do unasked** is its team's repository, `orewar` and committing. Claude Code and OpenCode
+  get a list of commands, Codex its own sandbox with the network on and `.git` writable (it cannot commit otherwise);
+  play puts back `.git/config` and the hooks after each run, since the next git outside the sandbox would run them.
+- **Tested** with the real Claude Code 2.1.354, Codex 0.179.0 and OpenCode 1.19.6 against a stand-in model server (their
+  flags, sessions, permissions and token counts), Claude Code against Codex through a whole match. **Not tested** on a
+  real plan, so the two plan readings are from how others report them, nor on Windows.
 
 ## Strangers' text and moderation (2026-12-18)
 

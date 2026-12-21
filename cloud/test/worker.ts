@@ -7,7 +7,8 @@ import type { Env } from '../src/env';
 import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
 import type { RunnerTarget } from '../src/runner';
 
-export { default, runFixtures } from '../src/worker';
+export { runFixtures } from '../src/worker';
+import site from '../src/worker';
 import { MatchRoom as RealRoom } from '../src/room';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
 import type { ArtifactsNamespace, ArtifactsRepo } from '../src/devbox';
@@ -27,6 +28,11 @@ const DEVBOX = {
   idFromName: (n: string) => n,
   get: () => ({ boot: async () => ({}), release: async () => {} }),
 } as unknown as DurableObjectNamespace;
+
+/** The real Worker, with the stand-in repositories where a match between teams starts (it needs them). The pages about
+ *  players are tested as on a server with none. */
+const starts = /^\/api\/(challenges|lobby)\b/;
+export default { ...site, fetch: (request: Request, env: Env) => site.fetch(request, starts.test(new URL(request.url).pathname) ? { ...env, ARTIFACTS } as Env : env) };
 
 /** The real room, with the stand-in repositories and boxes in place of Artifacts and the box Containers. */
 export { CommentaryJob } from '../src/afterword';

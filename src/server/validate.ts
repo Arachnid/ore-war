@@ -169,11 +169,14 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
       for (const k of ['model', 'vision', 'effort']) if (f[k] !== undefined) return bad(`${what}.${k}: a team faction has no ${k}`);
       const t = f.team;
       if (!isObject(t)) return bad(`${what}.team: must be an object`);
-      onlyKeys(t, ['token', 'dms'], `${what}.team`);
+      onlyKeys(t, ['token', 'repo', 'model', 'dms'], `${what}.team`);
+      // Never left out: without it the team's programs could be sent as text, and played with no record of them.
+      if (typeof t.repo !== 'string' || !/^https?:\/\/[^\s?#]{1,300}$/.test(t.repo)) return bad(`${what}.team.repo: must be the address its programs are read at`);
+      if (t.model !== undefined && t.model !== null && (typeof t.model !== 'string' || !t.model || t.model.length > 100 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(t.model))) return bad(`${what}.team.model: the model the team says it plays with (one line, at most 100 characters), or null`);
       if (t.dms !== undefined && t.dms !== false) return bad(`${what}.team.dms: false (it takes no direct messages), or left out`);
       if (typeof t.token !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(t.token)) return bad(`${what}.team.token: must be 16 to 200 letters, digits, "_" or "-"`);
       if (factions.some((o) => o.team?.token === t.token)) return bad(`${what}.team.token: two teams have the same token`);
-      factions.push({ name: f.name, adapter: 'team', team: { token: t.token, ...(t.dms === false ? { dms: false as const } : {}) } });
+      factions.push({ name: f.name, adapter: 'team', team: { token: t.token, repo: t.repo, ...(t.model !== undefined ? { model: t.model as string | null } : {}), ...(t.dms === false ? { dms: false as const } : {}) } });
       continue;
     }
     if (f.adapter === 'scripted') {

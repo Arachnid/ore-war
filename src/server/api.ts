@@ -387,6 +387,8 @@ export const AUTH_DEVICE_PATH = '/api/auth/device';
 export const AUTH_LOGOUT_PATH = '/api/auth/logout';
 /** `GET` with the team token: the team (TeamAccount). `POST { handle?, model? }`: changes them. */
 export const TEAM_PATH = '/api/team';
+/** The team's own git repository over smart HTTP, with its team token as the password (cloud/src/team-repo.ts). */
+export const TEAM_GIT_PATH = '/api/repo.git';
 /** A team's handle: 1 to 40 letters, digits, spaces, `.`, `_` or `-`, starting with a letter or digit. */
 export const TEAM_HANDLE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/;
 /** `web` is GitHub's address (relative to the site on a stand-in, which plays GitHub too). */

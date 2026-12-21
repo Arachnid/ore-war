@@ -106,6 +106,13 @@ describe('challenges', () => {
     expect(row!.team_b).toMatch(/^[0-9a-f]{18}$/);
   });
 
+  it('answers git at a team\'s repository for its own token only, on the real router', async () => {
+    const ask = (token?: string) => app.fetch(new Request(`${BASE}/api/repo.git/info/refs?service=git-receive-pack`, { headers: token ? { authorization: `Basic ${btoa(`team:${token}`)}` } : {} }));
+    expect((await ask()).status).toBe(401);
+    expect((await ask('owt_' + 'x'.repeat(43))).status).toBe(401);
+    expect((await ask(await signIn('Aces'))).status).toBe(503); // signed in; this server has no repositories
+  });
+
   it('answers a team before the match, when there is no game to ask', async () => {
     const c = await accepted();
     expect(await (await door(c.code, c.aces, '/tools')).json()).toEqual({ tools: [] });
@@ -128,10 +135,13 @@ describe('challenges', () => {
     created.push(id);
     const asked = (await fake(id).look()).request!;
     expect(asked.map).toMatch(/^random-2p-\d+$/);
+    // Each side's programs are read from its own repository, on this challenge's branch.
+    const repo = new RegExp(`^http://team\\.internal/team-[0-9a-f]{18}/${c.code}$`);
     expect(asked.factions).toEqual([
-      { name: 'Aces', adapter: 'team', team: { token: await sha256Hex(c.aces) } },
-      { name: 'Bees', adapter: 'team', team: { token: await sha256Hex(c.bees) } },
+      { name: 'Aces', adapter: 'team', team: { token: await sha256Hex(c.aces), repo: expect.stringMatching(repo), model: null } },
+      { name: 'Bees', adapter: 'team', team: { token: await sha256Hex(c.bees), repo: expect.stringMatching(repo), model: null } },
     ]);
+    expect(new Set(asked.factions.map((f) => f.team!.repo)).size).toBe(2);
     expect(JSON.stringify(asked)).not.toContain(c.aces);
     // Its commands go on to the runner's door, each team as itself; a wait is answered by the game.
     expect(await wait(c.code, c.aces)).toEqual({ turn: 1, report: 'report for Aces', keepalive: 5 });
@@ -237,7 +247,7 @@ describe('challenges', () => {
 
   it('is off unless the server opens it, and by invitation when it has an invite code', async () => {
     const host: ChallengeHost = {
-      store: d1Challenges(E.DB), accounts: d1Accounts(E.DB), maxBodyBytes: 4096, limited: async () => null,
+      store: d1Challenges(E.DB), accounts: d1Accounts(E.DB), repo: null, maxBodyBytes: 4096, limited: async () => null,
       start: async () => ({ ok: false, status: 502, error: 'not in this test' }), door: async () => new Response(null, { status: 503 }), match: async () => null,
     };
     const aces = await signIn('Aces'), bees = await signIn('Bees');
