@@ -180,6 +180,8 @@ export async function runDueFixtures(env: Env, now: number, start: StartMatch, e
       await env.DB.prepare("UPDATE fixtures SET status = 'started', match_id = ?, error = NULL WHERE id = ?").bind(result.id, row.id).run();
       out.started.push(row.id);
       if (soon) (out.early ??= []).push(row.id);
+      // Its players are taken: later fixtures of theirs wait for the next run, whatever the match rows say yet.
+      hold(row);
     } else if (soon && (result.busy || result.status === 503)) {
       // Not due yet: it stays as it was, and is tried again at the next run or when it falls due.
       await env.DB.prepare("UPDATE fixtures SET status = 'scheduled', claimed = NULL WHERE id = ?").bind(row.id).run();
