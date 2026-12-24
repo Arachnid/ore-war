@@ -122,7 +122,13 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
       if (!fixture) return fail(409, `${why}, and there are already ${MAX_SCHEDULED} matches scheduled to queue it behind`);
       return json({ queued: fixture, why } satisfies QueuedMatchResponse, 202);
     }
-    return started(await startMatch(env, limits, match, isPublic, now));
+    const result = await startMatch(env, limits, match, isPublic, now);
+    if (!result.ok && result.busy) {
+      // A box the rows called free was still finishing its last match: queued all the same.
+      const fixture = await enqueue(env, match, isPublic, now, now, result.error);
+      if (fixture) return json({ queued: fixture, why: result.error } satisfies QueuedMatchResponse, 202);
+    }
+    return started(result);
   }
 
   const limited = await rateLimited(request, env, limits, now);
@@ -173,7 +179,7 @@ async function asAdmin(request: Request, env: Env, then: () => Promise<Response>
   return then();
 }
 
-type Started = { ok: true; id: string } | { ok: false; status: number; error: string };
+type Started = { ok: true; id: string } | { ok: false; status: number; error: string; busy?: boolean };
 
 /** Takes a slot and starts the match in its room: what `POST /api/matches` does once the request and its sender
  *  are accepted, and what a due fixture does. 503 when every slot is taken. */
@@ -220,8 +226,9 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
     await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ?, commentary = CASE commentary WHEN 'none' THEN 'none' ELSE 'failed' END WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
   }
   if (!started.ok) {
-    if (started.status === 400) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); // refused by the runner: it never existed
-    return { ok: false, status: started.status, error: started.error };
+    // Refused by the runner, or a player's box still busy with another match: it never existed.
+    if (started.status === 400 || started.busy) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run();
+    return { ok: false, status: started.status, error: started.error, ...(started.busy ? { busy: true } : {}) };
   }
   return { ok: true, id };
 }

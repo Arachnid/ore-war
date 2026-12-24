@@ -23,9 +23,26 @@ const repository: ArtifactsRepo = {
 };
 /** Stand-ins for the player repositories and dev boxes: every model has the starter setup, and its box boots at once. */
 const ARTIFACTS: ArtifactsNamespace = { get: async () => repository, create: async () => ({}) };
+/** Boxes (by name, `player:<repo>`) a test says are still held by another match, and that match: they refuse to boot
+ *  as DevBox.boot does. And the boxes released, as `<box> <match>`. */
+export const BUSY_BOXES = new Map<string, string>();
+export const RELEASED: string[] = [];
+/** What each match's row said when its boxes were released, by match. */
+export const RELEASED_WHILE: Map<string, string | undefined> = new Map();
+let db: D1Database | undefined;
 const DEVBOX = {
   idFromName: (n: string) => n,
-  get: () => ({ boot: async () => ({}), release: async () => {} }),
+  get: (n: string) => ({
+    boot: async (cfg: { matchId: string }) => {
+      const held = BUSY_BOXES.get(n);
+      if (held && held !== cfg.matchId) throw new Error(`busy: it is playing match ${held}`);
+      return {};
+    },
+    release: async (matchId: string) => {
+      RELEASED.push(`${n} ${matchId}`);
+      RELEASED_WHILE.set(matchId, (await db?.prepare('SELECT status FROM matches WHERE id = ?').bind(matchId).first<{ status: string }>())?.status);
+    },
+  }),
 } as unknown as DurableObjectNamespace;
 
 /** The real room, with the stand-in repositories and boxes in place of Artifacts and the box Containers. */
@@ -39,6 +56,7 @@ export class MatchRoom extends RealRoom {
   constructor(ctx: DurableObjectState, env: Env) {
     const RENDERS = { send: async (job: unknown) => { QUEUED.push(job); } } as unknown as Env['RENDERS'];
     super(ctx, { ...env, ARTIFACTS, DEVBOX, RENDERS } as Env);
+    db = env.DB;
   }
 }
 

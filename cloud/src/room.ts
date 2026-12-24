@@ -38,7 +38,12 @@ export interface RoomInit {
   /** A commentary to start once the match is over, if its interest score reaches `minInterest`. */
   commentaryIf?: CommentaryRequest;
 }
-export type StartResult = { ok: true } | { ok: false; status: number; error: string };
+/** `busy`: a player's dev box is still held by another match (it has not been released yet); nothing was started, and
+ *  the match can be asked for again once that box is free. */
+export type StartResult = { ok: true } | { ok: false; status: number; error: string; busy?: boolean };
+
+/** How a dev box answers a boot while it is still held by another match (DevBox.boot). */
+export const BOX_BUSY = /^busy: /;
 
 type RoomState = 'starting' | 'live' | 'finishing' | 'done' | 'failed';
 
@@ -186,7 +191,8 @@ export class MatchRoom extends DurableObject<Env> {
       // Dev-box factions: each gets its box (its repository checked out, OpenCode running) and starts from the
       // setup on its repository's main branch. The box and the runner are told the same door token.
       if (request.factions.some((f) => f.adapter === 'devbox')) {
-        await Promise.all(request.factions.map(async (f, i) => {
+        // Every box is waited for, so that none is left booting when another refused: all are released if any did.
+        const boots = await Promise.allSettled(request.factions.map(async (f, i) => {
           if (f.adapter !== 'devbox') return;
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
@@ -196,6 +202,8 @@ export class MatchRoom extends DurableObject<Env> {
           f.box = { url, token, setup, branch, meter, repo, commit, head, restart, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}), ...(stranded ? { strandedBranch: stranded } : {}) };
           this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };
         }));
+        const refused = boots.find((b): b is PromiseRejectedResult => b.status === 'rejected');
+        if (refused) throw refused.reason;
       }
       await timeout(this.runner(init.id).start(request), START_TIMEOUT_MS, 'starting the runner');
     } catch (e) {
@@ -208,6 +216,15 @@ export class MatchRoom extends DurableObject<Env> {
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
         return { ok: false, status: 400, error: e.message };
+      }
+      if (BOX_BUSY.test(messageOf(e))) {
+        // A player's box is still finishing another match (its debrief, saving its disk): nothing began here. Forget the
+        // room, free any box that did boot for it, and say so, so that a fixture waits for the box rather than failing.
+        await Promise.all(request.factions.map((f) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', init.id, false).catch(() => {}) : undefined)));
+        this.meta = undefined;
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return { ok: false, status: 409, error: `a dev box is still busy: ${messageOf(e).replace(BOX_BUSY, '')}`, busy: true };
       }
       const error = `the runner did not start: ${messageOf(e)}`;
       await this.finalize('failed', error);
@@ -600,6 +617,12 @@ export class MatchRoom extends DurableObject<Env> {
       this.save();
     }
 
+    // The runner and the boxes are done with before the row stops saying 'running': that row is what keeps another
+    // match off these players' boxes (busy.ts), and a box released later refused the next match as busy (2026-12-24,
+    // the four GLM fixtures queued behind match lro8). Done again on a finish tried again, which does nothing.
+    await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
+    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id, m.lines > 0, !!m.void).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
+
     try {
       // The commentary's keys only where the row has none: a finish tried again (the room was reset after this) must
       // not put back the shots file the studio has since replaced with its voiced one.
@@ -646,8 +669,6 @@ export class MatchRoom extends DurableObject<Env> {
     this.save();
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
-    await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
-    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id, m.lines > 0, !!m.void).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
   }
 
   /** Scores the finished match (interest.ts) and, if it asked for a commentary above a threshold and reached it,

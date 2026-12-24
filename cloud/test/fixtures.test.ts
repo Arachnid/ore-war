@@ -8,9 +8,10 @@ import { beforeMatchMs } from '../src/room';
 import { limitsOf } from '../src/env';
 import { MAX_AHEAD_MS } from '../src/fixtures';
 import { runFixtures } from '../src/worker';
+import { BUSY_BOXES, RELEASED, RELEASED_WHILE } from './worker';
 import { BASE, E, accessToken, app, asAdmin, cleanUp, create, created, fake, get, info, matchBody, play, playedBy, post } from './helpers';
 
-afterEach(cleanUp);
+afterEach(async () => { BUSY_BOXES.clear(); await cleanUp(); });
 
 const ENV = E as unknown as Env;
 const call = async (method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response> =>
@@ -281,6 +282,52 @@ describe('one match at a time per model', () => {
     const oneMatch = (await list()).find((f) => f.id === one.id)!.matchId!;
     await play(oneMatch);
     expect(await cron()).toEqual({ started: [two.id, three.id], failed: [], waiting: 0 });
+  });
+
+  it('keeps fixtures queued while their model\'s box is still finishing a match the rows call over, and plays them one at a time', async () => {
+    // 2026-12-24: GLM's last match had left 'running' while its box was still saving; the four fixtures queued behind it
+    // were all tried in one run, each box refused as busy, and each was marked failed.
+    const now = Date.now();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) ids.push((await schedule(now - 3000 + i, matchBody())).id);
+    BUSY_BOXES.set('player:anthropic-claude-test', 'lro8e0hb6rk9hrld');
+    expect(await cron(now)).toEqual({ started: [], failed: [], waiting: 3 });
+    const rows = await list();
+    expect(rows.find((f) => f.id === ids[0])).toMatchObject({ status: 'scheduled', matchId: null, error: 'a dev box is still busy: it is playing match lro8e0hb6rk9hrld' });
+    for (const id of ids.slice(1)) expect(rows.find((f) => f.id === id)).toMatchObject({ status: 'scheduled', matchId: null, error: `waiting behind fixture ${ids[0]}, queued earlier for anthropic/claude-test; one model plays one match at a time` });
+    // The refused start left no match behind, failed or otherwise.
+    expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);
+    // Free again: the first starts, and the others wait for it, in turn.
+    BUSY_BOXES.clear();
+    expect(await cron(now)).toEqual({ started: [ids[0]], failed: [], waiting: 2 });
+    expect((await list()).find((f) => f.id === ids[1])?.error).toBe(`waiting behind fixture ${ids[0]}, queued earlier for anthropic/claude-test; one model plays one match at a time`);
+    await play((await list()).find((f) => f.id === ids[0])!.matchId!);
+    expect(await cron(now)).toEqual({ started: [ids[1]], failed: [], waiting: 1 });
+  });
+
+  it('frees a finished match\'s boxes before its row stops holding them', async () => {
+    const live = await create();
+    await play(live.id);
+    expect(RELEASED_WHILE.get(live.id)).toBe('running');
+  });
+
+  it('queues a match started now when its model\'s box is still busy, though no match row holds it', async () => {
+    BUSY_BOXES.set('player:anthropic-claude-test', 'lro8e0hb6rk9hrld');
+    const response = await post('/api/admin/matches', matchBody());
+    expect(response.status).toBe(202);
+    const { queued, why } = (await response.json()) as QueuedMatchResponse;
+    expect(why).toBe('a dev box is still busy: it is playing match lro8e0hb6rk9hrld');
+    expect(queued).toMatchObject({ status: 'scheduled', matchId: null });
+    expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it('frees the other player\'s box when one player\'s box is busy', async () => {
+    BUSY_BOXES.set('player:anthropic-claude-other', 'lro8e0hb6rk9hrld');
+    RELEASED.length = 0;
+    const fixture = await schedule(Date.now() - 1000, matchBody({ factions: [{ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test' }, { name: 'Blue', adapter: 'devbox', model: 'anthropic/claude-other' }] }));
+    expect(await cron()).toEqual({ started: [], failed: [], waiting: 1 });
+    expect((await list()).find((f) => f.id === fixture.id)).toMatchObject({ status: 'scheduled' });
+    expect(RELEASED.some((r) => r.startsWith('player:anthropic-claude-test '))).toBe(true);
   });
 
   it('makes a due fixture wait while its model is still in a match that ran late, and lets the others start', async () => {
