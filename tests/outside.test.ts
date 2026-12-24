@@ -315,7 +315,16 @@ describe('agents outside the process', () => {
     const refused = await lost('Bad Request (HTTP 400)');
     expect([refused.skipped, refused.outage]).toEqual(['harness failed: Bad Request (HTTP 400)', undefined]);
     expect((await lost('7003: User Input Error')).outage).toBeUndefined();
-    expect((await lost('Service Unavailable (HTTP 503)', 2)).outage).toBeUndefined(); // the model had answered
+    const answered = await lost('Service Unavailable (HTTP 503)', 2); // the model had answered: broken off, not lost
+    expect([answered.skipped, answered.outage, answered.broken]).toEqual([undefined, undefined, 'Service Unavailable (HTTP 503)']);
+    expect((await lost('Bad Request (HTTP 400)', 2)).skipped).toBe('harness failed: Bad Request (HTTP 400)');
+    // The gateway's 402 when the account's credit has run out (Opus's tick-1500 wake-up in 7dw01qy30rzzq508): a top-up mends it.
+    const broke = 'Insufficient unified billing balance for this request. Your available balance is $0.34. Add credits on the AI Gateway Cloudflare dashboard, or use your own provider key (BYOK). (HTTP 402)';
+    expect((await lost(broke)).outage).toBe(true);
+    expect((await lost(`harness failed: 2052: ${broke.replace(' (HTTP 402)', '')} (HTTP 502)`)).outage).toBe(true);
+    expect((await lost('model call failed: endpoint answered 402: Insufficient balance; add money to your gateway or use BYOK')).outage).toBe(true);
+    expect(permanent(broke)).toBe(false);
+    expect(permanent('Payment Required (HTTP 402)')).toBe(true);
     expect(permanent('Request timeout (HTTP 408)')).toBe(false);
   });
 
@@ -331,7 +340,9 @@ describe('agents outside the process', () => {
     const w = await broke('2002: Failed to parse model output (HTTP 502)'); // Vertex, match 4nhhhcz3oe4g9rir
     expect([w.skipped, w.outage, w.broken]).toEqual([undefined, undefined, '2002: Failed to parse model output (HTTP 502)']);
     expect((await broke('Bad Request (HTTP 400)')).broken).toBeUndefined();
-    expect((await broke('Service Unavailable (HTTP 503)', false)).broken).toBeUndefined(); // nothing played: skipped
+    // Its model answered but it sent the game nothing yet (Opus's tick-1100 wake-up in 7dw01qy30rzzq508): broken off too.
+    const unplayed = await broke('Insufficient unified billing balance for this request. Your available balance is $0.12. (HTTP 402)', false);
+    expect([unplayed.skipped, unplayed.outage, unplayed.broken]).toEqual([undefined, undefined, 'Insufficient unified billing balance for this request. Your available balance is $0.12. (HTTP 402)']);
     expect(permanent('OpenCode GET /session/x/message answered 404: no such session')).toBe(true);
   });
 

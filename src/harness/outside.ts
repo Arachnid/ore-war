@@ -99,7 +99,11 @@ export function budgetWarning(left: number, total: number, share: number, spentT
  * other than 408 and 429, or the gateway's 7003 "user input error"). Anything else that loses a wake-up before the
  * model has answered (5xx, 429, timeouts, a dropped connection, no reply at all) is taken for an outage.
  */
-export const permanent = (error: string): boolean => /\(HTTP 4(?!08|29)\d\d\)|\banswered 4(?!08|29)\d\d\b|\b7003\b/.test(error);
+export const permanent = (error: string): boolean => !NO_CREDIT.test(error) && /\(HTTP 4(?!08|29)\d\d\)|\banswered 4(?!08|29)\d\d\b|\b7003\b/.test(error);
+/** The gateway's 402 when the account's Unified Billing credit has run out (its 2052, or 2021's "Insufficient balance"):
+ *  not the request's fault, and mended by a top-up, so it holds the game like an outage. On 2026-12-23 it lost Claude
+ *  Opus 5.5 two wake-ups and voided match 7dw01qy30rzzq508. */
+export const NO_CREDIT = /\b2052\b|insufficient unified billing balance|insufficient balance; add money/i;
 
 /** The same warning for the match's time budget (ms of real time). */
 export function clockWarning(left: number, total: number, share: number, tookThisWake: number): string {
@@ -169,7 +173,10 @@ export class OutsideAgent implements Agent {
     // (Qwen 3.8 Max timed out 48 of 52 wake-ups in the bracket of 2026-12-15 and won twice on the starter's code).
     const silent = why.reason === 'silent' || (why.reason === 'time' && calls === 0 && !(r.usage?.calls));
     const waited = Math.round((why.reason === 'silent' ? this.o.silentMs! : limitMs) / 1000);
-    const skipped = r.error && !why.reason && calls === 0 ? `harness failed: ${r.error}`
+    // Its model had answered (or it had played), then its provider failed: broken off, to be taken up again, even if it
+    // had not yet sent the game a command (Opus's tick-1100 wake-up in 7dw01qy30rzzq508: one call, then the gateway's 402).
+    const brokenOff = !!r.error && !why.reason && !permanent(r.error) && (calls > 0 || !!r.usage?.calls);
+    const skipped = r.error && !why.reason && calls === 0 && !brokenOff ? `harness failed: ${r.error}`
       : silent ? `no reply from the model within ${waited} s` : undefined;
     // Lost before the model answered at all, and not to a request it would refuse again nor to the match's time budget
     // running out: most likely its provider is down or overloaded, and the same wake-up may work in a while (match.ts
@@ -177,7 +184,7 @@ export class OutsideAgent implements Agent {
     const budgetOut = why.reason === 'time' && obs.msLeft !== undefined;
     const outage = !!skipped && !r.usage?.calls && !budgetOut && (silent || !permanent(r.error ?? ''));
     // It played, then its provider failed before the turn was over: not lost, but broken off (match.ts takes it up again).
-    const broken = !skipped && !why.reason && r.error && !permanent(r.error) ? r.error : undefined;
+    const broken = brokenOff ? r.error : undefined;
     const stopLine = why.reason === 'silent' ? `turn stopped: no reply from the model within ${waited} s`
       : why.reason === 'time' ? (obs.msLeft !== undefined ? 'turn stopped: the time budget for this match is spent' : `turn stopped: ${waited} s are up`) : undefined;
     const transcript = [...(r.transcript ?? []), ...(stopLine ? [{ role: 'system', content: [{ type: 'text', text: stopLine }] }] : [])];
